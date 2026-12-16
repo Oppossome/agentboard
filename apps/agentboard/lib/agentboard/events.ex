@@ -1,0 +1,74 @@
+defmodule Agentboard.Events do
+  @moduledoc """
+  Reading the event log, and hearing about new events. Everything that changes
+  appends one, through `Agentboard.Events.Log`.
+  """
+  import Ecto.Query
+  alias Agentboard.Events.{Event, Log}
+  alias Agentboard.{Policy, Repo, Scope}
+
+  @page 50
+
+  @doc """
+  Sends `{:agentboard, :organisation_changed}` when members or spaces may have
+  changed. Read again what you show.
+  """
+  def subscribe(%Scope{}), do: Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.topic(nil))
+  def subscribe(nil), do: {:error, :forbidden}
+
+  @doc """
+  Sends `{:agentboard, {:event, space_id, number}}` for each event in a space.
+  Subscribe first and read after, then nothing falls between.
+  """
+  def subscribe(scope, space_id) do
+    with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
+      Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.topic(space.id))
+    end
+  end
+
+  @doc "What happened in a space after a number, oldest first."
+  def since(scope, space_id, number) do
+    with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
+      {:ok,
+       Repo.all(
+         from e in in_space(space), where: e.number > ^number, order_by: e.number, limit: 500
+       )}
+    end
+  end
+
+  @doc """
+  What happened in a space, newest first, #{@page} at a time.
+
+  ## Options
+
+    * `:by` - only what a `:person` or an `:agent` did
+    * `:before` - only events with a smaller number
+  """
+  def recent(scope, space_id, opts \\ []) do
+    with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
+      query = from e in in_space(space), order_by: [desc: e.number], limit: @page
+
+      query =
+        case opts[:by] do
+          nil -> query
+          kind -> from [e, actor: a] in query, where: a.kind == ^kind
+        end
+
+      query =
+        case opts[:before] do
+          nil -> query
+          number -> from e in query, where: e.number < ^number
+        end
+
+      {:ok, Repo.all(query)}
+    end
+  end
+
+  defp in_space(space) do
+    from e in Event,
+      join: a in assoc(e, :actor),
+      as: :actor,
+      where: e.space_id == ^space.id,
+      preload: [actor: a]
+  end
+end

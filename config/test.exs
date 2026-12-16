@@ -33,3 +33,6 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Fast hashes, only for tests. Everywhere else the library's own, slower settings count.
+config :argon2_elixir, t_cost: 1, m_cost: 8

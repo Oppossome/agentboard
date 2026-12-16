@@ -1,5 +1,6 @@
 defmodule AgentboardWeb.Router do
   use AgentboardWeb, :router
+  import AgentboardWeb.Auth
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -8,30 +9,44 @@ defmodule AgentboardWeb.Router do
     plug :put_root_layout, html: {AgentboardWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :fetch_scope
   end
 
-  pipeline :api do
-    plug :accepts, ["json"]
+  scope "/", AgentboardWeb do
+    pipe_through [:browser, :require_nobody]
+
+    get "/login", SessionController, :new
+    post "/login", SessionController, :create
   end
 
   scope "/", AgentboardWeb do
     pipe_through :browser
 
-    live "/", InboxLive
+    delete "/login", SessionController, :delete
+    get "/link/:token", LinkController, :show, log: false
+    post "/link/:token", LinkController, :use, log: false
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", AgentboardWeb do
-  #   pipe_through :api
-  # end
+  scope "/", AgentboardWeb do
+    pipe_through [:browser, :require_member]
+
+    live_session :member, on_mount: {AgentboardWeb.Auth, :member} do
+      live "/", InboxLive
+      live "/people", PeopleLive, :list
+      live "/people/new", PeopleLive, :new
+      live "/spaces", SpacesLive, :list
+      live "/spaces/new", SpacesLive, :new
+      live "/spaces/:id", SpaceLive, :activity
+      live "/spaces/:id/members", SpaceLive, :members
+      live "/spaces/:id/rules", SpaceLive, :rules
+      live "/account", AccountLive
+    end
+  end
 
   # Enable LiveDashboard in development
   if Application.compile_env(:agentboard_web, :dev_routes) do
     # If you want to use the LiveDashboard in production, you should put
-    # it behind authentication and allow only admins to access it.
-    # If your application does not have an admins-only section yet,
-    # you can use Plug.BasicAuth to set up some basic authentication
-    # as long as you are also using SSL (which you should anyway).
+    # it behind authentication and allow only the owner to access it.
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do

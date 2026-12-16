@@ -42,6 +42,7 @@ defmodule Agentboard.MixProject do
       {:ecto_sql, "~> 3.13"},
       {:postgrex, ">= 0.0.0"},
       {:jason, "~> 1.2"},
+      {:argon2_elixir, "~> 5.0"},
       {:boundary, "~> 0.12.1", runtime: false}
     ]
   end

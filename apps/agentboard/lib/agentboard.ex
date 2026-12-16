@@ -4,7 +4,26 @@ defmodule Agentboard do
 
   Other apps may only use this module and the ones listed in `exports`. The
   `boundary` compiler checks that. `Agentboard.Repo` stays out of the list, so
-  nothing can read or write without going through a function in this app.
+  nothing can read or write without going through a function in this app, and
+  each of those asks `Agentboard.Policy` first.
+
+  Functions take the `Agentboard.Scope` of whoever asks. They answer
+  `{:error, :not_found}` for something that member can't know about, the same as
+  for something that doesn't exist, and `{:error, :forbidden}` for something they
+  can see but not do. Lists leave out what the member can't see.
   """
-  use Boundary, deps: [], exports: [], check: [aliases: true]
+  use Boundary,
+    deps: [],
+    exports: [
+      Accounts,
+      Events,
+      Events.Event,
+      Install,
+      Members,
+      Members.Member,
+      Scope,
+      Spaces,
+      Spaces.Space
+    ],
+    check: [aliases: true]
 end

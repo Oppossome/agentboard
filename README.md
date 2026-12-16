@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project with one empty page. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in and start spaces. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
@@ -17,13 +17,16 @@ mix local.rebar --force
 initdb --username=postgres --auth=trust --encoding=UTF8
 pg_ctl start --wait --log=.postgres/log --options="-k ''"
 mix setup
+mix agentboard.owner your-name
 ```
+
+The last command makes your account, the owner's, and prints a link to choose a password. Start the server as below and open it. If you forget the password, run the command again. Everyone else gets a link from you, in the app under People.
 
 The database accepts connections from this computer only, without checking a password. It uses port 5432, so stop any other PostgreSQL first.
 
 ### With Docker instead
 
-If you have Docker, it can run the database. Leave out the `initdb` and `pg_ctl` lines above and below, and run this before `mix setup` or `mix phx.server`:
+If you have Docker, it can run the database. Leave out the `initdb` and `pg_ctl` lines above and below, and run this before `mix setup`, `mix agentboard.owner` or `mix phx.server`:
 
 ```sh
 docker compose up --detach --wait

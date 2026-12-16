@@ -8,7 +8,9 @@ defmodule AgentboardWeb.Endpoint do
     store: :cookie,
     key: "_agentboard_web_key",
     signing_salt: "gcD4D4P5",
-    same_site: "Lax"
+    same_site: "Lax",
+    # As long as a session lasts. Without it, closing the browser would log out.
+    max_age: Agentboard.Accounts.session_days() * 24 * 60 * 60
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
@@ -41,7 +43,10 @@ defmodule AgentboardWeb.Endpoint do
     cookie_key: "request_logger"
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+
+  plug Plug.Telemetry,
+    event_prefix: [:phoenix, :endpoint],
+    log: {AgentboardWeb.Auth, :log_level, []}
 
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],

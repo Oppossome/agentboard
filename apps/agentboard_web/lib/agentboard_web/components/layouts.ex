@@ -13,7 +13,7 @@ defmodule AgentboardWeb.Layouts do
 
   ## Examples
 
-      <Layouts.app flash={@flash} title="Inbox">
+      <Layouts.app flash={@flash} current_scope={@current_scope} rail={@rail} here={:inbox} title="Inbox">
         <:menu>...</:menu>
         <p>Content</p>
         <:foot>You're up to date</:foot>
@@ -22,13 +22,18 @@ defmodule AgentboardWeb.Layouts do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
-  attr :current_scope, :map,
-    default: nil,
-    doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
+  attr :current_scope, :map, required: true, doc: "who is logged in"
+  attr :rail, :list, required: true, doc: "the spaces of the member"
+
+  attr :here, :any,
+    required: true,
+    doc: "what is open: `:inbox`, `:people`, `:spaces`, `:account` or the id of a space"
 
   attr :title, :string, required: true, doc: "the heading of the page"
+  attr :crumb, :string, default: nil, doc: "what comes before the heading"
 
   slot :menu, required: true, doc: "what is in the menu beside the rail"
+  slot :actions, doc: "buttons beside the heading"
   slot :inner_block, required: true
   slot :foot, doc: "one line below the page"
 
@@ -36,16 +41,45 @@ defmodule AgentboardWeb.Layouts do
     ~H"""
     <div id="app" class="ab">
       <nav class="rail" aria-label={gettext("Main")}>
-        <.link
-          id="rail-inbox"
-          class="r"
-          navigate={~p"/"}
-          title={gettext("Inbox")}
-          aria-label={gettext("Inbox")}
-          aria-current="true"
-        >
+        <.rail_link id="rail-inbox" to={~p"/"} label={gettext("Inbox")} current={@here == :inbox}>
           <.icon name="inbox" />
-        </.link>
+        </.rail_link>
+        <.rail_link
+          id="rail-people"
+          to={~p"/people"}
+          label={gettext("People")}
+          current={@here == :people}
+        >
+          <.icon name="people" />
+        </.rail_link>
+        <hr />
+        <.rail_link
+          :for={space <- @rail}
+          id={"rail-space-#{space.id}"}
+          to={~p"/spaces/#{space.id}"}
+          label={space.name}
+          current={@here == space.id}
+        >
+          {String.slice(space.name, 0, 2)}
+        </.rail_link>
+        <.rail_link
+          id="rail-spaces"
+          to={~p"/spaces"}
+          label={gettext("All spaces")}
+          current={@here == :spaces}
+        >
+          <.icon name="plus" />
+        </.rail_link>
+        <span class="self">
+          <.rail_link
+            id="rail-you"
+            to={~p"/account"}
+            label={gettext("You, %{name}", name: @current_scope.member.name)}
+            current={@here == :account}
+          >
+            <.face member={@current_scope.member} />
+          </.rail_link>
+        </span>
       </nav>
 
       <div id="menu" class="menu">{render_slot(@menu)}</div>
@@ -64,13 +98,55 @@ defmodule AgentboardWeb.Layouts do
           >
             {gettext("Menu")}
           </.button>
-          <h2>{@title}</h2>
+          <h2><span :if={@crumb} class="crumb">{@crumb} / </span>{@title}</h2>
+          <div class="hacts">{render_slot(@actions)}</div>
         </header>
         <div class="body">{render_slot(@inner_block)}</div>
         <footer class="foot">{render_slot(@foot)}</footer>
       </main>
     </div>
 
+    <.flash_group flash={@flash} />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+  attr :current, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp rail_link(assigns) do
+    ~H"""
+    <.link
+      id={@id}
+      class="r"
+      navigate={@to}
+      title={@label}
+      aria-label={@label}
+      aria-current={@current && "true"}
+    >
+      {render_slot(@inner_block)}
+    </.link>
+    """
+  end
+
+  @doc """
+  Renders a page for someone who isn't logged in.
+  """
+  attr :flash, :map, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+
+  def door(assigns) do
+    ~H"""
+    <main class="door">
+      <div>
+        <span class="brand">agentboard</span>
+        <h1>{@title}</h1>
+        {render_slot(@inner_block)}
+      </div>
+    </main>
     <.flash_group flash={@flash} />
     """
   end

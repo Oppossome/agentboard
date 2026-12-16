@@ -87,6 +87,7 @@ defmodule AgentboardWeb do
       import Phoenix.HTML
       # Core UI components
       import AgentboardWeb.CoreComponents
+      import AgentboardWeb.Workplace
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

@@ -1,5 +1,5 @@
 defmodule AgentboardWeb.ErrorJSONTest do
-  use AgentboardWeb.ConnCase, async: true
+  use AgentboardWeb.ConnCase
 
   test "renders 404" do
     assert AgentboardWeb.ErrorJSON.render("404.json", %{}) == %{errors: %{detail: "Not Found"}}

@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project that runs</b>: its two apps, the checks and one empty page in the mock-up's style. Nothing is stored yet and nobody can log in. The next step is milestone 2.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members and start spaces. There is no chat, board or working agent yet. The next step is milestone 3.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -43,7 +43,7 @@
 
 <section class="doc-section" id="stack">
 <h2>Technology, in short</h2>
-<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto and <code>boundary</code> have been tried.</p>
+<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto, <code>boundary</code> and <code>argon2_elixir</code> have been tried.</p>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>Package</th></tr>
 <tr><td>Language</td><td>Elixir 1.18.6 on Erlang/OTP 28</td></tr>
 <tr><td>Web</td><td><code>phoenix</code> 1.8.19, <code>phoenix_live_view</code> 1.2.18</td></tr>
@@ -51,7 +51,7 @@
 <tr><td>Database and jobs</td><td><code>ecto_sql</code> 3.15.0, <code>postgrex</code> 0.23.1, <code>oban</code> 2.24.3</td></tr>
 <tr><td>Agents</td><td><code>req</code> 0.7.5 for OpenRouter, <code>anubis_mcp</code> 2.2.0 for MCP, <code>muontrap</code> 2.1.0 around started programs</td></tr>
 <tr><td>Search by meaning</td><td><code>pgvector</code> 0.4.2, <code>bumblebee</code> 0.8.0 with <code>exla</code> 1.1.0</td></tr>
-<tr><td>Other</td><td><code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
+<tr><td>Other</td><td><code>argon2_elixir</code> 5.0.0 for passwords, <code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
 </table></div>
 <p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir and PostgreSQL, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
 <p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and styles are gone.</p></section>
@@ -106,7 +106,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 </ul>
 <p><b>How it was checked.</b> The README's steps were followed in a new copy, in a <code>nix-shell --pure</code> on Linux, with the database on another port because 5432 was taken. Each check was made to fail on purpose: formatting, a warning, a forbidden module, and a changed colour. In Chromium we looked at the page in light, dark and narrow, opened the menu, and stopped and restarted the server. <b>Not checked:</b> macOS, other browsers, a production release, and a connection that goes silent.</p>
 
-<h3 id="m2">2. Members, spaces and events <span class="chip">Not started</span></h3>
+<h3 id="m2">2. Members, spaces and events <span class="chip ok">Finished</span></h3>
 <p>Logging in with a password, the <code>members</code> table for people and agents, spaces with who can join, <code>policy</code>, and the event log. See “Spaces and settings”, “People and agents” and “Activity” in the notes. <code>mix phx.gen.auth</code> is a good start, but in Phoenix 1.8 it logs people in with a link by email first, so change it to use passwords only.</p>
 <ul class="done">
 <li>Every read and write goes through <code>policy</code>. A test tries each function as someone without access, and gets nothing.</li>
@@ -117,6 +117,22 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>Two transactions at once never leave a gap or a wrong order in a space's event numbers.</li>
 <li>Settings with an unknown key are refused.</li>
 </ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><b>Every change goes through <code>Agentboard.Events.Log.write</code>.</b> It locks the space's log, asks <code>policy</code> again while nothing can change, and adds one event. So a change without an event isn't possible, and nobody joins a space at the moment it becomes private. Other apps can't call it.</li>
+<li><b>A new public function has to be added to <code>access_test.exs</code></b>, which tries each one as someone without access. The test fails if one is missing.</li>
+<li><b>The owner has no way into a private space.</b> For everyone who isn't in it, it looks the same as a space that doesn't exist. Ids are random, because counting ids would give it away.</li>
+<li><b>An agent only knows the spaces it is in</b>, also when others are open. It can't join or ask to, because access is for people.</li>
+<li>Tries to log in are counted before the password is checked, for a name and address together, and for an address. Behind a proxy everyone has the proxy's address, so pass on the real one before using it that way.</li>
+<li>Links for a password work for 7 days and sessions for 60. These numbers are our choice. The owner's account comes from <code>mix agentboard.owner</code>. The address of a link is never logged.</li>
+<li>Leaving a space, handing it over and closing an account were added afterwards, because the owner asked for them. A closed account can't be opened again, and its name stays taken.</li>
+<li>Closing an account uses <code>Log.write_everywhere</code>, which holds every log so that nobody adds that person somewhere at the same moment. Keep it for rare changes.</li>
+<li>Tests that use the database can't run side by side. Each is one long transaction that holds the organisation's log.</li>
+<li>A space's settings hold only who can join. Add the others from the mock-up with the milestone that uses them.</li>
+<li>Logging in, choosing a password, your account and adding someone aren't in the mock-up. Their screens exist only in the app.</li>
+</ul>
+<p><b>Left for later:</b> tokens for agents (milestones 5 and 7), <code>event_links</code> (with the first history panel, in milestone 4). Work that someone still holds when they leave a space or their account is closed goes back to Ready in the mock-up, and their questions go to the lead, so do that in milestone 4. Closing an agent's account belongs to milestone 5.</p>
+<p><b>How it was checked.</b> Tests cover each point above. Those about two things at once use real transactions that wait for each other. In Chromium, starting from the README, the owner used their link, added a person and an agent, started a space and let someone in. After a password change, the other browser was cut off at once and showed the login page within 10 seconds. For the later additions, someone left a space, came back, was made its lead and then had their account closed. They were logged out, and the space went back to the owner. <b>Not checked:</b> other browsers, a proxy in front, many people at once, and a production release.</p>
 
 <h3 id="m3">3. Chat <span class="chip">Not started</span></h3>
 <p>One chat in a space, live for everyone in it. See the guide's <a href="index.html#chat">chat</a>, and use the lessons above.</p>
@@ -129,6 +145,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 
 <h3 id="m4">4. Board and workflow <span class="chip">Not started</span></h3>
 <p>Issues with a side panel and history, claims, and columns that are the stages of a workflow. People only, for now. See the guide's <a href="index.html#board">board</a>, <a href="index.html#flow">stages</a> and <a href="index.html#issue">issue</a>. The mock-up's <code>data.js</code> lists the ready-made workflows in <code>agentboardFlows</code>, and <code>app.js</code> has the rules in <code>enter</code>, <code>next</code>, <code>reaches</code> and <code>keepSafe</code>.</p>
+<p>A space has no prefix for its issues yet. Whoever starts the space picks one, such as AB, and no two spaces share one. A prefix that is taken is refused, also when a private space has it. The owner decided that this is fine: it shows that some space uses the prefix, but not which one. So the message is the same for every space and never names it.</p>
 <ul class="done">
 <li>An issue changes stage only through a result, and a failure without a list of problems is refused.</li>
 <li>Two members who claim the same issue at once: one gets it, the other is told who did.</li>

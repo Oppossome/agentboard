@@ -121,7 +121,8 @@ defmodule AgentboardWeb.CoreComponents do
   attr :class, :any, default: "entry", doc: "the input class to use over the default"
 
   attr :rest, :global,
-    include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
+    include:
+      ~w(accept autocapitalize autocomplete autofocus capture cols disabled form list max maxlength min minlength
                 pattern placeholder readonly required rows size step)
 
   def input(%{field: %Phoenix.HTML.FormField{} = field} = assigns) do
@@ -225,13 +226,28 @@ defmodule AgentboardWeb.CoreComponents do
 
       <.icon name="inbox" />
   """
-  attr :name, :string, required: true, values: ~w(inbox)
+  attr :name, :string, required: true, values: ~w(inbox people plus)
 
   def icon(%{name: "inbox"} = assigns) do
     ~H"""
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M3 12h5l1.5 3h5L16 12h5M5 5h14l2 7v7H3v-7z" />
     </svg>
+    """
+  end
+
+  def icon(%{name: "people"} = assigns) do
+    ~H"""
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.5" /><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6" />
+      <rect x="16" y="6" width="5" height="5" rx="1" /><path d="M17.5 14c2.5 0 4 2 4 5" />
+    </svg>
+    """
+  end
+
+  def icon(%{name: "plus"} = assigns) do
+    ~H"""
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
     """
   end
 
