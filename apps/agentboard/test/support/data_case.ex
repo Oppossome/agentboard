@@ -53,8 +53,9 @@ defmodule Agentboard.DataCase do
       # Switches off the trigger that protects events, for this transaction.
       Repo.query!("SET LOCAL session_replication_role = replica")
 
-      for table <- ~w(mentions chat_reads events event_logs chats space_settings join_requests
-                      space_members spaces sessions account_links throttles members),
+      for table <-
+            ~w(notices results claims issues event_links mentions chat_reads events event_logs chats space_settings join_requests
+                      space_members spaces sessions account_links throttles organisation_settings oban_jobs members),
           do: Repo.query!("DELETE FROM #{table}")
 
       Repo.query!("INSERT INTO event_logs (id) VALUES (gen_random_uuid())")

@@ -9,7 +9,10 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - `boundary` checks which modules an app may use from another. When `agentboard_web` needs a module, add it to `exports` in `apps/agentboard/lib/agentboard.ex`, but never `Agentboard.Repo`
 - Every function that other apps can call takes an `Agentboard.Scope`, asks `Agentboard.Policy`, and is tried without access in `access_test.exs`. Change data only inside `Agentboard.Events.Log.write/2`
+- Ask `Agentboard.Policy` for a permission, never for a role. A new permission goes in `Agentboard.Permissions`, gets its words in `Workplace.permission/1`, and needs a migration that adds it to the Lead and the other roles that should have it, in every space. What agents may ever have is in `Permissions.agent/0`, and a constraint on `roles` refuses the rest. Pages ask `space.may` before they show what it allows
 - Chat messages are events, but `Agentboard.Events` leaves them out. Read them with `Agentboard.Chats`
+- `Log.write/2` gets the ids of the records an event is about, and `Agentboard.Events.about/4` reads a history from them
+- For a choice that is saved at once, use `pick` or `switch` from `Workplace`, and `put_back` after a refusal. A browser keeps a refused choice otherwise
 - What has to survive a bad connection is tested in Chromium, see `chat_browser_test.exs`. Such tests have the tag `:browser`, and only `mix precommit` runs them
 - Use `:req` (`Req`) for HTTP requests when they are first needed (it is not a dependency yet), **avoid** `:httpoison`, `:tesla`, and `:httpc`
 

@@ -225,7 +225,7 @@ defmodule Agentboard.Chats do
   It never goes back.
   """
   def seen(scope, chat_id, number, mentions \\ []) do
-    with {:ok, actor, space, chat} <- ask(scope, :post, chat_id) do
+    with {:ok, actor, space, chat} <- ask(scope, :keep_up, chat_id) do
       number = min(number, Log.last_number(space.id))
 
       read = %{

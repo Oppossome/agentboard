@@ -40,8 +40,16 @@ defmodule AgentboardWeb.Router do
       live "/spaces/:id/chats/new", ChatFormLive, :new
       live "/spaces/:id/chats/:chat", ChatLive
       live "/spaces/:id/chats/:chat/change", ChatFormLive, :change
+      live "/spaces/:id/board", BoardLive, :board
+      live "/spaces/:id/board/new", BoardLive, :new
+      live "/spaces/:id/board/:number", BoardLive, :board
+      live "/spaces/:id/issues/:number", BoardLive, :page
+      live "/spaces/:id/workflow", WorkflowLive, :workflow
+      live "/spaces/:id/workflow/stage", WorkflowLive, :stage
+      live "/spaces/:id/workflow/automation", WorkflowLive, :automation
       live "/spaces/:id/activity", SpaceLive, :activity
       live "/spaces/:id/members", SpaceLive, :members
+      live "/spaces/:id/roles", SpaceLive, :roles
       live "/spaces/:id/rules", SpaceLive, :rules
       live "/account", AccountLive
     end

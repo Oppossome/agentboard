@@ -4,8 +4,21 @@ defmodule Agentboard.AccessTest do
   function has to be added here, or the first test fails.
   """
   use Agentboard.DataCase
-  import Agentboard.Fixtures
-  alias Agentboard.{Accounts, Chats, Events, Members, Spaces}
+  import Agentboard.Fixtures, except: [issue: 1, issue: 2]
+
+  alias Agentboard.{
+    Accounts,
+    Chats,
+    Events,
+    Issues,
+    Members,
+    Permissions,
+    Spaces,
+    Workflow,
+    Workflows
+  }
+
+  alias Agentboard.Spaces.Role
 
   # These are for someone who isn't logged in yet, or hold no data.
   @without_scope [
@@ -15,7 +28,13 @@ defmodule Agentboard.AccessTest do
     {Accounts, :use_link, 2},
     {Accounts, :session_days, 0},
     {Accounts, :link_days, 0},
-    {Chats, :longest, 0}
+    {Chats, :longest, 0},
+    {Issues, :claim_days, 0},
+    {Issues, :title_length, 0},
+    # Only for the code around it: a list of words, without who asked.
+    {Workflows, :required, 0},
+    # Finds only the notices of whoever asks, see issues_test.exs.
+    {Issues, :close_notice, 2}
   ]
 
   # The id of the space's own chat, or the same wrong id when there is no such space.
@@ -23,6 +42,27 @@ defmodule Agentboard.AccessTest do
     with {:ok, id} <- Ecto.UUID.cast(space.id),
          %{id: chat} <- Repo.get_by(Chats.Chat, space_id: id, name: "General") do
       chat
+    else
+      _ -> space.id
+    end
+  end
+
+  # An issue of the space, or again the same wrong id.
+  defp issue(space) do
+    with {:ok, id} <- Ecto.UUID.cast(space.id),
+         true <- Repo.exists?(from s in Spaces.Space, where: s.id == ^id) do
+      issue = %Issues.Issue{
+        space_id: id,
+        by_id: space.lead_id,
+        number: 1,
+        title: "Work",
+        kind: :feature,
+        stage: "ready",
+        settings_version: 1
+      }
+
+      found = Repo.get_by(Issues.Issue, space_id: id, number: 1)
+      (found || Repo.insert!(issue)).id
     else
       _ -> space.id
     end
@@ -47,6 +87,27 @@ defmodule Agentboard.AccessTest do
       {Events, :since, 3} => &Events.since(&1, &2.id, 0),
       {Events, :recent, 2} => &Events.recent(&1, &2.id),
       {Events, :recent, 3} => &Events.recent(&1, &2.id, by: :person),
+      {Events, :about, 3} => &Events.about(&1, &2.id, issue(&2)),
+      {Events, :about, 4} => &Events.about(&1, &2.id, issue(&2), before: 9),
+      {Issues, :board, 2} => &Issues.board(&1, &2.id),
+      {Issues, :get, 3} => &(issue(&2) && Issues.get(&1, &2.id, 1)),
+      {Issues, :create, 3} => &Issues.create(&1, &2.id, %{title: "New", kind: "chore"}),
+      {Issues, :create_from_message, 3} => &Issues.create_from_message(&1, chat(&2), 1),
+      {Issues, :from_messages, 2} => &Issues.from_messages(&1, chat(&2)),
+      {Issues, :claim, 2} => &Issues.claim(&1, issue(&2)),
+      {Issues, :renew, 2} => &Issues.renew(&1, issue(&2)),
+      {Issues, :release, 2} => &Issues.release(&1, issue(&2)),
+      {Issues, :result, 4} => &Issues.result(&1, issue(&2), 1, :passed),
+      {Issues, :skip_review, 4} => &Issues.skip_review(&1, issue(&2), 1, "Why"),
+      {Issues, :decide, 4} => &Issues.decide(&1, issue(&2), 1, :once_more),
+      {Issues, :ask_someone, 3} => &Issues.ask_someone(&1, issue(&2), &2.lead_id),
+      {Issues, :change_kind, 3} => &Issues.change_kind(&1, issue(&2), "data"),
+      {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
+      {Workflows, :get, 2} => &Workflows.get(&1, &2.id),
+      {Workflows, :save, 4} => &Workflows.save(&1, &2.id, 1, Workflow.ready_made("No review")),
+      {Workflows, :save, 5} =>
+        &Workflows.save(&1, &2.id, 1, Workflow.ready_made("No review"), "build"),
+      {Workflows, :use_ready_made, 4} => &Workflows.use_ready_made(&1, &2.id, 1, "No review"),
       {Spaces, :get, 2} => &Spaces.get(&1, &2.id),
       {Spaces, :members, 2} => &Spaces.members(&1, &2.id),
       {Spaces, :settings, 2} => &Spaces.settings(&1, &2.id),
@@ -55,6 +116,14 @@ defmodule Agentboard.AccessTest do
       {Spaces, :let_in, 3} => &Spaces.let_in(&1, &2.id, &2.lead_id),
       {Spaces, :bring_in, 3} => &Spaces.bring_in(&1, &2.id, &2.lead_id),
       {Spaces, :remove, 3} => &Spaces.remove(&1, &2.id, &2.lead_id),
+      {Spaces, :give_role, 4} => &Spaces.give_role(&1, &2.id, &2.lead_id, "maintainer"),
+      {Spaces, :roles, 2} => &Spaces.roles(&1, &2.id),
+      {Spaces, :add_role, 3} => &Spaces.add_role(&1, &2.id, %{name: "New"}),
+      {Spaces, :add_role, 4} => &Spaces.add_role(&1, &2.id, %{name: "Newer"}, nil),
+      {Spaces, :rename_role, 4} => &Spaces.rename_role(&1, &2.id, "member", %{name: "All"}),
+      {Spaces, :allow_role, 5} =>
+        &Spaces.allow_role(&1, &2.id, "member", "change_settings", true),
+      {Spaces, :delete_role, 3} => &Spaces.delete_role(&1, &2.id, "maintainer"),
       {Spaces, :leave, 2} => &Spaces.leave(&1, &2.id),
       {Spaces, :hand_over, 3} => &Spaces.hand_over(&1, &2.id, &2.lead_id),
       {Spaces, :change_settings, 3} => &Spaces.change_settings(&1, &2.id, %{access: :open})
@@ -66,18 +135,22 @@ defmodule Agentboard.AccessTest do
     %{
       {Members, :add_person, 2} => &Members.add_person(&1, %{name: "new"}),
       {Members, :add_agent, 2} => &Members.add_agent(&1, %{name: "new"}),
+      {Members, :allow, 4} => &Members.allow(&1, member.id, "skip_required_review", true),
       {Accounts, :make_link, 2} => &Accounts.make_link(&1, member.id),
       {Accounts, :close, 2} => &Accounts.close(&1, member.id),
       {Accounts, :change_password, 3} =>
         &Accounts.change_password(&1, password(), "another long password"),
       {Accounts, :log_out, 1} => &Accounts.log_out/1,
       {Spaces, :create, 2} => &Spaces.create(&1, %{name: "New"}),
+      {Workflows, :require_person, 3} => &Workflows.require_person(&1, "data", true),
       {Events, :subscribe, 1} => &Events.subscribe/1
     }
   end
 
   defp lists do
     %{
+      {Issues, :waiting, 1} => &Issues.waiting/1,
+      {Issues, :notices, 1} => &Issues.notices/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
       {Members, :list, 1} => &Members.list/1,
@@ -89,7 +162,7 @@ defmodule Agentboard.AccessTest do
 
   test "every public function is tried here" do
     public =
-      for module <- [Accounts, Chats, Events, Members, Spaces],
+      for module <- [Accounts, Chats, Events, Issues, Members, Spaces, Workflows],
           {name, arity} <- module.__info__(:functions),
           do: {module, name, arity}
 
@@ -154,12 +227,29 @@ defmodule Agentboard.AccessTest do
           :change_settings,
           :leave,
           :hand_over,
+          :give_role,
+          :add_role,
+          :rename_role,
+          :allow_role,
+          :delete_role,
+          :skip_review,
           :post,
           :seen,
           :create,
           :change,
           :archive,
-          :bring_back
+          :bring_back,
+          :create_from_message,
+          :claim,
+          :renew,
+          :release,
+          :result,
+          :decide,
+          :ask_someone,
+          :change_kind,
+          :write,
+          :save,
+          :use_ready_made
         ],
         do: assert({:error, :forbidden} = call.(outsider, space))
 
@@ -182,7 +272,9 @@ defmodule Agentboard.AccessTest do
 
     assert {:ok, _} = Events.recent(scope(agent), space.id)
 
-    for {{_, name, _}, call} <- in_space(),
+    for {{module, name, _}, call} <- in_space(),
+        # Adding work is fine, changing the space is not.
+        {module, name} != {Issues, :create},
         name in [
           :join,
           :ask_to_join,
@@ -192,10 +284,20 @@ defmodule Agentboard.AccessTest do
           :change_settings,
           :leave,
           :hand_over,
+          :give_role,
+          :add_role,
+          :rename_role,
+          :allow_role,
+          :delete_role,
+          :skip_review,
           :create,
           :change,
           :archive,
-          :bring_back
+          :bring_back,
+          :decide,
+          :ask_someone,
+          :save,
+          :use_ready_made
         ],
         do: assert({:error, :forbidden} = call.(scope(agent), space))
 
@@ -211,8 +313,10 @@ defmodule Agentboard.AccessTest do
     for key <- [
           {Members, :add_person, 2},
           {Members, :add_agent, 2},
+          {Members, :allow, 4},
           {Accounts, :make_link, 2},
-          {Accounts, :close, 2}
+          {Accounts, :close, 2},
+          {Workflows, :require_person, 3}
         ],
         do: assert({:error, :forbidden} = calls[key].(scope(member)))
   end
@@ -240,6 +344,88 @@ defmodule Agentboard.AccessTest do
 
     {:ok, _} = Spaces.remove(scope(lead), space.id, member.id)
     for {_, call} <- in_space(), do: assert({:error, :not_found} = call.(scope(member), space))
+  end
+
+  # What each function needs, for someone who is in the space. Those that aren't here are
+  # for everyone in it.
+  @needs %{
+    work: ~w(create_issue create_from_message claim renew change_kind write)a,
+    post: ~w(post)a,
+    review: ~w(decide ask_someone)a,
+    arrange_chats: ~w(create change archive bring_back)a,
+    manage_members: ~w(let_in bring_in remove)a,
+    manage_roles: ~w(give_role add_role rename_role allow_role delete_role)a,
+    change_workflow: ~w(save use_ready_made)a,
+    change_settings: ~w(change_settings)a,
+    skip_review: ~w(skip_review)a,
+    # Only the lead, whatever a role says.
+    nobody: ~w(hand_over)a
+  }
+
+  test "the database refuses a role for agents with what agents never do" do
+    space = space(person())
+    assert [] = Permissions.agent() -- Permissions.space()
+
+    for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review) do
+      assert p not in Enum.map(Permissions.agent(), &to_string/1)
+      role = %Role{space_id: space.id, key: p, name: p, kind: :agent, permissions: ["work", p]}
+
+      assert_raise Ecto.ConstraintError, ~r/agents_never_get_these/, fn ->
+        Repo.insert!(role, mode: :savepoint)
+      end
+    end
+  end
+
+  test "a role allows exactly what its permissions say, for people and agents alike" do
+    never = ~w(manage_members manage_roles change_workflow change_settings skip_review)a
+
+    for kind <- [:person, :agent],
+        permission <- Permissions.space(),
+        kind == :person or permission not in never do
+      member = if kind == :person, do: person(), else: agent()
+      space = space(person(), :open, [member])
+      name = to_string(permission)
+      role = %Role{space_id: space.id, key: name, name: name, kind: member.kind}
+      Repo.insert!(%{role | permissions: [name]})
+
+      Repo.update_all(from(sm in "space_members", where: sm.member_id == ^dump(member.id)),
+        set: [role: name]
+      )
+
+      for {{module, name, _}, call} <- in_space(), name != :leave do
+        name = if {module, name} == {Issues, :create}, do: :create_issue, else: name
+        needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
+
+        allowed? =
+          needs == permission and
+            (member.kind == :person or permission in Permissions.agent())
+
+        answer = call.(scope(member), space)
+
+        cond do
+          needs != nil and not allowed? ->
+            assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
+
+          # These ask for more than the permission, such as who has the issue.
+          name in ~w(renew release result decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+            :ok
+
+          true ->
+            refute {name, permission, answer} == {name, permission, {:error, :forbidden}}
+        end
+      end
+    end
+  end
+
+  test "a space starts with four roles, and the lead's has every permission" do
+    lead = person()
+    {:ok, roles} = Spaces.roles(scope(lead), space(lead).id)
+    roles = Map.new(roles, &{&1.key, &1.permissions})
+    assert Map.keys(roles) == ~w(agent lead maintainer member)
+    assert roles["agent"] == [:work, :post]
+    assert roles["lead"] == Permissions.space()
+    assert roles["lead"] -- roles["maintainer"] == [:manage_roles]
+    assert roles["member"] == ~w(work post review arrange_chats)a
   end
 
   defp dump(id), do: Ecto.UUID.dump!(id)

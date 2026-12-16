@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.SpacesLive do
   @moduledoc "Every space you may know about, and the form for a new one."
   use AgentboardWeb, :live_view
-  alias Agentboard.Spaces
+  alias Agentboard.{Spaces, Workflow}
 
   @impl true
   def mount(_params, _session, socket), do: {:ok, load(socket)}
@@ -29,7 +29,8 @@ defmodule AgentboardWeb.SpacesLive do
          |> push_navigate(to: ~p"/spaces/#{space.id}/members")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :form, to_form(changeset, as: :space, action: :insert))}
+        {:noreply,
+         assign(socket, :form, %{to_form(changeset, as: :space, action: :insert) | params: params})}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("You can't start a space."))}
@@ -50,7 +51,7 @@ defmodule AgentboardWeb.SpacesLive do
          socket
          |> put_flash(
            :info,
-           gettext("Asked the lead of %{space} to let you in", space: space.name)
+           gettext("Asked %{space} to let you in", space: space.name)
          )
          |> load()}
 
@@ -133,6 +134,16 @@ defmodule AgentboardWeb.SpacesLive do
 
       <.form :if={@live_action == :new} for={@form} id="space-form" class="stack" phx-submit="create">
         <.input field={@form[:name]} label={gettext("Name")} maxlength="40" required />
+        <div>
+          <.input
+            field={@form[:prefix]}
+            label={gettext("Prefix for issues")}
+            maxlength="5"
+            pattern="[A-Za-z]{2,5}"
+            placeholder={gettext("Such as AB, for AB-12")}
+          />
+          <span class="d">{gettext("2 to 5 letters. Leave it empty to make one from the name.")}</span>
+        </div>
         <.input field={@form[:purpose]} label={gettext("What is it for?")} maxlength="120" />
         <.input
           field={@form[:access]}
@@ -140,6 +151,15 @@ defmodule AgentboardWeb.SpacesLive do
           label={gettext("Who can join?")}
           options={access_options()}
         />
+        <div>
+          <.input
+            field={@form[:workflow]}
+            type="select"
+            label={gettext("How does work get finished?")}
+            options={Workflow.ready_made()}
+          />
+          <span class="d">{gettext("You can change every stage later")}</span>
+        </div>
         <div class="acts">
           <.button id="create-space" variant="primary">{gettext("Create space")}</.button>
           <.button patch={~p"/spaces"}>{gettext("Cancel")}</.button>

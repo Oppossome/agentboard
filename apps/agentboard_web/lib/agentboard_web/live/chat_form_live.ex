@@ -20,13 +20,13 @@ defmodule AgentboardWeb.ChatFormLive do
     to_form(%{"name" => chat.name, "purpose" => chat.purpose}, as: :chat)
   end
 
-  # Only for people in the space. Everyone else goes back to where they can be.
+  # Only for those whose role allows it. Everyone else goes back to where they can be.
   defp load(%{assigns: %{current_scope: scope, id: id, chat_id: chat_id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, chats} <- Chats.list(scope, id) do
       chat = Enum.find(chats, &(&1.id == chat_id))
 
-      if space.mine and (chat || socket.assigns.live_action == :new) do
+      if :arrange_chats in space.may and (chat || socket.assigns.live_action == :new) do
         title =
           if chat, do: gettext("Change %{chat}", chat: chat.name), else: gettext("New chat")
 

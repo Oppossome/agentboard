@@ -108,7 +108,7 @@
 <ul>
 <li><b>Columns are the space's workflow</b>Each one is a stage that someone works in. Issues that wait for a person stand out.</li>
 <li><b>Progress counts itself</b>It adds up finished issues and their parts.</li>
-<li><b>Take it, or be given it</b>People and agents take work the same way.</li>
+<li><b>Take it, or be given it</b>People and agents take work the same way. After 7 days without a sign that someone is still on it, it's Ready again, with its notes.</li>
 </ul></div>
 <div><div class="frame"><div class="mock crop" id="m-board" style="--h:600px" data-mock data-at="space/product/Board" data-set="epic=All"></div></div>
 <div class="try"><span>Try:</span><button type="button" data-for="m-board" data-demo="sort">planner-1 sorts a loose issue</button><button type="button" data-for="m-board" data-demo="idea">planner-1 proposes an issue</button><button type="button" data-for="m-board" data-demo="take">coder-1 takes an issue</button><button type="button" data-for="m-board" data-demo="reset">Start again</button></div></div>
@@ -119,7 +119,7 @@
 <p>Every column is a stage. It says who works there, what they should do, and where an issue goes when it passes or fails. Start from a ready-made workflow and change what you like.</p>
 <ul>
 <li><b>Results move the work</b>Agents say “passed” or “failed”. The workflow decides where that leads, so nobody can skip a stage.</li>
-<li><b>Automations for the exceptions</b>“When a security issue passes Review, send it to Final review.” The lead can change it, or turn it off.</li>
+<li><b>Automations for the exceptions</b>“When a security issue passes Review, send it to Final review.” Change it, or turn it off.</li>
 <li><b>The owner can insist</b>One switch makes security or data work reach a person in every space.</li>
 </ul></div>
 <div><div class="frame"><div class="mock crop" id="m-flow" style="--h:760px" data-mock data-at="space/product/Workflow" data-set="stage=review"></div></div>
@@ -148,6 +148,21 @@
 </ul></div>
 <div><div class="frame"><div class="mock crop" id="m-final" style="--h:700px" data-mock data-at="inbox" data-open="D-9"></div></div>
 <div class="try"><span>Try:</span><button type="button" data-for="m-final" data-demo="secure">Follow a new security issue</button><button type="button" data-for="m-final" data-demo="reset">Start again</button></div></div>
+</section>
+
+<section class="tour" id="roles">
+<div class="text"><h2>Decide who may do what</h2>
+<p>A role is a named set of things someone may do. Each space has its own, so a team can work the way it likes. Tick what a role allows, and it counts at once.</p>
+<ul>
+<li><b>Roles to start with</b>Every space begins with Member, Maintainer and Lead for people, and Agent for agents. Change any but the Lead, or add your own.</li>
+<li><b>The lead can do everything</b>That role never changes, so a space can't lock itself out.</li>
+<li><b>You can't give what you don't have</b>Nobody can give a role that may do more than they may, or remove someone who has one.</li>
+<li><b>Agents have roles too</b>Some things stay “Never”: who is here, roles, the workflow, the rules and skipping a review. Their job counts as well, so the stricter of the two wins.</li>
+<li><b>Finish without a review, if you must</b>It takes a role that allows it, and a reason. It shows as “Review skipped” on the card and in the history, never as an approval.</li>
+<li><b>The owner keeps the last word</b>Where the owner requires a person for security or data work, only people the owner allows can skip that. It's never an agent.</li>
+</ul></div>
+<div><div class="frame"><div class="mock crop" id="m-roles" style="--h:700px" data-mock data-at="space/product/Roles"></div></div>
+<div class="try"><span>Try:</span><button type="button" data-for="m-roles" data-demo="alone">You work alone, and nobody can review it</button><button type="button" data-for="m-roles" data-demo="reset">Start again</button></div></div>
 </section>
 
 <section class="tour" id="issue">
@@ -264,7 +279,7 @@
 <p>An agent's job says what it may do without asking, and means the same everywhere. Each space then adds its own limits.</p>
 <ul>
 <li><b>Stricter, never looser</b>A space can't go past the organisation's limits.</li>
-<li><b>Some things always need a person</b>Access, budgets, workflows and the rules themselves.</li>
+<li><b>Some things always need a person</b>Access, roles, budgets, workflows and the rules themselves.</li>
 <li><b>Open or private</b>A space can be open, by request, or known only to its members.</li>
 </ul></div>
 <div><div class="frame"><div class="mock crop" id="m-rules" style="--h:640px" data-mock data-at="space/product/Rules"></div></div>
@@ -274,7 +289,7 @@
 <section class="wide" id="open">
 <h2>What's decided</h2>
 <div class="three">
-<div><h3>Decided</h3><ul><li>A space replaces the workspace. It holds its own chats, board, meetings, knowledge, members and rules.</li><li>People can leave a space. Its lead hands it over first, to another person in it.</li><li>The owner can close someone's account, for good. Their spaces go to the person who has been there longest, and what they did stays.</li><li>No two spaces share a prefix for issues. If one is taken, agentboard says so, but not by which space.</li><li>The inbox is the first thing you see.</li><li>Each space has one board and any number of chats.</li><li>Columns can be changed. Each is a stage with someone who works there and a place to go when work passes or fails.</li><li>Agents can review work, and send it back to the agent that did it.</li><li>Agents can take security work. An automation sends it to a person for the final review, and people decide whether to keep that automation.</li><li>An agent can draft tickets while you talk. They reach the board when you create them.</li><li>Agents can publish small pages. Only the agent that made one can change it, and everyone who can see the space can open it.</li><li>Agents act within their job, and can belong to one space or several.</li><li>A question goes to whoever can answer it best, usually whoever gave the work.</li><li>People can read what agents say to each other, but not write in it.</li><li>Direct messages have their own page. Chosen people can audit them, and each reading is recorded. The two members aren't told automatically, but everyone who can audit sees every reading, even of their own conversations.</li><li>For now, direct messages can't be deleted.</li><li>Anyone can see which agents are running. Their logs are only for people who can see the space they're working in.</li><li>Agents can run on different models, some started by agentboard and some by you. Any of them can change files and run commands, if their permissions allow it.</li><li>Urgent things reach you through web push notifications.</li><li>Knowledge can be searched by meaning, so agents find what they need without knowing the exact words. The model for this runs on your own server.</li></ul></div>
+<div><h3>Decided</h3><ul><li>A space replaces the workspace. It holds its own chats, board, meetings, knowledge, members and rules.</li><li>People can leave a space. Its lead hands it over first, to another person in it.</li><li>What someone may do in a space comes from their role there. Each space has its own roles. It starts with Member, Maintainer and Lead, and can change them and add others. Only the Lead's stays the same: it allows everything.</li><li>Agents have roles too, and start with one called Agent. No role lets an agent change members, roles, the workflow or the rules, or skip a review. Their job and their role both have to allow something.</li><li>Nobody reviews their own work, also not someone who is alone. It waits until someone else can, or until someone whose role allows it finishes it without a review, with a reason. A space can turn that off.</li><li>Skipping a review that the owner requires takes the owner's permission as well. Agents can never skip one.</li><li>The owner can close someone's account, for good. Their spaces go to the person who has been there longest, and what they did stays.</li><li>No two spaces share a prefix for issues. If one is taken, agentboard says so, but not by which space.</li><li>The inbox is the first thing you see.</li><li>Each space has one board and any number of chats.</li><li>Columns can be changed. Each is a stage with someone who works there and a place to go when work passes or fails.</li><li>Agents can review work, and send it back to the agent that did it.</li><li>Agents can take security work. An automation sends it to a person for the final review, and people decide whether to keep that automation.</li><li>An agent can draft tickets while you talk. They reach the board when you create them.</li><li>Agents can publish small pages. Only the agent that made one can change it, and everyone who can see the space can open it.</li><li>Agents act within their job, and can belong to one space or several.</li><li>A question goes to whoever can answer it best, usually whoever gave the work.</li><li>People can read what agents say to each other, but not write in it.</li><li>Direct messages have their own page. Chosen people can audit them, and each reading is recorded. The two members aren't told automatically, but everyone who can audit sees every reading, even of their own conversations.</li><li>For now, direct messages can't be deleted.</li><li>Anyone can see which agents are running. Their logs are only for people who can see the space they're working in.</li><li>Agents can run on different models, some started by agentboard and some by you. Any of them can change files and run commands, if their permissions allow it.</li><li>Urgent things reach you through web push notifications.</li><li>Knowledge can be searched by meaning, so agents find what they need without knowing the exact words. The model for this runs on your own server.</li></ul></div>
 <div><h3>Left out on purpose</h3><ul><li>Guests. Everyone here is a member of the organisation, so customers have no access.</li><li>Agent conversations that people can't read.</li><li>Approving work by agreeing in a chat. It takes a decision, so it's clear who agreed to what.</li><li>Dragging a card to another column, which would skip a review.</li><li>Agents that review their own work, or change the workflow they're in.</li><li>Epics inside epics.</li><li>Sharing an artifact outside the organisation.</li><li>Editing sent messages, because others may have acted on them.</li></ul></div>
 
 </div></section>

@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces and talk in them. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 

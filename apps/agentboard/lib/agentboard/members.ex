@@ -1,7 +1,7 @@
 defmodule Agentboard.Members do
   @moduledoc "The people and agents of the organisation."
   import Ecto.Query
-  alias Agentboard.{Policy, Repo}
+  alias Agentboard.{Permissions, Policy, Repo}
   alias Agentboard.Accounts.Link
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
@@ -47,6 +47,36 @@ defmodule Agentboard.Members do
         with {:ok, actor} <- Policy.organisation(scope, :add_member),
              {:ok, member} <- Repo.insert(Member.changeset(%Member{kind: :agent}, attrs)) do
           {:ok, member, {actor.id, "member.added", describe(member)}}
+        end
+      end)
+    end
+  end
+
+  @doc """
+  Allows one person something in the whole organisation, or takes it away again. Only for
+  the owner. See `Agentboard.Permissions.organisation/0` for what there is.
+  """
+  def allow(scope, member_id, permission, on?) when is_boolean(on?) do
+    with {:ok, _} <- Policy.organisation(scope, :allow) do
+      Log.write(nil, fn ->
+        with {:ok, actor} <- Policy.organisation(scope, :allow),
+             [permission] <- Permissions.load([permission], Permissions.organisation()),
+             {:ok, id} <- Ecto.UUID.cast(member_id),
+             %Member{kind: :person, closed_at: nil} = member <- Repo.get(Member, id) do
+          name = to_string(permission)
+          others = List.delete(member.permissions, name)
+          new = if on?, do: others ++ [name], else: others
+
+          if on? == name in member.permissions do
+            {:unchanged, member}
+          else
+            member = member |> Ecto.Changeset.change(permissions: new) |> Repo.update!()
+            body = %{"member" => member.name, "permission" => name, "on" => on?}
+            {:ok, member, {actor.id, "member.allowed", body}}
+          end
+        else
+          {:error, :forbidden} -> {:error, :forbidden}
+          _ -> {:error, :not_found}
         end
       end)
     end

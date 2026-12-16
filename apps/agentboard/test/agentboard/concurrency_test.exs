@@ -6,7 +6,7 @@ defmodule Agentboard.ConcurrencyTest do
   use ExUnit.Case, async: false
   import Agentboard.Fixtures
   import Ecto.Query
-  alias Agentboard.{Accounts, Chats, Events, Repo, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Issues, Repo, Spaces}
   alias Agentboard.Accounts.Link
   alias Agentboard.Events.{Event, Log}
   alias Ecto.Adapters.SQL.Sandbox
@@ -115,6 +115,36 @@ defmodule Agentboard.ConcurrencyTest do
     results = together(6, fn _ -> Chats.post(scope(lead), chat.id, id, "Hello") end)
     assert Enum.all?(results, &match?({:ok, _}, &1))
     assert {:ok, [_], false} = unboxed(fn -> Chats.recent(scope(lead), chat.id) end)
+  end
+
+  test "of everyone who takes an issue at once, one gets it and the others are told who" do
+    lead = unboxed(fn -> person() end)
+    members = unboxed(fn -> for _ <- 1..8, do: person() end)
+    space = unboxed(fn -> space(lead, :open, members) end)
+
+    for _ <- 1..5 do
+      issue = unboxed(fn -> issue(space) end)
+      results = together(8, &Issues.claim(scope(Enum.at(members, &1 - 1)), issue.id))
+      assert [{{:ok, _}, won}] = for({{:ok, _}, _} = r <- Enum.zip(results, members), do: r)
+
+      assert List.duplicate({:error, {:taken, won.name}}, 7) ==
+               for({:error, _} = e <- results, do: e)
+
+      assert {:ok, %{issue: %{claim: %{member: holder}}}} =
+               unboxed(fn -> Issues.get(scope(lead), space.id, issue.number) end)
+
+      assert holder.id == won.id
+    end
+  end
+
+  test "two spaces that want the same prefix at once don't both get it" do
+    people = unboxed(fn -> for _ <- 1..6, do: person() end)
+
+    results =
+      together(6, &Spaces.create(scope(Enum.at(people, &1 - 1)), %{name: "X", prefix: "ab"}))
+
+    assert 1 = Enum.count(results, &match?({:ok, %{prefix: "AB"}}, &1))
+    assert 5 = Enum.count(results, &match?({:error, %Ecto.Changeset{}}, &1))
   end
 
   test "a link that is used many times at once works once" do

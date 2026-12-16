@@ -1,10 +1,11 @@
 defmodule AgentboardWeb.InboxLive do
   @moduledoc """
-  What needs you, from all your spaces. For now that is who mentions you, and who asks to
-  join them. What is here comes with the rail, see `AgentboardWeb.Auth`.
+  What needs you, from all your spaces: issues to decide about, who asks to join, what
+  happened to your issues and who mentions you. What is here comes with the rail, see
+  `AgentboardWeb.Auth`.
   """
   use AgentboardWeb, :live_view
-  alias Agentboard.Spaces
+  alias Agentboard.{Issues, Spaces}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -26,14 +27,19 @@ defmodule AgentboardWeb.InboxLive do
     {:noreply, socket}
   end
 
+  def handle_event("close", %{"notice" => id}, socket) do
+    Issues.close_notice(socket.assigns.current_scope, id)
+    {:noreply, socket}
+  end
+
   @impl true
   def handle_info({:agentboard, _}, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do
-    %{requests: requests, mentions: mentions} = assigns.rail.inbox
-    count = length(requests) + length(mentions)
-    assigns = assign(assigns, requests: requests, mentions: mentions, count: count)
+    inbox = assigns.rail.inbox
+    count = inbox |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
+    assigns = assigns |> assign(inbox) |> assign(:count, count)
 
     ~H"""
     <Layouts.app
@@ -55,7 +61,31 @@ defmodule AgentboardWeb.InboxLive do
       </:menu>
 
       <p :if={@count == 0} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
-      <h4 :if={@requests != []}>{gettext("Someone is waiting")}</h4>
+      <h4 :if={@requests != [] || @reviews != []}>{gettext("Someone is waiting")}</h4>
+      <.link
+        :for={i <- @reviews}
+        id={"review-#{i.id}"}
+        class="row"
+        navigate={~p"/spaces/#{i.space_id}/board/#{i.number}"}
+      >
+        <.face :if={i.claim} member={i.claim.member} />
+        <span>
+          <b>{i.title}</b>
+          <span class="d">
+            <%= cond do %>
+              <% i.reviewer_id == nil -> %>
+                {gettext("Nobody in %{space} can check %{ref}", ref: i.ref, space: i.space.name)}
+              <% i.waiting == :stuck -> %>
+                {gettext("%{ref} in %{space} failed too often", ref: i.ref, space: i.space.name)}
+              <% true -> %>
+                {gettext("%{ref} in %{space} needs your check", ref: i.ref, space: i.space.name)}
+            <% end %>
+          </span>
+        </span>
+        <span class="m">{if i.waiting == :stuck || !i.reviewer_id,
+          do: gettext("Decide"),
+          else: gettext("Review")}</span>
+      </.link>
       <button
         :for={r <- @requests}
         id={"request-#{r.space_id}-#{r.member.id}"}
@@ -72,6 +102,15 @@ defmodule AgentboardWeb.InboxLive do
         </span>
         <span class="m">{gettext("Let in")}</span>
       </button>
+
+      <h4 :if={@notices != []}>{gettext("Good to know")}</h4>
+      <div :for={n <- @notices} id={"notice-#{n.id}"} class="line">
+        <span>
+          <.link class="link" navigate={~p"/spaces/#{n.issue.space_id}/board/#{n.issue.number}"}>{n.issue.ref} {n.issue.title}</.link>
+          <span class="d">{notice(n)}</span>
+        </span>
+        <.button class="btn small" phx-click="close" phx-value-notice={n.id}>{gettext("Got it")}</.button>
+      </div>
 
       <h4 :if={@mentions != []}>{gettext("When you have time")}</h4>
       <.link
@@ -101,4 +140,25 @@ defmodule AgentboardWeb.InboxLive do
     </Layouts.app>
     """
   end
+
+  defp notice(%{kind: "given", body: body, issue: issue}),
+    do: gettext("%{name} gave it to you in %{space}", name: body["by"], space: issue.space.name)
+
+  defp notice(%{kind: "released", body: body}),
+    do: gettext("%{name} made it Ready again, so it isn't yours any more", name: body["by"])
+
+  defp notice(%{kind: "expired"}),
+    do: gettext("Your time ran out, so it's Ready again. What you wrote is still there.")
+
+  defp notice(%{kind: "told", body: %{"on" => "wait", "stage" => stage}}),
+    do: gettext("It has been in %{stage} for 4 hours", stage: stage)
+
+  defp notice(%{kind: "told", body: %{"on" => "enter", "stage" => stage}}),
+    do: gettext("It arrived in %{stage}", stage: stage)
+
+  defp notice(%{kind: "told", body: %{"on" => "pass", "stage" => stage}}),
+    do: gettext("It passed %{stage}", stage: stage)
+
+  defp notice(%{kind: "told", body: %{"on" => "fail", "stage" => stage}}),
+    do: gettext("It failed %{stage}", stage: stage)
 end

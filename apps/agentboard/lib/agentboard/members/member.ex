@@ -9,6 +9,10 @@ defmodule Agentboard.Members.Member do
     field :name, :string
     field :job, :string, default: ""
     field :owner, :boolean, default: false
+    # What the owner allows this person everywhere, see `Agentboard.Permissions`.
+    field :permissions, {:array, :string}, default: []
+    # The key of their role in one space. Filled by `Agentboard.Spaces.members/2`.
+    field :role, :string, virtual: true
     field :password_hash, :string, redact: true
     field :closed_at, :utc_datetime_usec
     many_to_many :spaces, Agentboard.Spaces.Space, join_through: "space_members"

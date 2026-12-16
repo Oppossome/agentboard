@@ -119,4 +119,123 @@ defmodule AgentboardWeb.SpaceLiveTest do
     view |> form("#settings", settings: %{access: "private"}) |> render_change()
     assert {:ok, %{access: :private}} = Spaces.get(scope(lead), space.id)
   end
+
+  describe "roles" do
+    setup %{conn: conn} do
+      [sam, dana, omar] = for n <- ~w(sam dana omar), do: person(name: n)
+      space = space(sam, :open, [dana, omar, agent(name: "coder-1")])
+      {:ok, view, _} = conn |> log_in(sam) |> live(~p"/spaces/#{space.id}/members")
+      {:ok, theirs, _} = conn |> log_in(dana) |> live(~p"/spaces/#{space.id}/members")
+      %{sam: sam, dana: dana, omar: omar, space: space, view: view, theirs: theirs}
+    end
+
+    test "are given by the lead, and change what someone can do at once", c do
+      refute has_element?(c.theirs, ".remove")
+      refute has_element?(c.view, "#role-#{c.sam.id}")
+      assert has_element?(c.view, "#member-#{c.sam.id} .chip", "Lead")
+      refute has_element?(c.view, "#role-#{c.dana.id} option", "Lead")
+      c.view |> form("#role-#{c.dana.id}", role: %{c.dana.id => "maintainer"}) |> render_change()
+      assert has_element?(c.theirs, "#member-#{c.omar.id} .remove")
+      refute has_element?(c.theirs, "#member-#{c.sam.id} .remove")
+      refute has_element?(c.theirs, "[id^=role-]")
+      assert has_element?(c.theirs, "#leave")
+      c.theirs |> element("#member-#{c.omar.id} .remove") |> render_click()
+      refute has_element?(c.view, "#member-#{c.omar.id}")
+      {:ok, view, _} = live(log_in(c.conn, c.omar), ~p"/spaces/#{c.space.id}/activity")
+      assert has_element?(view, "#events", "Changed the role of dana from Member to Maintainer")
+    end
+
+    test "are changed on their own page, and count at once for who has them", c do
+      {:ok, roles, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/roles")
+      {:ok, others, _} = live(log_in(c.conn, c.dana), ~p"/spaces/#{c.space.id}/roles")
+      {:ok, chat, _} = live(log_in(c.conn, c.dana), ~p"/spaces/#{c.space.id}")
+      {:ok, board, _} = live(log_in(c.conn, c.dana), ~p"/spaces/#{c.space.id}/board")
+
+      # Everyone can read them, and the lead's never changes.
+      assert has_element?(others, "#allow-member-post input[type=checkbox][checked][disabled]")
+      refute has_element?(others, "#new-role, [id^=rename-], [id^=delete-]")
+      assert has_element?(roles, "#allow-lead-post input[type=checkbox][disabled]")
+      refute has_element?(roles, "#rename-lead, #delete-member")
+
+      assert has_element?(chat, "#composer") and has_element?(chat, "#new-chat")
+      assert has_element?(board, "#new-issue")
+
+      for p <- ~w(post arrange_chats work),
+          do: roles |> form("#allow-member-#{p}", on: "false") |> render_change()
+
+      refute has_element?(roles, "#allow-member-post input[checked]")
+      refute has_element?(others, "#allow-member-post input[checked]")
+      refute has_element?(chat, "#composer, #new-chat, #change-chat")
+      assert has_element?(chat, "#no-writing")
+      refute has_element?(board, "#new-issue")
+
+      {:ok, view, _} = live(log_in(c.conn, c.omar), ~p"/spaces/#{c.space.id}/activity")
+
+      assert has_element?(
+               view,
+               "#events",
+               "No longer allows everyone with the role Member: Write"
+             )
+    end
+
+    test "are there for agents too, without what agents never do", c do
+      {:ok, view, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/roles")
+      assert has_element?(view, "#column-agent", "1 agent")
+      assert has_element?(view, "#allow-agent-work input[checked]")
+      refute has_element?(view, "#allow-agent-manage_roles, #allow-agent-review, #delete-agent")
+
+      view |> element("#new-role") |> render_click()
+      assert has_element?(view, "#role-form option[value=maintainer]")
+      view |> form("#role-form", role: %{name: "Talker", kind: "agent"}) |> render_change()
+      refute has_element?(view, "#role-form option[value=maintainer]")
+      assert has_element?(view, "#role-form option[value=agent][selected]", "Agent")
+      view |> form("#role-form", role: %{name: "Talker"}) |> render_submit()
+
+      {:ok, roles} = Spaces.roles(scope(c.sam), c.space.id)
+      %{key: key, kind: :agent} = Enum.find(roles, &(&1.name == "Talker"))
+      view |> form("#allow-#{key}-work", on: "false") |> render_change()
+
+      {:ok, members} = Spaces.members(scope(c.sam), c.space.id)
+      %{id: coder} = Enum.find(members, &(&1.kind == :agent))
+      refute has_element?(c.view, "#role-#{c.dana.id} option[value='#{key}']")
+      refute has_element?(c.view, "#role-#{coder} option[value=member]")
+      c.view |> form("#role-#{coder}", role: %{coder => key}) |> render_change()
+      assert has_element?(view, "#column-#{key}", "1 agent")
+      assert has_element?(c.theirs, "#member-#{coder} .chip", "Talker")
+    end
+
+    test "can be added, renamed and deleted", c do
+      {:ok, view, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/roles")
+      view |> element("#new-role") |> render_click()
+      view |> form("#role-form", role: %{name: "member", like: "member"}) |> render_submit()
+      assert has_element?(view, "#role-form .error", "already the name")
+      view |> form("#role-form", role: %{name: "Tester", like: "member"}) |> render_submit()
+      refute has_element?(view, "#role-form")
+
+      {:ok, roles} = Spaces.roles(scope(c.sam), c.space.id)
+      %{key: key} = Enum.find(roles, &(&1.name == "Tester"))
+      assert has_element?(view, "#allow-#{key}-work input[checked]")
+      view |> element("#rename-#{key}") |> render_click()
+      view |> form("#role-form", role: %{name: "Checker"}) |> render_submit()
+      assert has_element?(view, "#column-#{key}", "Checker")
+
+      c.view |> form("#role-#{c.dana.id}", role: %{c.dana.id => key}) |> render_change()
+      assert has_element?(view, "#column-#{key}", "1 person")
+      refute has_element?(view, "#delete-#{key}")
+      c.view |> form("#role-#{c.dana.id}", role: %{c.dana.id => "member"}) |> render_change()
+      view |> element("#delete-#{key}") |> render_click()
+      refute has_element?(view, "#column-#{key}")
+    end
+
+    test "don't allow skipping where the rules forbid it", c do
+      {:ok, rules, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/rules")
+      rules |> form("#skip-review", on: "false") |> render_change()
+      {:ok, roles, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/roles")
+      assert has_element?(roles, "#no-skipping")
+      assert {:ok, %{may: may}} = Agentboard.Spaces.get(scope(c.sam), c.space.id)
+      refute :skip_review in may
+      {:ok, rules, _} = live(log_in(c.conn, c.dana), ~p"/spaces/#{c.space.id}/rules")
+      assert has_element?(rules, "#skip-review input[type=checkbox][disabled]")
+    end
+  end
 end

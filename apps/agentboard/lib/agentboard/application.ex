@@ -10,9 +10,8 @@ defmodule Agentboard.Application do
     children = [
       Agentboard.Repo,
       {DNSCluster, query: Application.get_env(:agentboard, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: Agentboard.PubSub}
-      # Start a worker by calling: Agentboard.Worker.start_link(arg)
-      # {Agentboard.Worker, arg}
+      {Phoenix.PubSub, name: Agentboard.PubSub},
+      {Oban, Application.fetch_env!(:agentboard, Oban)}
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Agentboard.Supervisor)

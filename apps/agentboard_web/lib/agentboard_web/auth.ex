@@ -7,7 +7,7 @@ defmodule AgentboardWeb.Auth do
   use Gettext, backend: AgentboardWeb.Gettext
   import Phoenix.Controller
   import Plug.Conn
-  alias Agentboard.{Accounts, Chats, Events, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Issues, Spaces}
   alias Phoenix.LiveView
 
   @doc "Puts the scope of the logged-in member in `current_scope`, or `nil`."
@@ -65,7 +65,8 @@ defmodule AgentboardWeb.Auth do
 
     * `spaces` - those the member is in, with how much is new in each
     * `unread` - the same for each chat, by its id
-    * `inbox` - what needs the member: `requests` to join and `mentions`
+    * `inbox` - what needs the member, as lists: `requests` to join, `reviews` of issues,
+      `notices` about issues and `mentions`
 
   Pages get `{:agentboard, message}` as well, to read again what they show, except
   for `:unread_changed`, which changes nothing else.
@@ -102,7 +103,12 @@ defmodule AgentboardWeb.Auth do
       spaces:
         for(s <- Spaces.mine(scope), do: %{s | unread: Enum.sum(Map.get(in_space, s.id, []))}),
       unread: Map.new(unread, &{&1.chat_id, &1.count}),
-      inbox: %{requests: Spaces.requests(scope), mentions: Chats.mentions(scope)}
+      inbox: %{
+        requests: Spaces.requests(scope),
+        reviews: Issues.waiting(scope),
+        notices: Issues.notices(scope),
+        mentions: Chats.mentions(scope)
+      }
     }
   end
 

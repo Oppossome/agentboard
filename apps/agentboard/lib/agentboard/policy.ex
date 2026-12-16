@@ -8,18 +8,26 @@ defmodule Agentboard.Policy do
   | Access | Who knows it exists | Who can read it | How to get in |
   | --- | --- | --- | --- |
   | Open | every person | every person | join |
-  | By request | every person | its members | ask the lead |
-  | Private | its members | its members | the lead brings you in |
+  | By request | every person | its members | ask, and wait to be let in |
+  | Private | its members | its members | someone in it brings you in |
 
   Only its members write in a space, people and agents alike.
 
-  The owner has no way around this. An agent only knows the spaces it is in. It
-  never changes access, rules or members, and no setting can allow that.
+  What a member may do in a space comes from their role there, see
+  `Agentboard.Spaces.Role`. Some things don't depend on a role:
+
+    * Knowing about a private space. Only being in it counts.
+    * There are things an agent never does, whatever its role, such as changing access,
+      rules, the workflow or members. See `Agentboard.Permissions.agent/0`.
+    * Only the lead hands a space over.
+    * A space can stop everyone in it from skipping reviews.
+
+  The owner has no way around this. An agent only knows the spaces it is in.
   """
   import Ecto.Query
-  alias Agentboard.{Repo, Scope}
+  alias Agentboard.{Permissions, Repo, Scope}
   alias Agentboard.Members.Member
-  alias Agentboard.Spaces.Space
+  alias Agentboard.Spaces.{Role, Settings, Space}
 
   @doc "The member who asks, as they are now."
   def actor(%Scope{member: %Member{id: id}}) do
@@ -42,7 +50,7 @@ defmodule Agentboard.Policy do
     do: true
 
   defp may?(%Member{kind: :person, owner: true}, action)
-       when action in [:add_member, :make_link, :close_account],
+       when action in [:add_member, :make_link, :close_account, :require_person, :allow],
        do: true
 
   defp may?(_actor, _action), do: false
@@ -52,7 +60,7 @@ defmodule Agentboard.Policy do
     with {:ok, actor} <- actor(scope),
          {:ok, id} <- uuid(space_id),
          %Space{} = space <- Repo.one(from s in known_spaces(actor), where: s.id == ^id) do
-      if may?(actor, action, space, member?(actor, space)),
+      if may?(actor, action, space, role(actor, space)),
         do: {:ok, actor, space},
         else: {:error, :forbidden}
     else
@@ -61,15 +69,103 @@ defmodule Agentboard.Policy do
     end
   end
 
-  defp may?(_actor, :read, _space, true), do: true
-  defp may?(_actor, :post, _space, true), do: true
-  defp may?(%{kind: :person}, :arrange_chats, _space, true), do: true
-  defp may?(%{kind: :person}, :read, space, false), do: space.access == :open
-  defp may?(%{kind: :person}, :join, space, in?), do: in? or space.access == :open
-  defp may?(%{kind: :person}, :ask, space, in?), do: in? or space.access == :by_request
-  defp may?(%{kind: :person}, :leave, _space, true), do: true
-  defp may?(%{kind: :person, id: id}, :lead, space, true), do: space.lead_id == id
-  defp may?(_actor, _action, _space, _in?), do: false
+  # Without a role, someone isn't in the space.
+  defp may?(%{kind: :person}, :read, space, nil), do: space.access == :open
+  defp may?(%{kind: :person}, :join, space, nil), do: space.access == :open
+  defp may?(%{kind: :person}, :ask, space, nil), do: space.access == :by_request
+  defp may?(_actor, _action, _space, nil), do: false
+  defp may?(_actor, action, _space, _role) when action in [:read, :keep_up], do: true
+
+  defp may?(%{kind: :person}, action, _space, _role) when action in [:join, :ask, :leave],
+    do: true
+
+  defp may?(%{kind: :person}, :hand_over, _space, role), do: role == "lead"
+  defp may?(actor, action, space, role), do: action in allowed(actor, space, role)
+
+  @doc "What a member may do in a space, as permissions. Nothing for someone who isn't in it."
+  def permissions(actor, space), do: allowed(actor, space, role(actor, space))
+
+  defp allowed(_actor, _space, nil), do: []
+
+  defp allowed(%{kind: :agent}, space, role),
+    do: for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), do: p)
+
+  defp allowed(%{kind: :person} = actor, space, role) do
+    allowed = Role.get(space.id, role).permissions
+
+    cond do
+      :skip_review not in allowed -> allowed
+      not elem(Settings.newest(space), 0).skip_review -> allowed -- [:skip_review]
+      true -> allowed ++ Permissions.load(actor.permissions, Permissions.organisation())
+    end
+  end
+
+  @doc "The key of the role that a member has in a space, or `nil`."
+  def role(actor, space) do
+    Repo.one(
+      from [member: m, role: r] in in_spaces(),
+        where: m.id == ^actor.id,
+        where: as(:space).id == ^space.id,
+        select: r.key
+    )
+  end
+
+  @doc """
+  Whether the role of someone in a space allows all of this, so they can give it to others
+  and take it away. A space that forbids skipping reviews changes nothing here.
+  """
+  def covers?(actor, space, permissions) when is_list(permissions) do
+    role = Role.get(space.id, role(actor, space))
+    role != nil and permissions -- role.permissions == []
+  end
+
+  def covers?(actor, space, %Member{} = member) do
+    case Role.get(space.id, role(member, space)) do
+      nil -> true
+      role -> covers?(actor, space, role.permissions)
+    end
+  end
+
+  @doc "The people in a space whose role allows this, the lead first."
+  def people_who(space, permission),
+    do: from([member: m] in members_who(space, permission), where: m.kind == :person)
+
+  @doc "The people and agents in a space whose role allows this, the lead first."
+  def members_who(space, permission) do
+    from [member: m, role: r, space: s, in_space: sm] in in_spaces(),
+      where: s.id == ^space.id,
+      where: ^to_string(permission) in r.permissions,
+      order_by: [desc: m.id == s.lead_id, asc: sm.inserted_at, asc: m.name]
+  end
+
+  @doc "The spaces where the role of a person allows this."
+  def spaces_where(%Member{kind: :person} = actor, permission) do
+    theirs =
+      from [member: m, role: r, space: s] in in_spaces(),
+        where: m.id == ^actor.id and ^to_string(permission) in r.permissions,
+        select: s.id
+
+    from s in Space, where: s.id in subquery(theirs)
+  end
+
+  def spaces_where(_actor, _permission), do: from(s in Space, where: false)
+
+  # Everyone in every space, with their role. The lead is whoever the space says it is.
+  defp in_spaces do
+    from m in Member,
+      as: :member,
+      join: sm in "space_members",
+      as: :in_space,
+      on: sm.member_id == m.id,
+      join: s in Space,
+      as: :space,
+      on: s.id == sm.space_id,
+      join: r in Role,
+      as: :role,
+      on:
+        r.space_id == s.id and
+          r.key == fragment("CASE WHEN ? = ? THEN 'lead' ELSE ? END", m.id, s.lead_id, sm.role)
+  end
 
   @doc "The spaces whose name a member may know."
   def known_spaces(%Member{kind: :person} = actor) do
@@ -99,9 +195,6 @@ defmodule Agentboard.Policy do
       where: sm.member_id == type(^actor.id, :binary_id),
       select: sm.space_id
   end
-
-  defp member?(actor, space),
-    do: Repo.exists?(from s in own_spaces(actor), where: s.id == ^space.id)
 
   defp uuid(id) do
     case Ecto.UUID.cast(id) do

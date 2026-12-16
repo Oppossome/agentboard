@@ -16,6 +16,10 @@ button:disabled { cursor: default; }
 .ab p { margin: 0 0 8px; }
 .ab h3 { font-size: 17px; line-height: 1.3; margin: 0 0 8px; }
 .ab h4 { font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--muted); margin: 20px 0 6px; }
+.ab ol, .ab ul { margin: 4px 0; padding-left: 20px; }
+.ab dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin: 14px 0; }
+.ab dt { color: var(--muted); font-size: 13px; }
+.ab dd { margin: 0; }
 .ab .d { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 .ab .empty { color: var(--muted); text-align: center; padding: 40px 16px; margin: 0; }
 
@@ -91,9 +95,14 @@ input[type="checkbox"] { width: 17px; height: 17px; margin-right: 6px; vertical-
 .who { display: inline-flex; align-items: center; font-weight: 600; white-space: nowrap; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--hover); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .chip.ok { background: var(--tint); color: var(--agent); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
 
 /* Lists, tables and boxes. */
 .m { color: var(--muted); }
+.ab .under { display: block; margin-top: 12px; }
+.ab .grid th:not(:first-child), .ab .grid td:not(:first-child) { text-align: center; }
+.ab .grid .d { font-weight: 400; }
+.ab .grid .acts { justify-content: center; }
 .acts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 td .acts, .stack .acts { margin: 0; }
 .box { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; margin: 12px 0; }
@@ -104,7 +113,7 @@ a.row { color: inherit; text-decoration: none; }
 .one { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: var(--soft); }
 .line { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.line a { color: var(--accent); }
+.link, .line a:not(.btn) { color: var(--accent); }
 .line > :first-child { flex: 1; min-width: 0; }
 .scroll { overflow-x: auto; }
 .ab table { width: 100%; border-collapse: collapse; }
@@ -124,6 +133,68 @@ a.row { color: inherit; text-decoration: none; }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 0 40px; }
 .rules section > h4:first-child { margin-top: 12px; }
 .cmdbox { display: block; margin: 10px 0; padding: 9px 12px; border-radius: 8px; background: var(--ink); color: #e4efea; font: 13px/1.5 ui-monospace, "Noto Sans Mono", monospace; overflow-wrap: anywhere; user-select: all; }
+.isoff > :first-child { opacity: .6; }
+.line .sel { max-width: 190px; }
+div.num { display: flex; align-items: center; border: 1px solid var(--line-2); border-radius: 8px; }
+div.num button { width: 28px; height: 28px; border: 0; background: none; }
+div.num button:hover:not(:disabled) { background: var(--hover); }
+div.num button:disabled { opacity: .35; }
+.num output { min-width: 84px; text-align: center; }
+
+/* The board. Nothing can be dragged: a result moves an issue. */
+.pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 11px 20px; }
+.pill { display: inline-flex; gap: 7px; padding: 3px 11px; border: 1px solid var(--line-2); border-radius: 99px; color: inherit; font-size: 13px; text-decoration: none; }
+.pill:hover { background: var(--hover); }
+.pill[aria-current] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.cols { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(136px, 1fr)); gap: 10px; padding: 8px 20px 20px; }
+.ab .cols h4 { margin: 4px 2px 8px; display: flex; justify-content: space-between; color: var(--fg); }
+.card { display: block; width: 100%; margin-bottom: 9px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-align: left; text-decoration: none; }
+.card:hover { background: var(--soft); }
+.card.you { border-color: var(--warn); box-shadow: inset 0 3px 0 #f2b84b; }
+.card[aria-current] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.card b { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.card .top, .card .end { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.card .end { margin-top: 8px; flex-wrap: wrap; }
+.card .end .who { color: var(--fg); }
+
+/* An issue: beside the board, or on a page of its own. */
+.ab.haspanel { grid-template-columns: 60px 212px minmax(0, 1fr) 372px; }
+.panel { border-left: 1px solid var(--line); background: var(--soft); display: flex; flex-direction: column; }
+.panel .box { background: var(--bg); }
+.panel h3, .page h2 { overflow-wrap: anywhere; }
+.ptop { display: flex; align-items: center; gap: 6px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+.ptop > :first-child { margin-right: auto; }
+.pin { flex: 1; overflow: auto; padding: 16px; }
+.page { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.page > * { overflow: auto; }
+.page article { padding: 22px 28px; }
+.page article > h2 { font-size: 22px; line-height: 1.25; letter-spacing: -.01em; margin: 0 0 12px; }
+.page article > * { max-width: 680px; }
+.chatter { border-left: 1px solid var(--line); background: var(--soft); padding-bottom: 16px; }
+.chatter > :not(.compose) { margin-left: 16px; margin-right: 16px; }
+.chatter .compose { border-top: 0; border-bottom: 1px solid var(--line); }
+.histhead { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+.ab .histhead h4 { margin: 0; }
+.ab .item .said { margin-top: 4px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 4px 10px 10px 10px; background: var(--bg); }
+.opt { display: block; width: 100%; margin-bottom: 7px; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); text-align: left; }
+.opt:hover:not(:disabled) { border-color: var(--accent); background: var(--tint); }
+.round { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.round li, .box li { overflow-wrap: anywhere; }
+.ab .track { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 0; margin: 0 0 12px; padding: 0; font-size: 13px; color: var(--muted); }
+.track li + li::before { content: "›"; margin: 0 7px; color: var(--muted); font-weight: 400; }
+.track .past { color: var(--fg); }
+.track .here { color: var(--accent); font-weight: 700; box-shadow: none; }
+
+/* The stages of a workflow. */
+.flow { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding: 3px 3px 12px; }
+.stage { flex: 1 0 118px; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-align: left; text-decoration: none; }
+.stage:hover { background: var(--soft); }
+.stage.check { background: var(--tint); }
+.stage.human { background: var(--person-bg); }
+.stage[aria-current] { outline: 2px solid var(--accent); outline-offset: 0; }
+.stage b { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.stage.human .d, .stage.check .d { color: inherit; opacity: .85; }
+.arrow { align-self: center; color: var(--muted); font-size: 18px; }
 
 /* A chat. The browser holds its place by hand, so the automatic way is off. */
 .msgs { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 10px 20px; }
@@ -135,6 +206,10 @@ a.row { color: inherit; text-decoration: none; }
 .forme { margin: 0 -12px; padding: 9px 12px; border-radius: 10px; background: var(--soft); }
 .here { box-shadow: inset 3px 0 0 var(--accent); }
 .earlier { text-align: center; }
+/* What can be done with a message. It shows when someone points at it or gets there with the keyboard. */
+.tools { margin-left: auto; opacity: 0; }
+.msg:hover .tools, .msg:focus-within .tools { opacity: 1; }
+@media (hover: none) { .tools { opacity: 1; } }
 .compose { flex: none; display: flex; align-items: end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .compose .entry { flex: 1; resize: none; field-sizing: content; max-height: 40dvh; }
 .compose > span { flex: 1; align-self: center; }
@@ -151,8 +226,13 @@ a.row { color: inherit; text-decoration: none; }
 .door p { margin: 0 0 14px; }
 .door p:last-child { margin: 18px 0 0; font-size: 13px; }
 
+/* The details cover the page when there is no room beside it. */
+@media (max-width: 1080px) {
+  .ab.haspanel { grid-template-columns: 60px 212px minmax(0, 1fr); }
+  .panel { position: absolute; z-index: 3; top: 0; right: 0; bottom: 0; width: min(372px, 100%); box-shadow: -14px 0 32px rgba(0,0,0,.2); }
+}
 @media (max-width: 700px) {
-  .ab { grid-template-columns: 52px minmax(0, 1fr); }
+  .ab, .ab.haspanel { grid-template-columns: 52px minmax(0, 1fr); }
   .ab .menu { display: none; }
   .ab.menuon .menu { display: block; position: absolute; z-index: 4; left: 52px; top: 0; bottom: 0; width: 230px; box-shadow: 14px 0 32px rgba(0,0,0,.2); }
   .btn.menubtn { display: inline-flex; }
@@ -161,4 +241,8 @@ a.row { color: inherit; text-decoration: none; }
   .crumb, .sub { display: none; }
   .body { padding: 12px; }
   .body.flush { padding: 0; }
+  .cols { grid-template-columns: repeat(var(--n, 4), 220px); }
+  .page { display: block; overflow: auto; }
+  .page > * { overflow: visible; }
+  .chatter { border: 0; border-top: 1px solid var(--line); }
 }

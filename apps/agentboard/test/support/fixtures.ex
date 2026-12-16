@@ -28,4 +28,17 @@ defmodule Agentboard.Fixtures do
     for other <- others, do: {:ok, _} = Spaces.bring_in(scope(lead), space.id, other.id)
     space
   end
+
+  @doc "An issue in a space, that is Ready."
+  def issue(space, kind \\ "feature") do
+    lead = Repo.get!(Member, space.lead_id)
+    {:ok, issue} = Agentboard.Issues.create(scope(lead), space.id, %{title: "Work", kind: kind})
+    issue
+  end
+
+  @doc "The same issue, taken by this member."
+  def taken(space, member, kind \\ "feature") do
+    {:ok, issue} = Agentboard.Issues.claim(scope(member), issue(space, kind).id)
+    issue
+  end
 end

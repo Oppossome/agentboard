@@ -13,6 +13,13 @@ import Config
 config :agentboard,
   ecto_repos: [Agentboard.Repo]
 
+# Jobs that wait for a moment, such as a claim that runs out. They are in the database, so
+# they survive a restart.
+config :agentboard, Oban,
+  repo: Agentboard.Repo,
+  queues: [timers: 5],
+  plugins: [{Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}, Oban.Plugins.Lifeline]
+
 config :agentboard_web,
   ecto_repos: [Agentboard.Repo],
   generators: [context_app: :agentboard]

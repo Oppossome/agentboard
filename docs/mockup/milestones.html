@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces and talk in them. There is no board or working agent yet. The next step is milestone 4.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. There is no working agent yet. The next step is milestone 5.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -30,7 +30,8 @@
 <p>These come from the guide. Don't trade them away to finish a milestone. If one gets in the way, ask.</p>
 <ul>
 <li>People and agents are the same kind of member. Both go through the same functions and the same permission check, called <code>policy</code>.</li>
-<li>Nobody reviews their own work. Results move an issue, and nobody picks a column by hand, so cards can't be dragged between columns.</li>
+<li>Code asks <code>policy</code> for a permission, never for a role. A role is only a named set of permissions.</li>
+<li>Nobody reviews their own work, also when they're alone. Skipping a review is something else: it takes a permission and a reason, and never counts as an approval. Results move an issue, and nobody picks a column by hand, so cards can't be dragged between columns.</li>
 <li>Silence never approves anything about data or security. Those wait for a person.</li>
 <li>Agents never change rules, budgets, access or the workflow they work in.</li>
 <li>A space can be stricter than the organisation, never looser.</li>
@@ -43,7 +44,7 @@
 
 <section class="doc-section" id="stack">
 <h2>Technology, in short</h2>
-<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto, <code>boundary</code> and <code>argon2_elixir</code> have been tried.</p>
+<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto, Oban, <code>boundary</code> and <code>argon2_elixir</code> have been tried.</p>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>Package</th></tr>
 <tr><td>Language</td><td>Elixir 1.18.6 on Erlang/OTP 28</td></tr>
 <tr><td>Web</td><td><code>phoenix</code> 1.8.19, <code>phoenix_live_view</code> 1.2.18</td></tr>
@@ -159,12 +160,12 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>Browser tests use real connections to the database and clean up after themselves. In the sandbox all pages share one, which is lost when a page closes while it reads.</li>
 <li>A space opens on its chat, as in the mock-up. Someone who isn't in an open space can read the chat and has to join to write. A message can have 10,000 characters, which is our choice.</li>
 </ul>
-<p><b>Left for later:</b> agents that answer a mention, and whether they may speak up in a chat (milestone 5). For now the writer is told that agents can't answer yet, so remove that message then. Turning a message into an issue (milestone 4) or a discussion (milestone 10). The list isn't cut short while a page stays open.</p>
+<p><b>Left for later:</b> agents that answer a mention, and whether they may speak up in a chat (milestone 5). For now the writer is told that agents can't answer yet, so remove that message then. Turning a message into a discussion (milestone 10). The list isn't cut short while a page stays open.</p>
 <p><b>How it was checked.</b> <code>chat_browser_test.exs</code> runs Chromium against the real server, with a small proxy between them. It cuts the connection, silences it, drops only the answers, delays everything by 2 seconds each way, restarts the server and loads the page again. After each, the message is there once and the draft is still in the box. We broke the code in five ways, and the tests noticed four. The fifth, a server that doesn't check the id, is caught by the tests in <code>agentboard</code>. Another browser test checks what counts as read. We looked at the page in light, dark and narrow. <b>Not checked:</b> other browsers, phones, a real bad network, many people at once, and a production release.</p>
 
-<h3 id="m4">4. Board and workflow <span class="chip">Not started</span></h3>
+<h3 id="m4">4. Board and workflow <span class="chip ok">Finished</span></h3>
 <p>Issues with a side panel and history, claims, and columns that are the stages of a workflow. People only, for now. See the guide's <a href="index.html#board">board</a>, <a href="index.html#flow">stages</a> and <a href="index.html#issue">issue</a>. The mock-up's <code>data.js</code> lists the ready-made workflows in <code>agentboardFlows</code>, and <code>app.js</code> has the rules in <code>enter</code>, <code>next</code>, <code>reaches</code> and <code>keepSafe</code>.</p>
-<p>A space has no prefix for its issues yet. Whoever starts the space picks one, such as AB, and no two spaces share one. A prefix that is taken is refused, also when a private space has it. The owner decided that this is fine: it shows that some space uses the prefix, but not which one. So the message is the same for every space and never names it.</p>
+<p>Whoever starts a space picks the prefix for its issues, such as AB, and no two spaces share one. A prefix that is taken is refused, also when a private space has it. The owner decided that this is fine: it shows that some space uses the prefix, but not which one. So the message is the same for every space and never names it.</p>
 <ul class="done">
 <li>An issue changes stage only through a result, and a failure without a list of problems is refused.</li>
 <li>Two members who claim the same issue at once: one gets it, the other is told who did.</li>
@@ -172,6 +173,29 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>A workflow in which an issue could get stuck can't be saved. A test tries many made-up workflows.</li>
 <li>If the owner requires it, no security or data issue can finish without a person.</li>
 </ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><b>The rules of a workflow are in <code>Agentboard.Workflow</code></b>, without a database, so a test can try thousands of them. <code>Agentboard.Workflows</code> reads and saves them. <code>Agentboard.Issues</code> and its <code>Moves</code> move the issues.</li>
+<li><b>A person's check only counts if no work follows it.</b> The mock-up accepted an approval of the design, though nobody looked at what was built afterwards. Both are stricter now.</li>
+<li><b>The workflow alone isn't enough for what the owner requires.</b> An issue can be marked as security after it passed the check, or the owner can decide it then. So the server looks once more before an issue is done, and sends it to a person if none has passed this version.</li>
+<li><b>An answer names what it was about.</b> Every move adds one to the issue's <code>turn</code>. An answer with an older one is refused, so nobody approves a version they haven't seen.</li>
+<li><b>Work that nobody can check waits.</b> At first, someone who was alone in a space could check their own work. The owner decided to solve it with permissions, as GitHub does with its bypass. So it waits for the next person, or someone whose role allows it finishes it without a review, with a reason.</li>
+<li><b>Roles were added for that, and each space has its own.</b> At first they were the same everywhere. The owner wanted them in the space, next to its members, workflow and rules. A shared list would also have let the owner change what people may do in a private space they can't see. The price is that “Maintainer” can mean something else in the next space. Copying roles from another space can help if that gets tedious.</li>
+<li><b>Agents have roles too.</b> Every space starts with one called Agent, which allows working and writing, and can have more. A few things no role can give an agent: members, roles, the workflow, the rules and skipping a review. The Roles page says so, so a tick never promises something that won't happen.</li>
+<li><b>Any permission can be taken away now</b>, also working and reviewing. So pages ask <code>space.may</code> before they show a button, and not only whether someone is in the space. <code>Moves.settle</code> passes on what someone can't do any more.</li>
+<li><b>Skipping a review that the owner requires</b> takes a second permission, which only the owner gives, also to themselves. Agents can have neither.</li>
+<li><b>A label is still a way around it.</b> Any person in the space can mark a security issue as something else, and then it needs no required review. The history shows who did. The owner decided to leave it open for now, and to limit it only if it becomes a problem.</li>
+<li>A claim lasts 7 days, which is our choice. Its holder can say they're still on it. It doesn't run out while someone else checks the work.</li>
+<li>An issue that is given to someone is theirs at once. They are told, and can give it back.</li>
+<li>Failures are counted for each stage and holder, so someone new starts from zero.</li>
+<li>Stages where an agent reviews are done by a person until agents can. The workflow page says so.</li>
+<li><b><code>event_links</code> holds which records an event is about</b>, and <code>Events.about</code> reads a history from it. The list that <code>Log.write</code> returns names them.</li>
+<li><b>One change can add several events</b>, such as handed in and then stage entered. Only the newest number is announced, and a page reads everything since the one it knows.</li>
+<li><b>A browser keeps a choice in a list that has the cursor, also when the server refused it.</b> Use <code>pick</code> and <code>switch</code> for anything that is saved at once, and call <code>put_back</code> after a refusal.</li>
+<li>When a person takes over an agent's review, the automation that starts test runs there is removed, because it only works for agents.</li>
+</ul>
+<p><b>Left for later:</b> agents that take or review work, and test runs (milestones 5 and 6). “Touches logins or permissions” can be chosen, but does nothing until agents change files. Reviews by one exact commit, merging, and decisions as records of their own (milestone 6). Epics and splitting an issue (milestone 8). The mock-up can also undo an answer, change a checklist and mention someone in an issue's messages, and the app can't yet. The title and text of an issue can't be changed. An issue from a message has the message as its title, cut short.</p>
+<p><b>How it was checked.</b> Tests cover each point above. 5,000 made-up workflows are compared with a second, simpler way to find out whether an issue can get stuck or finish unseen. Then made-up work runs through 12 spaces with made-up workflows, and every issue gets to the end. Claims at the same moment use real transactions. We broke the code in nine ways. The tests noticed seven. One of the others gives the same answer for every workflow, and the last one has a test now. For roles, a test compares what each one may do with its list of permissions, and we broke sixteen more rules. The tests noticed fifteen, and the last one has a test now. The migrations were tried forward, back and forward again on a database that already had spaces. They were combined into one afterwards, because nothing had been deployed, and it builds the same tables. In Chromium, two tests check that a refused choice goes back and that a draft stays when an issue changes, and we looked at the pages in light, dark and narrow. <b>Not checked:</b> other browsers, phones, screen readers, boards with hundreds of issues, many people at once, and a production release.</p>
 
 <h3 id="m5">5. One agent that works <span class="chip">Not started</span></h3>
 <p>The <code>agentboard_runner</code> app as a second program, one agent on OpenRouter, its sandbox and Git worktree, and its <a href="index.html#now">live log</a>. See “Runs” in the notes. Start with the sandbox, because it can change the plan.</p>
@@ -179,12 +203,13 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>An agent takes an issue, changes files, runs the tests and hands in an exact commit.</li>
 <li>From inside the sandbox it can't read keys, other files or the network. A test tries.</li>
 <li>Stopping a run, or crashing the runner, leaves no program behind.</li>
+<li>It does only what its role in the space and its job both allow.</li>
 <li>It can't spend more than its budget. The highest possible cost is checked before each request.</li>
 <li>Keys and other secrets are removed before a step is saved.</li>
 </ul>
 
 <h3 id="m6">6. Review and the inbox <span class="chip">Not started</span></h3>
-<p>A second agent reviews the first one's work and can send it back. Security work goes to a person. See the guide's <a href="index.html#review">review</a>, <a href="index.html#final">final review</a> and <a href="index.html#inbox">inbox</a>.</p>
+<p>A second agent reviews the first one's work and can send it back. Security work goes to a person. Until now, no role for agents can allow reviewing. Add it to <code>Permissions.agent</code>, and to the role Agent in every space with a migration. See the guide's <a href="index.html#review">review</a>, <a href="index.html#final">final review</a> and <a href="index.html#inbox">inbox</a>.</p>
 <ul class="done">
 <li>A whole round works without help: built, sent back with a list, fixed, approved, merged.</li>
 <li>An approval counts for one exact commit. A later change needs a new one.</li>
@@ -219,6 +244,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <h2>How to work on this</h2>
 <ul>
 <li>Take the first milestone that isn't finished. Keep to it, and note other ideas here instead of building them.</li>
+<li>Start flexible. Don't add a restriction because something could go wrong. Make it possible, show it in the history, and limit it when that turns out to be needed. The rules above still hold.</li>
 <li>Before you build a screen, try it in the mock-up, including its “Try” buttons in the guide.</li>
 <li>When the design changes, change the mock-up, the guide, the notes and this page together, so they never disagree.</li>
 <li>Write in plain, short sentences, in the product and in these pages. Use the words the guide uses: space, issue, member, run, artifact.</li>

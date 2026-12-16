@@ -5,13 +5,14 @@ defmodule Agentboard.Spaces.Departure do
   """
   import Ecto.Query
   alias Agentboard.Events.Log
+  alias Agentboard.Issues.Moves
   alias Agentboard.Members.Member
   alias Agentboard.Repo
-  alias Agentboard.Spaces.Space
+  alias Agentboard.Spaces.{Role, Space}
 
   @doc """
   Takes a member out of every space, inside `Agentboard.Events.Log.write_everywhere/1`.
-  Returns an event for each space.
+  What they were working on is Ready again. Returns the events of each space.
   """
   def from_everywhere(member, owner) do
     spaces =
@@ -25,11 +26,14 @@ defmodule Agentboard.Spaces.Departure do
     Repo.delete_all(of_member("join_requests", member))
     Repo.delete_all(of_member("space_members", member))
 
-    for space <- spaces do
+    Enum.flat_map(spaces, fn space ->
       new_lead = if space.lead_id == member.id, do: replace_lead(space, owner)
       body = %{"member" => member.name, "new_lead" => new_lead}
-      {space.id, {owner.id, "member.account_closed", body}}
-    end
+      # With the lead as they are now, who gets the reviews.
+      now = Repo.get!(Space, space.id)
+      handed_off = Moves.hand_off(now, member, owner) ++ Moves.settle(now, owner)
+      for event <- [{owner.id, "member.account_closed", body} | handed_off], do: {space.id, event}
+    end)
   end
 
   defp replace_lead(space, owner) do
@@ -42,6 +46,9 @@ defmodule Agentboard.Spaces.Departure do
       lead ->
         space |> Ecto.Changeset.change(lead_id: lead.id) |> Repo.update!()
         add(space, lead)
+        # They don't get an older role back when they hand it over again.
+        theirs = where(of_space("space_members", space), member_id: type(^lead.id, :binary_id))
+        Repo.update_all(theirs, set: [role: "member"])
         lead.name
     end
   end
@@ -61,6 +68,7 @@ defmodule Agentboard.Spaces.Departure do
     row = %{
       space_id: Ecto.UUID.dump!(space.id),
       member_id: Ecto.UUID.dump!(member.id),
+      role: Role.first(member),
       from_number: Log.last_number(space.id),
       inserted_at: DateTime.utc_now()
     }

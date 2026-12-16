@@ -74,6 +74,38 @@ defmodule Agentboard.Events do
     end
   end
 
+  @doc """
+  What happened to one record in a space, such as an issue, newest first, #{@page} at a time.
+
+  ## Options
+
+    * `:before` - only events with a smaller number
+    * `:after` - only events with a larger number, and then all of them
+  """
+  def about(scope, space_id, record_id, opts \\ []) do
+    with {:ok, _actor, space} <- Policy.space(scope, :read, space_id),
+         {:ok, record_id} <- Ecto.UUID.cast(record_id) do
+      query =
+        from e in in_space(space),
+          join: l in "event_links",
+          on: l.log_id == e.log_id and l.number == e.number,
+          where: l.record_id == type(^record_id, :binary_id),
+          order_by: [desc: l.number]
+
+      query =
+        case {opts[:after], opts[:before]} do
+          {nil, nil} -> limit(query, @page)
+          {nil, number} -> query |> where([e], e.number < ^number) |> limit(@page)
+          {number, _} -> where(query, [e], e.number > ^number)
+        end
+
+      {:ok, Repo.all(query)}
+    else
+      :error -> {:error, :not_found}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   defp in_space(space) do
     from e in Event,
       join: a in assoc(e, :actor),

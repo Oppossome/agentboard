@@ -87,10 +87,17 @@ window.agentboardData = () => ({
     Reviewer: { for: "Checks finished work", may: ["no", "own", "own", "ask", "no", "no", "own"] },
     "Operations watch": { for: "Notices when something breaks", may: ["no", "own", "own", "own", "no", "no", "ask"] } },
 
+  // What each role lets someone do. Every space starts with a copy of these and can change it. Those with "bot" are for agents. Who leads a space is always its Lead.
+  // "roles" in a space says who has another role than Member or Agent there. "noskip" turns off skipping reviews.
+  roles: {
+    member: { t: "Member", may: ["work", "post", "review", "chats"] },
+    maintainer: { t: "Maintainer", may: ["work", "post", "review", "chats", "takeback", "members", "flow", "rules", "skip"] },
+    lead: { t: "Lead", may: ["work", "post", "review", "chats", "takeback", "members", "roles", "flow", "rules", "skip"] },
+    agent: { t: "Agent", bot: 1, may: ["work", "post", "review"] } },
   spaces: {
-    product: { t: "Product", p: "AB", lead: "sam", acc: "Open", for: "The app itself", in: 1, rules: { day: 20, speak: 3, deep: 3, alone: 8, quiet: 15, small: 4 } },
+    product: { t: "Product", p: "AB", lead: "sam", roles: { dana: "maintainer" }, acc: "Open", for: "The app itself", in: 1, rules: { day: 20, speak: 3, deep: 3, alone: 8, quiet: 15, small: 4 } },
     website: { t: "Website", p: "WEB", lead: "dana", acc: "Open", for: "The public site and pricing", in: 1, rules: { day: 10, speak: 3, deep: 2, alone: 8, quiet: 15, small: 4 } },
-    operations: { t: "Operations", p: "OPS", lead: "omar", acc: "Open", for: "Servers, certificates and backups", in: 1, rules: { day: 5, speak: 5, deep: 1, alone: 4, quiet: 10, small: 1 } },
+    operations: { t: "Operations", p: "OPS", lead: "omar", roles: { sam: "maintainer" }, acc: "Open", for: "Servers, certificates and backups", in: 1, rules: { day: 5, speak: 5, deep: 1, alone: 4, quiet: 10, small: 1 } },
     hiring: { t: "Hiring", p: "HR", lead: "mei", acc: "Private", for: "Interviews and offers", in: 1, rules: { day: 0, speak: 0, deep: 0, alone: 0, quiet: 15, small: 24 } },
     finance: { t: "Finance", p: "FIN", lead: "mei", acc: "By request", for: "Budgets and invoices", rules: { day: 5, speak: 0, deep: 0, alone: 0, quiet: 15, small: 24 } },
     support: { t: "Support", p: "SUP", lead: "dana", acc: "Open", for: "Questions from customers", rules: { day: 10, speak: 3, deep: 1, alone: 6, quiet: 15, small: 4 } } },

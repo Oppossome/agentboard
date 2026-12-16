@@ -13,6 +13,9 @@ config :agentboard, Agentboard.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+# Tests run the jobs themselves.
+config :agentboard, Oban, testing: :manual
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :agentboard_web, AgentboardWeb.Endpoint,

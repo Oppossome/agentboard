@@ -15,8 +15,11 @@ defmodule Agentboard.Events.Log do
   @doc """
   Runs `fun` while holding the log of a space, or of the organisation for `nil`.
 
-  `fun` returns `{:ok, result, {actor_id, kind, body}}` after a change,
-  `{:unchanged, result}` when there was nothing to do, or `{:error, reason}`.
+  `fun` returns `{:ok, result, event}` after a change, `{:unchanged, result}` when
+  there was nothing to do, or `{:error, reason}`. An event is `{actor_id, kind, body}`,
+  or `{actor_id, kind, body, record_ids}` to show it in the history of those records.
+  Several go in a list, in the order they happened.
+
   Open pages hear about it after the transaction is saved.
   """
   def write(space_id, fun) do
@@ -25,7 +28,7 @@ defmodule Agentboard.Events.Log do
       hold(log(space_id)) || hold(log(nil))
 
       case fun.() do
-        {:ok, result, event} -> {:ok, result, [{space_id, event}]}
+        {:ok, result, events} -> {:ok, result, for(e <- List.wrap(events), do: {space_id, e})}
         {:unchanged, result} -> {:ok, result, []}
         {:error, reason} -> {:error, reason}
       end
@@ -35,7 +38,7 @@ defmodule Agentboard.Events.Log do
   @doc """
   Runs `fun` while nobody else can change anything anywhere. For rare changes that
   touch the organisation and its spaces at once. `fun` returns
-  `{:ok, result, [{space_id, {actor_id, kind, body}}]}` or `{:error, reason}`.
+  `{:ok, result, [{space_id, event}]}` or `{:error, reason}`.
   """
   def write_everywhere(fun) do
     run(fn ->
@@ -59,7 +62,7 @@ defmodule Agentboard.Events.Log do
       end)
 
     with {:ok, {result, events}} <- result do
-      Enum.each(events, &announce/1)
+      announce(events)
       {:ok, result}
     end
   end
@@ -83,22 +86,35 @@ defmodule Agentboard.Events.Log do
   def topic(nil), do: "organisation"
   def topic(space_id), do: "space:" <> space_id
 
-  defp append(space_id, {actor_id, kind, body}) do
+  defp append(space_id, {actor_id, kind, body}), do: append(space_id, {actor_id, kind, body, []})
+
+  defp append(space_id, {actor_id, kind, body, record_ids}) do
     {1, [{log_id, number}]} =
       Repo.update_all(
         from(l in log(space_id), select: {type(l.id, :binary_id), l.last_number}),
         inc: [last_number: 1]
       )
 
-    Repo.insert!(%Event{
-      log_id: log_id,
-      number: number,
-      space_id: space_id,
-      actor_id: actor_id,
-      kind: kind,
-      body: body,
-      at: DateTime.utc_now()
-    })
+    event =
+      Repo.insert!(%Event{
+        log_id: log_id,
+        number: number,
+        space_id: space_id,
+        actor_id: actor_id,
+        kind: kind,
+        body: body,
+        at: DateTime.utc_now()
+      })
+
+    Repo.insert_all(
+      "event_links",
+      for(
+        id <- record_ids,
+        do: %{record_id: Ecto.UUID.dump!(id), log_id: Ecto.UUID.dump!(log_id), number: number}
+      )
+    )
+
+    event
   end
 
   defp log(nil), do: from(l in "event_logs", where: is_nil(l.space_id))
@@ -106,19 +122,24 @@ defmodule Agentboard.Events.Log do
   defp log(space_id),
     do: from(l in "event_logs", where: l.space_id == type(^space_id, :binary_id))
 
-  # Nothing that others can see changes when someone logs in or out.
-  defp announce(%{kind: "session." <> _}), do: :ok
+  # Messages carry no content. Whoever gets one asks for the rest, through policy, and
+  # for everything after the last number they saw. So the newest number is enough.
+  defp announce(events) do
+    # Nothing that others can see changes when someone logs in or out.
+    events = Enum.reject(events, &String.starts_with?(&1.kind, "session."))
+    newest = for %{space_id: id} = e <- events, id != nil, into: %{}, do: {id, e.number}
+    for {id, number} <- newest, do: broadcast(topic(id), {:event, id, number})
 
-  # Messages carry no content. Whoever gets one asks for the rest, through policy.
-  defp announce(event) do
-    if event.space_id,
-      do: broadcast(topic(event.space_id), {:event, event.space_id, event.number})
+    # What happens to work and what someone says changes no member or space, so only
+    # that space hears of it.
+    {inside, others} = Enum.split_with(events, &inside?(&1.kind))
 
-    # What someone says changes no member or space, so only that space hears of it.
-    if event.kind == "message.posted",
-      do: announce_unread(members(event.space_id)),
-      else: broadcast(topic(nil), :organisation_changed)
+    for id <- inside |> Enum.map(& &1.space_id) |> Enum.uniq(), do: announce_unread(members(id))
+    if others != [], do: broadcast(topic(nil), :organisation_changed)
   end
+
+  defp inside?(kind),
+    do: String.starts_with?(kind, ["message.", "issue.", "stage.", "claim."])
 
   defp members(space_id) do
     Repo.all(

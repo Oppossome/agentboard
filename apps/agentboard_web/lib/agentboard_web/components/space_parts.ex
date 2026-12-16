@@ -10,9 +10,12 @@ defmodule AgentboardWeb.SpaceParts do
 
   attr :current, :any,
     required: true,
-    doc: "`:activity`, `:members`, `:rules` or the id of a chat"
+    doc: "`:board`, `:activity`, `:members`, `:roles`, `:workflow`, `:rules` or the id of a chat"
 
   def space_menu(assigns) do
+    waiting = Enum.count(assigns.rail.inbox.reviews, &(&1.space_id == assigns.space.id))
+    assigns = assign(assigns, :waiting, waiting)
+
     ~H"""
     <div class="mtop">
       <b>{@space.name}</b>
@@ -23,7 +26,7 @@ defmodule AgentboardWeb.SpaceParts do
     <h4>
       {gettext("Chats")}
       <.link
-        :if={@space.mine}
+        :if={:arrange_chats in @space.may}
         id="new-chat"
         class="plus"
         navigate={~p"/spaces/#{@space.id}/chats/new"}
@@ -41,9 +44,12 @@ defmodule AgentboardWeb.SpaceParts do
       <span class="m" aria-hidden="true">#</span> {chat.name}
     </.nav>
     <h4>{gettext("Work")}</h4>
+    <.tab space={@space} tab={:board} current={@current} num={@waiting} />
     <.tab space={@space} tab={:activity} current={@current} />
     <h4>{gettext("Team")}</h4>
     <.tab space={@space} tab={:members} current={@current} />
+    <.tab space={@space} tab={:roles} current={@current} />
+    <.tab space={@space} tab={:workflow} current={@current} />
     <.tab space={@space} tab={:rules} current={@current} />
     """
   end
@@ -51,20 +57,26 @@ defmodule AgentboardWeb.SpaceParts do
   attr :space, :map, required: true
   attr :tab, :atom, required: true
   attr :current, :any, required: true
+  attr :num, :integer, default: 0
 
-  # Chats are pages of their own. Between these only the content changes.
+  # These are one page. Between them only the content changes.
+  @same_page [:activity, :members, :roles, :rules]
+
   defp tab(assigns) do
     to = tab_path(assigns.space, assigns.tab)
-    link = if is_atom(assigns.current) and assigns.current, do: [patch: to], else: [navigate: to]
-    assigns = assign(assigns, :link, link)
+    same? = assigns.tab in @same_page and assigns.current in @same_page
+    assigns = assign(assigns, :link, if(same?, do: [patch: to], else: [navigate: to]))
 
     ~H"""
-    <.nav id={"menu-#{@tab}"} current={@current == @tab} {@link}>{tab_name(@tab)}</.nav>
+    <.nav id={"menu-#{@tab}"} current={@current == @tab} num={@num} {@link}>{tab_name(@tab)}</.nav>
     """
   end
 
+  defp tab_path(space, :board), do: ~p"/spaces/#{space.id}/board"
+  defp tab_path(space, :workflow), do: ~p"/spaces/#{space.id}/workflow"
   defp tab_path(space, :activity), do: ~p"/spaces/#{space.id}/activity"
   defp tab_path(space, :members), do: ~p"/spaces/#{space.id}/members"
+  defp tab_path(space, :roles), do: ~p"/spaces/#{space.id}/roles"
   defp tab_path(space, :rules), do: ~p"/spaces/#{space.id}/rules"
 
   @doc "Where a chat is. The address of the space itself opens General."
@@ -74,11 +86,16 @@ defmodule AgentboardWeb.SpaceParts do
       else: ~p"/spaces/#{space.id}/chats/#{chat.id}"
   end
 
+  def tab_name(:board), do: gettext("Board")
+  def tab_name(:workflow), do: gettext("Workflow")
   def tab_name(:activity), do: gettext("Activity")
   def tab_name(:members), do: gettext("Members")
+  def tab_name(:roles), do: gettext("Roles")
   def tab_name(:rules), do: gettext("Rules")
 
   @doc "The same words for a space that is hidden, closed or never existed."
+  def leave_hidden(%{redirected: to} = socket) when to != nil, do: socket
+
   def leave_hidden(socket) do
     socket
     |> LiveView.put_flash(:error, gettext("That space doesn't exist, or you can't see it."))

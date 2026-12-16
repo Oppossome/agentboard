@@ -2,52 +2,16 @@ defmodule AgentboardWeb.ChatBrowserTest do
   @moduledoc """
   The chat in a real browser, over a connection that goes bad. Run it with
   `mix precommit`, or with `mix test --only browser` in `apps/agentboard_web`.
-
-  Each page uses its own connection to the database, and the tests clean up after
-  themselves. In the sandbox all share one, which is lost when a page is closed
-  while it reads.
   """
-  use ExUnit.Case, async: false
-  import Agentboard.Fixtures
-  alias Agentboard.{Chats, DataCase, Repo}
+  use AgentboardWeb.BrowserCase
+  alias Agentboard.Chats
   alias AgentboardWeb.{BadLine, Browser}
-  alias Ecto.Adapters.SQL.Sandbox
-
-  @moduletag :browser
-  @moduletag timeout: 120_000
 
   # Waiting for the connection to come back. LiveView notices silence after two
   # heartbeats, and then tries again after up to 5 seconds.
   @back 45
 
-  setup_all do
-    Browser.find() || raise "The browser tests need Chromium. Set CHROMIUM to its path."
-    0 = Esbuild.install_and_run(:agentboard_web, [])
-    config = Application.fetch_env!(:agentboard_web, AgentboardWeb.Endpoint)
-    Application.put_env(:agentboard_web, AgentboardWeb.Endpoint, [{:server, true} | config])
-    stop_server()
-
-    on_exit(fn ->
-      Application.put_env(:agentboard_web, AgentboardWeb.Endpoint, config)
-      start_server()
-    end)
-
-    %{server: config[:http][:port]}
-  end
-
-  setup %{server: server} do
-    folder = Path.join(System.tmp_dir!(), "agentboard-#{System.unique_integer([:positive])}")
-    Sandbox.mode(Repo, :auto)
-    start_server()
-
-    on_exit(fn ->
-      stop_server()
-      DataCase.clean()
-      Sandbox.mode(Repo, :manual)
-      remove(folder)
-    end)
-
-    browser = start_supervised!({Browser, folder})
+  setup %{server: server, browser: browser} do
     line = start_supervised!({BadLine, server})
     [sam, dana] = [person(), person()]
     space = space(sam, :private, [dana])
@@ -58,35 +22,10 @@ defmodule AgentboardWeb.ChatBrowserTest do
     %{proxy: line, page: page, other: other, sam: sam, dana: dana, space: space}
   end
 
-  defp stop_server,
-    do: Supervisor.terminate_child(AgentboardWeb.Supervisor, AgentboardWeb.Endpoint)
-
-  defp start_server do
-    {:ok, _} = Supervisor.restart_child(AgentboardWeb.Supervisor, AgentboardWeb.Endpoint)
-  end
-
-  # Chromium may still be writing while it stops.
-  defp remove(folder, tries \\ 50) do
-    with {:error, _, _} when tries > 0 <- File.rm_rf(folder) do
-      Process.sleep(100)
-      remove(folder, tries - 1)
-    end
-  end
-
   defp open(browser, port, member, space) do
-    page = Browser.page(browser)
-    Browser.visit(page, "http://localhost:#{port}/login")
-    Browser.wait(page, "document.querySelector('#login-form')")
-
-    Browser.eval(page, """
-    document.getElementsByName("login[name]")[0].value = "#{member.name}"
-    document.getElementsByName("login[password]")[0].value = "#{password()}"
-    document.querySelector("#login-form").requestSubmit()
-    """)
-
-    Browser.wait(page, "document.querySelector('#rail-inbox')")
-    Browser.visit(page, "http://localhost:#{port}/spaces/#{space.id}")
-    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected #composer')")
+    page = logged_in(browser, port, member)
+    go(page, port, "/spaces/#{space.id}")
+    Browser.wait(page, "document.querySelector('#composer')")
 
     Browser.eval(
       page,

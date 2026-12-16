@@ -1,0 +1,126 @@
+defmodule AgentboardWeb.IssueParts do
+  @moduledoc "How an issue looks: its card on the board, and what its panel and its page show."
+  use AgentboardWeb, :html
+  alias Agentboard.Workflow
+
+  attr :issue, :map, required: true
+  attr :type, :atom, required: true, doc: "the type of the stage it's in"
+  attr :sent_back, :boolean, required: true
+  attr :skipped, :boolean, required: true
+  attr :open, :boolean, required: true
+  attr :to, :string, required: true
+
+  def card(assigns) do
+    ~H"""
+    <.link
+      id={"card-#{@issue.number}"}
+      class={["card", @issue.waiting && "you"]}
+      patch={@to}
+      aria-current={@open && "true"}
+    >
+      <span class="top"><span>{@issue.ref}</span><span>{kind(@issue.kind)}</span></span>
+      <b>{@issue.title}</b>
+      <span class="end">
+        <.maybe_who member={if @issue.waiting, do: @issue.reviewer, else: holder(@issue)} />
+        <%= cond do %>
+          <% @issue.waiting == :stuck -> %>
+            <span class="chip warn">{gettext("Failed too often")}</span>
+          <% @issue.waiting -> %>
+            <span :if={@issue.version > 1} class="m">
+              {gettext("Version %{n}", n: @issue.version)}
+            </span>
+            <span class="chip warn">{gettext("Needs a person")}</span>
+          <% @type == :work && @sent_back -> %>
+            <span class="chip warn">{gettext("Sent back")}</span>
+          <% @skipped -> %>
+            <span class="chip warn">{gettext("Review skipped")}</span>
+          <% true -> %>
+        <% end %>
+      </span>
+    </.link>
+    """
+  end
+
+  def holder(%{claim: %{member: member}}), do: member
+  def holder(_), do: nil
+
+  attr :member, :map, required: true
+
+  def maybe_who(assigns) do
+    ~H"""
+    <.who :if={@member} member={@member} />
+    <span :if={!@member} class="m">{gettext("Nobody yet")}</span>
+    """
+  end
+
+  attr :issue, :map, required: true
+  attr :workflow, :map, required: true
+
+  @doc "The stages this issue goes through, and where it is."
+  def track(assigns) do
+    %{issue: issue, workflow: flow} = assigns
+    here = Enum.find_index(flow.stages, &(&1.id == issue.stage))
+    checked = MapSet.new(issue.results, & &1.stage)
+    coming = if issue.finished_at, do: [], else: coming(flow, issue)
+
+    stages =
+      for {s, i} <- Enum.with_index(flow.stages),
+          i == here or s.type != :check or s.id in checked or s.id in coming do
+        past? = i < here and (s.type != :check or s.id in checked)
+        {s, if(i == here, do: "here", else: past? && "past")}
+      end
+
+    assigns = assign(assigns, :stages, stages)
+
+    ~H"""
+    <ol class="track" aria-label={gettext("Workflow")}>
+      <li :for={{s, state} <- @stages} class={state} aria-current={state == "here" && "step"}>
+        {s.name}
+      </li>
+    </ol>
+    """
+  end
+
+  # If everything passes from here on.
+  defp coming(flow, issue) do
+    stage = Workflow.stage(flow, issue.stage)
+    stage = if stage.type == :wait, do: Workflow.first_work(flow), else: stage
+    flow |> Workflow.path(stage, to_string(issue.kind)) |> Enum.map(& &1.id)
+  end
+
+  attr :results, :list, required: true
+
+  def rounds(assigns) do
+    ~H"""
+    <section :if={@results != []} id="results">
+      <h4>{gettext("Reviews")}</h4>
+      <div :for={r <- Enum.reverse(@results)} id={"result-#{r.id}"} class="round">
+        <div>
+          <.who member={r.member} />
+          <span class={["chip", if(r.passed, do: "ok", else: "warn")]}>{outcome(r)}</span>
+          <span class="d">
+            {gettext("%{stage}, version %{n}", stage: r.stage_name, n: r.version)},
+            <.time id={"result-#{r.id}-at"} at={r.inserted_at} />
+          </span>
+        </div>
+        <.problems list={r.problems} />
+        <p :if={r.skipped} class="said">{r.reason}</p>
+      </div>
+    </section>
+    """
+  end
+
+  defp outcome(%{passed: true}), do: gettext("Passed")
+  defp outcome(%{skipped: true}), do: gettext("Skipped")
+  defp outcome(_), do: gettext("Sent back")
+
+  attr :list, :list, required: true
+
+  def problems(assigns) do
+    ~H"""
+    <ul :if={@list != []}>
+      <li :for={problem <- @list}>{problem}</li>
+    </ul>
+    """
+  end
+end

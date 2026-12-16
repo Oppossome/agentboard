@@ -33,7 +33,11 @@ defmodule Agentboard.EventsTest do
     assert {:ok, [%{number: 1}]} = Events.since(scope(lead), space.id, 0)
   end
 
-  for statement <- ["UPDATE events SET kind = 'x'", "DELETE FROM events", "TRUNCATE events"] do
+  for statement <- [
+        "UPDATE events SET kind = 'x'",
+        "DELETE FROM events",
+        "TRUNCATE events CASCADE"
+      ] do
     test "the database refuses: #{statement}" do
       space(person())
 

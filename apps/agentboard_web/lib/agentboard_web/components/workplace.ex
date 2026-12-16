@@ -76,11 +76,88 @@ defmodule AgentboardWeb.Workplace do
     """
   end
 
+  @doc """
+  A choice that is saved at once. A browser holds on to what was chosen while the
+  cursor is there, also if the server refused it. `put_back/1` shows what is saved.
+  """
+  attr :id, :string, required: true
+  attr :event, :string, required: true
+  attr :name, :string, required: true
+  attr :saved, :any, required: true
+  attr :options, :list, required: true
+  attr :label, :string, required: true
+  attr :disabled, :boolean, default: false
+
+  def pick(assigns) do
+    ~H"""
+    <form id={@id} phx-change={@event}>
+      <select
+        id={"#{@id}-choice"}
+        name={@name}
+        class="sel"
+        aria-label={@label}
+        disabled={@disabled}
+        phx-hook=".Saved"
+        data-saved={to_string(@saved)}
+      >
+        {Phoenix.HTML.Form.options_for_select(@options, to_string(@saved))}
+      </select>
+    </form>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Saved">
+      export default {
+        mounted() {
+          this.handleEvent("put-back", () => this.putBack())
+        },
+        updated() {
+          this.putBack()
+        },
+        putBack() {
+          const {el} = this, {saved} = el.dataset
+          if (el.type === "checkbox") el.checked = saved === "true"
+          else if (el.value !== saved) el.value = saved
+        }
+      }
+    </script>
+    """
+  end
+
+  @doc "Shows what is saved again in every `pick/1` and `switch/1`, after a refusal."
+  def put_back(socket), do: Phoenix.LiveView.push_event(socket, "put-back", %{})
+
+  @doc "Like `pick/1`, for something that is on or off."
+  attr :id, :string, required: true
+  attr :event, :string, required: true
+  attr :on, :boolean, required: true
+  attr :label, :string, required: true
+  attr :disabled, :boolean, default: false
+  attr :about, :any, required: true, doc: "the name and value that say which one it is"
+
+  def switch(assigns) do
+    ~H"""
+    <form id={@id} phx-change={@event}>
+      <input type="hidden" name={elem(@about, 0)} value={elem(@about, 1)} />
+      <input type="hidden" name="on" value="false" />
+      <input
+        id={"#{@id}-choice"}
+        type="checkbox"
+        name="on"
+        value="true"
+        checked={@on}
+        aria-label={@label}
+        disabled={@disabled}
+        phx-hook=".Saved"
+        data-saved={to_string(@on)}
+      />
+    </form>
+    """
+  end
+
   @doc "Asks once more before something that is hard to undo."
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :event, :string, required: true
-  attr :member, :map, required: true
+  attr :member, :map, default: nil
+  attr :value, :string, default: nil, doc: "what else the event needs to know"
   attr :yes, :string, required: true
   slot :inner_block, required: true
 
@@ -94,7 +171,8 @@ defmodule AgentboardWeb.Workplace do
           type="button"
           class="btn small danger"
           phx-click={@event}
-          phx-value-member={@member.id}
+          phx-value-member={@member && @member.id}
+          phx-value-value={@value}
         >
           {@yes}
         </button>
@@ -113,4 +191,32 @@ defmodule AgentboardWeb.Workplace do
   def access(access) when access in [:private, "private"], do: gettext("Private")
 
   def access_options, do: for(a <- [:open, :by_request, :private], do: {access(a), a})
+
+  @doc "The name of a role. Those that aren't built in keep the name they were given."
+  def role("Member"), do: gettext("Member")
+  def role("Maintainer"), do: gettext("Maintainer")
+  def role("Lead"), do: gettext("Lead")
+  def role("Agent"), do: gettext("Agent")
+  def role(name), do: name
+
+  @doc "What a permission allows, in words."
+  def permission(:work), do: gettext("Work on issues")
+  def permission(:post), do: gettext("Write in chats")
+  def permission(:review), do: gettext("Review the work of others")
+  def permission(:arrange_chats), do: gettext("Start, rename and archive chats")
+  def permission(:take_back), do: gettext("Take an issue back from someone")
+  def permission(:manage_members), do: gettext("Bring people in and remove them")
+  def permission(:manage_roles), do: gettext("Give roles, and change what they allow")
+  def permission(:change_workflow), do: gettext("Change the workflow")
+  def permission(:change_settings), do: gettext("Change the rules")
+  def permission(:skip_review), do: gettext("Finish work without a review, with a reason")
+
+  @doc "A kind of work, in words. Also takes the text that is stored in an event."
+  def kind(kind) when is_atom(kind), do: kind(to_string(kind))
+  def kind("feature"), do: gettext("Feature")
+  def kind("chore"), do: gettext("Chore")
+  def kind("data"), do: gettext("Data")
+  def kind("security"), do: gettext("Security")
+
+  def kind_options, do: for(k <- Agentboard.Workflow.kinds(), do: {kind(k), k})
 end

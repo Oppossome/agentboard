@@ -61,6 +61,20 @@ defmodule AgentboardWeb.PeopleLive do
     end
   end
 
+  def handle_event("allow", %{"member" => id, "on" => on}, socket) do
+    case Members.allow(socket.assigns.current_scope, id, "skip_required_review", on == "true") do
+      {:ok, _} ->
+        {:noreply, socket |> put_flash(:info, gettext("Saved")) |> load()}
+
+      {:error, _} ->
+        {:noreply,
+         socket
+         |> put_back()
+         |> put_flash(:error, gettext("That didn't work. Try again."))
+         |> load()}
+    end
+  end
+
   def handle_event("sure", params, socket) do
     member = Enum.find(socket.assigns.members, &(&1.id == params["member"]))
     {:noreply, assign(socket, :sure, member)}
@@ -167,6 +181,7 @@ defmodule AgentboardWeb.PeopleLive do
               <th>{gettext("Name")}</th>
               <th>{gettext("Job")}</th>
               <th>{gettext("Works in")}</th>
+              <th :if={@current_scope.member.owner}>{gettext("Skips required reviews")}</th>
               <th :if={@current_scope.member.owner}></th>
             </tr>
           </thead>
@@ -175,6 +190,16 @@ defmodule AgentboardWeb.PeopleLive do
               <td><.who member={m} /></td>
               <td>{m.job} <span :if={m.owner} class="chip ok">{gettext("Owner")}</span></td>
               <td class="m">{works_in(m, "")}</td>
+              <td :if={@current_scope.member.owner}>
+                <.switch
+                  :if={m.kind == :person}
+                  id={"allow-#{m.id}"}
+                  event="allow"
+                  about={{"member", m.id}}
+                  on={"skip_required_review" in m.permissions}
+                  label={gettext("%{name} can skip a review that you require", name: m.name)}
+                />
+              </td>
               <td :if={@current_scope.member.owner}>
                 <div class="acts">
                   <.button
@@ -195,6 +220,12 @@ defmodule AgentboardWeb.PeopleLive do
           </tbody>
         </table>
       </div>
+
+      <p :if={@live_action == :list && @current_scope.member.owner} class="m under">
+        {gettext(
+          "Where you require a person for security or data work, nobody can skip that review unless you allow it here. They also need a role in the space that lets them skip reviews, such as its lead."
+        )}
+      </p>
 
       <.form :if={@live_action == :new} for={@form} id="member-form" class="stack" phx-submit="add">
         <.input

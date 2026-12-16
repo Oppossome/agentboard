@@ -21,11 +21,19 @@ defmodule Agentboard do
       Events,
       Events.Event,
       Install,
+      Issues,
+      Issues.Issue,
       Members,
       Members.Member,
+      Permissions,
       Scope,
       Spaces,
-      Spaces.Space
+      Spaces.Role,
+      Spaces.Space,
+      Workflow,
+      Workflow.Automation,
+      Workflow.Stage,
+      Workflows
     ],
     check: [aliases: true]
 end

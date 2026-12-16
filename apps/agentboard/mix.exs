@@ -43,6 +43,7 @@ defmodule Agentboard.MixProject do
       {:postgrex, ">= 0.0.0"},
       {:jason, "~> 1.2"},
       {:argon2_elixir, "~> 5.0"},
+      {:oban, "~> 2.24"},
       {:boundary, "~> 0.12.1", runtime: false}
     ]
   end

@@ -13,7 +13,7 @@ defmodule AgentboardWeb.ChatLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.SpaceParts
-  alias Agentboard.{Chats, Events, Spaces}
+  alias Agentboard.{Chats, Events, Issues, Spaces}
 
   # The numbers that an event can have.
   @numbers 1..0x7FFFFFFFFFFFFFFF
@@ -32,7 +32,8 @@ defmodule AgentboardWeb.ChatLive do
         first: nil,
         last: 0,
         earlier?: false,
-        empty?: true
+        empty?: true,
+        made: %{}
       )
       |> stream_configure(:messages, dom_id: &"message-#{&1.number}")
       |> load()
@@ -79,6 +80,8 @@ defmodule AgentboardWeb.ChatLive do
         from -> {[from: from], 0}
       end
 
+    socket = load_made(socket)
+
     case Chats.recent(scope, chat.id, opts) do
       {:ok, messages, earlier?} ->
         socket =
@@ -114,6 +117,33 @@ defmodule AgentboardWeb.ChatLive do
 
   defp number(nil), do: nil
   defp number(message), do: message.number
+
+  # The issues that were made from messages here. One that is new goes under its message.
+  defp load_made(%{assigns: %{made: before} = assigns} = socket) do
+    case Issues.from_messages(assigns.current_scope, assigns.chat.id) do
+      {:ok, ^before} ->
+        socket
+
+      {:ok, made} ->
+        new = for {number, _} <- made, !is_map_key(before, number), do: number
+        shown = Enum.filter(new, &(assigns.first && &1 in assigns.first..assigns.last//1))
+        socket = assign(socket, :made, made)
+        Enum.reduce(shown, socket, &show_again(&2, &1))
+
+      {:error, _} ->
+        leave_hidden(socket)
+    end
+  end
+
+  defp show_again(%{assigns: assigns} = socket, number) do
+    case Chats.recent(assigns.current_scope, assigns.chat.id, before: number + 1) do
+      {:ok, messages, _} ->
+        stream_insert(socket, :messages, List.last(messages), update_only: true)
+
+      {:error, _} ->
+        socket
+    end
+  end
 
   # Asks for everything after the last one, also when the news of one got lost.
   defp catch_up(%{assigns: assigns} = socket) do
@@ -172,6 +202,20 @@ defmodule AgentboardWeb.ChatLive do
     end
   end
 
+  def handle_event("make-issue", %{"number" => number}, %{assigns: assigns} = socket) do
+    case Issues.create_from_message(
+           assigns.current_scope,
+           assigns.chat.id,
+           String.to_integer(number)
+         ) do
+      {:ok, issue} ->
+        {:noreply, put_flash(socket, :info, gettext("%{ref} is on the board", ref: issue.ref))}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+    end
+  end
+
   def handle_event("bring-back", _params, %{assigns: assigns} = socket) do
     case Chats.bring_back(assigns.current_scope, assigns.chat.id) do
       {:ok, _} ->
@@ -219,7 +263,9 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   @impl true
-  def handle_info({:agentboard, {:event, _, _}}, socket), do: {:noreply, catch_up(socket)}
+  def handle_info({:agentboard, {:event, _, _}}, socket),
+    do: {:noreply, socket |> catch_up() |> load_made()}
+
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}
 
   @impl true
@@ -237,7 +283,7 @@ defmodule AgentboardWeb.ChatLive do
     >
       <:menu><.space_menu space={@space} chats={@chats} rail={@rail} current={@chat.id} /></:menu>
 
-      <:actions :if={@space.mine && !@chat.archived_at}>
+      <:actions :if={:arrange_chats in @space.may && !@chat.archived_at}>
         <.button
           id="change-chat"
           class="btn small"
@@ -273,8 +319,20 @@ defmodule AgentboardWeb.ChatLive do
             <div>
               <div class="by">
                 <b>{message.actor.name}</b> <.time id={"#{id}-at"} at={message.at} />
+                <span :if={:work in @space.may && !@made[message.number]} class="tools">
+                  <.button
+                    class="btn small make-issue"
+                    phx-click="make-issue"
+                    phx-value-number={message.number}
+                  >{gettext("Make an issue")}</.button>
+                </span>
               </div>
               <p class="said" phx-no-format><%= for part <- parts(message.body) do %><b :if={part.name} class="at">{part.text}</b><%= if !part.name do %>{part.text}<% end %><% end %></p>
+              <.link
+                :if={issue = @made[message.number]}
+                class="link"
+                navigate={~p"/spaces/#{@space.id}/board/#{issue.number}"}
+              >{issue.ref} {issue.title}</.link>
             </div>
           </div>
         </div>
@@ -283,7 +341,7 @@ defmodule AgentboardWeb.ChatLive do
       <span :if={@space.mine} id="seen" phx-hook=".Seen" hidden></span>
 
       <form
-        :if={@space.mine && !@chat.archived_at}
+        :if={:post in @space.may && !@chat.archived_at}
         id="composer"
         class="compose"
         phx-hook=".Composer"
@@ -315,7 +373,16 @@ defmodule AgentboardWeb.ChatLive do
       </form>
       <div :if={@chat.archived_at} id="chat-archived" class="compose">
         <span class="m">{gettext("This chat is archived. You can read it, but nobody writes in it.")}</span>
-        <.button :if={@space.mine} id="bring-back" phx-click="bring-back">{gettext("Bring back")}</.button>
+        <.button :if={:arrange_chats in @space.may} id="bring-back" phx-click="bring-back">{gettext(
+          "Bring back"
+        )}</.button>
+      </div>
+      <div
+        :if={@space.mine && :post not in @space.may && !@chat.archived_at}
+        id="no-writing"
+        class="compose"
+      >
+        <span class="m">{gettext("Your role here doesn't let you write in chats.")}</span>
       </div>
       <div :if={!@space.mine && !@chat.archived_at} id="not-in" class="compose">
         <span class="m">{gettext("Join this space to write here.")}</span>

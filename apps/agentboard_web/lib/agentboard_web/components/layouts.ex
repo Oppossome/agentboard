@@ -41,16 +41,17 @@ defmodule AgentboardWeb.Layouts do
   slot :actions, doc: "buttons beside the heading"
   slot :inner_block, required: true
   slot :foot, doc: "one line below the page"
+  slot :panel, doc: "details beside the page. On a small screen they cover it"
 
   def app(assigns) do
     ~H"""
-    <div id="app" class="ab">
+    <div id="app" class={["ab", @panel != [] && "haspanel"]}>
       <nav class="rail" aria-label={gettext("Main")}>
         <.rail_link
           id="rail-inbox"
           to={~p"/"}
           label={gettext("Inbox")}
-          num={length(@rail.inbox.requests) + length(@rail.inbox.mentions)}
+          num={@rail.inbox |> Map.values() |> Enum.map(&length/1) |> Enum.sum()}
           current={@here == :inbox}
         >
           <.icon name="inbox" />
@@ -115,8 +116,11 @@ defmodule AgentboardWeb.Layouts do
           <div class="hacts">{render_slot(@actions)}</div>
         </header>
         <div class={["body", @flush && "flush"]}>{render_slot(@inner_block)}</div>
-        <footer class="foot">{render_slot(@foot)}</footer>
+        <footer :if={@foot != []} class="foot">{render_slot(@foot)}</footer>
       </main>
+      <aside :if={@panel != []} id="panel" class="panel" aria-label={gettext("Details")}>
+        {render_slot(@panel)}
+      </aside>
     </div>
 
     <.flash_group flash={@flash} />

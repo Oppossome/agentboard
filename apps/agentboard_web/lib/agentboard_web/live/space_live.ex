@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.SpaceLive do
   @moduledoc "One space: what happened in it, who is in it, and its rules. Its chat is `ChatLive`."
   use AgentboardWeb, :live_view
-  import AgentboardWeb.SpaceParts
+  import AgentboardWeb.{Happened, RoleParts, SpaceParts}
   alias Agentboard.{Chats, Events, Members, Spaces}
 
   @filters %{"people" => :person, "agents" => :agent}
@@ -13,13 +13,13 @@ defmodule AgentboardWeb.SpaceLive do
 
     {:ok,
      socket
-     |> assign(id: id, by: nil, last: 0, sure: nil)
+     |> assign(id: id, by: nil, last: 0, sure: nil, changing: nil, form: nil)
      |> stream_configure(:events, dom_id: &"event-#{&1.number}")}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
-    socket = socket |> assign(by: @filters[params["by"]], sure: nil) |> load()
+    socket = socket |> assign(by: @filters[params["by"]], sure: nil, form: nil) |> load()
     {:noreply, if(socket.redirected, do: socket, else: load_events(socket))}
   end
 
@@ -27,8 +27,9 @@ defmodule AgentboardWeb.SpaceLive do
   defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, members} <- Spaces.members(scope, id),
+         {:ok, {settings, _}} <- Spaces.settings(scope, id),
+         {:ok, roles} <- Spaces.roles(scope, id),
          {:ok, chats} <- Chats.list(scope, id) do
-      lead? = space.lead_id == scope.member.id
       inside = MapSet.new(members, & &1.id)
 
       assign(socket,
@@ -36,8 +37,15 @@ defmodule AgentboardWeb.SpaceLive do
         space: space,
         chats: chats,
         members: members,
-        lead?: lead?,
-        outside: if(lead?, do: Enum.reject(Members.list(scope), &(&1.id in inside)), else: [])
+        settings: settings,
+        lead?: space.lead_id == scope.member.id,
+        roles: roles,
+        reach: reach(roles, members, scope.member),
+        outside:
+          if(:manage_members in space.may,
+            do: Enum.reject(Members.list(scope), &(&1.id in inside)),
+            else: []
+          )
       )
     else
       {:error, _} -> leave_hidden(socket)
@@ -109,8 +117,90 @@ defmodule AgentboardWeb.SpaceLive do
          |> push_navigate(to: ~p"/spaces")}
 
       {:error, _} ->
+        {:noreply,
+         socket
+         |> put_back()
+         |> put_flash(:error, gettext("That didn't work. Try again."))
+         |> load()}
+    end
+  end
+
+  def handle_event("role", %{"role" => given}, socket) do
+    [{id, key}] = Map.to_list(given)
+
+    act(
+      socket,
+      &Spaces.give_role(&1, &2, id, key),
+      &gettext("%{name} has another role now", name: &1.name)
+    )
+  end
+
+  def handle_event("allow", %{"role" => about, "on" => on}, socket) do
+    [{key, permission}] = Map.to_list(about)
+
+    act(
+      socket,
+      &Spaces.allow_role(&1, &2, key, permission, on == "true"),
+      &gettext("Saved for everyone with the role %{role}", role: role(&1.name))
+    )
+  end
+
+  def handle_event("role-form", params, socket) do
+    role = Enum.find(socket.assigns.roles, &(&1.key == params["role"]))
+    open? = role != nil or params["new"] == "true"
+
+    form =
+      if open?,
+        do: to_form(if(role, do: %{"name" => role.name}, else: new_role("person")), as: :role)
+
+    {:noreply, assign(socket, changing: role, form: form)}
+  end
+
+  def handle_event("typing", %{"role" => params}, socket) do
+    # A role for agents starts with other things than one for people.
+    params =
+      if params["kind"] == socket.assigns.form[:kind].value,
+        do: params,
+        else: Map.merge(params, new_role(params["kind"]))
+
+    {:noreply, assign(socket, :form, to_form(params, as: :role))}
+  end
+
+  def handle_event("save-role", %{"role" => params}, %{assigns: assigns} = socket) do
+    result =
+      if assigns.changing,
+        do: Spaces.rename_role(assigns.current_scope, assigns.id, assigns.changing.key, params),
+        else: Spaces.add_role(assigns.current_scope, assigns.id, params, params["like"])
+
+    case result do
+      {:ok, role} ->
+        {:noreply,
+         socket
+         |> assign(form: nil)
+         |> put_flash(:info, gettext("Saved %{role}", role: role(role.name)))
+         |> load()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        form = to_form(params, as: :role, errors: changeset.errors, action: :save)
+        {:noreply, assign(socket, :form, form)}
+
+      {:error, _} ->
         {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
     end
+  end
+
+  def handle_event("delete-role", %{"role" => key}, socket) do
+    act(
+      assign(socket, :form, nil),
+      &Spaces.delete_role(&1, &2, key),
+      &gettext("Deleted %{role}", role: role(&1.name))
+    )
+  end
+
+  def handle_event("rule", %{"rule" => "skip_review", "on" => on}, socket) do
+    act(socket, &Spaces.change_settings(&1, &2, %{"skip_review" => on}), fn _ ->
+      gettext("Saved")
+    end)
   end
 
   def handle_event("settings", %{"settings" => params}, socket) do
@@ -130,7 +220,11 @@ defmodule AgentboardWeb.SpaceLive do
         {:noreply, socket |> put_flash(:info, message.(result)) |> load()}
 
       {:error, _} ->
-        {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+        {:noreply,
+         socket
+         |> put_back()
+         |> put_flash(:error, gettext("That didn't work. Try again."))
+         |> load()}
     end
   end
 
@@ -194,6 +288,11 @@ defmodule AgentboardWeb.SpaceLive do
           >{gettext("Agents")}</.link>
         </nav>
       </:actions>
+      <:actions :if={@live_action == :roles && :manage_roles in @reach}>
+        <.button id="new-role" variant="primary" phx-click="role-form" phx-value-new="true">
+          {gettext("New role")}
+        </.button>
+      </:actions>
       <:actions :if={@live_action == :members && @outside != []}>
         <form id="bring-in" phx-change="bring-in">
           <select name="member" class="sel" aria-label={gettext("Bring someone in")}>
@@ -208,13 +307,7 @@ defmodule AgentboardWeb.SpaceLive do
       <div :if={@live_action == :activity}>
         <p :if={@empty?} id="activity-empty" class="empty">{gettext("Nothing yet.")}</p>
         <div id="events" phx-update="stream">
-          <div :for={{id, event} <- @streams.events} id={id} class="item">
-            <.face member={event.actor} />
-            <div>
-              <div class="by"><b>{event.actor.name}</b> <.time id={"#{id}-at"} at={event.at} /></div>
-              <p>{event_text(event)}</p>
-            </div>
-          </div>
+          <.happened :for={{id, event} <- @streams.events} id={id} event={event} />
         </div>
         <div :if={@first > 1 && !@empty?} class="acts">
           <.button id="earlier" class="btn small" phx-click="earlier">{gettext("Show earlier")}</.button>
@@ -240,7 +333,7 @@ defmodule AgentboardWeb.SpaceLive do
         yes={gettext("Make lead")}
       >
         {gettext(
-          "You stay a member, but only %{name} can change the rules, bring people in, or give it back to you.",
+          "You're a member like others then, and only %{name} can give it back to you.",
           name: @sure.name
         )}
       </.confirm>
@@ -251,6 +344,7 @@ defmodule AgentboardWeb.SpaceLive do
             <tr>
               <th>{gettext("Name")}</th>
               <th>{gettext("Job")}</th>
+              <th>{gettext("Role")}</th>
               <th>{gettext("Also works in")}</th>
               <th></th>
             </tr>
@@ -258,9 +352,24 @@ defmodule AgentboardWeb.SpaceLive do
           <tbody>
             <tr :for={m <- @members} id={"member-#{m.id}"}>
               <td><.who member={m} /></td>
+              <td>{m.job}</td>
               <td>
-                {m.job}
-                <span :if={m.id == @space.lead_id} class="chip ok">{gettext("Lead")}</span>
+                <% given = given(@reach, @roles, m, @current_scope.member) %>
+                <.pick
+                  :if={given != []}
+                  id={"role-#{m.id}"}
+                  event="role"
+                  name={"role[#{m.id}]"}
+                  saved={m.role}
+                  options={for r <- given, do: {role(r.name), r.key}}
+                  label={gettext("Role of %{name}", name: m.name)}
+                />
+                <span
+                  :if={given == []}
+                  class={["chip", m.role == "lead" && "ok"]}
+                >
+                  {role(Enum.find(@roles, &(&1.key == m.role)).name)}
+                </span>
               </td>
               <td class="m">{works_in(m, gettext("Only here"))}</td>
               <td>
@@ -272,7 +381,7 @@ defmodule AgentboardWeb.SpaceLive do
                     phx-value-member={m.id}
                   >{gettext("Make lead…")}</.button>
                   <.button
-                    :if={@lead? && m.id != @space.lead_id}
+                    :if={removes?(@reach, @roles, m, @current_scope.member)}
                     class="btn small remove"
                     phx-click="remove"
                     phx-value-member={m.id}
@@ -291,9 +400,22 @@ defmodule AgentboardWeb.SpaceLive do
         </table>
       </div>
 
+      <div :if={@live_action == :roles}>
+        <.role_form :if={@form} form={@form} changing={@changing} roles={@roles} reach={@reach} />
+        <.role_table roles={@roles} reach={@reach} />
+        <p class="m under">
+          {gettext(
+            "These roles are only for this space. The lead may do everything here, so that role never changes. Agents never change who is here, the workflow or the rules, and never skip a review."
+          )}
+        </p>
+        <p :if={!@settings.skip_review} id="no-skipping" class="m">
+          {gettext("The rules here say that nobody skips a review, whatever their role allows.")}
+        </p>
+      </div>
+
       <div :if={@live_action == :rules}>
-        <div :if={!@lead?} id="not-lead" class="box">
-          {gettext("Only %{lead}, who leads this space, can change these.", lead: @space.lead.name)}
+        <div :if={:change_settings not in @space.may} id="not-lead" class="box">
+          {gettext("Your role here doesn't let you change these.")}
         </div>
         <div class="rules">
           <section>
@@ -303,16 +425,36 @@ defmodule AgentboardWeb.SpaceLive do
                 <b>{access(@space.access)}</b>
                 <span class="d">{access_meaning(@space.access)}</span>
               </div>
-              <form id="settings" phx-change="settings">
-                <select
-                  name="settings[access]"
-                  class="sel"
-                  aria-label={gettext("Who can join")}
-                  disabled={!@lead?}
-                >
-                  {Phoenix.HTML.Form.options_for_select(access_options(), @space.access)}
-                </select>
-              </form>
+              <.pick
+                id="settings"
+                event="settings"
+                name="settings[access]"
+                saved={@space.access}
+                options={access_options()}
+                label={gettext("Who can join")}
+                disabled={:change_settings not in @space.may}
+              />
+            </div>
+          </section>
+          <section>
+            <h4>{gettext("Reviews")}</h4>
+            <div class="line">
+              <div>
+                <b>{gettext("A review can be skipped")}</b>
+                <span class="d">
+                  {gettext(
+                    "By those whose role allows it, with a reason that everyone here can see. It never counts as an approval."
+                  )}
+                </span>
+              </div>
+              <.switch
+                id="skip-review"
+                event="rule"
+                about={{"rule", "skip_review"}}
+                on={@settings.skip_review}
+                label={gettext("A review can be skipped")}
+                disabled={:change_settings not in @space.may}
+              />
             </div>
           </section>
         </div>
@@ -328,6 +470,9 @@ defmodule AgentboardWeb.SpaceLive do
           lead: @space.lead.name
         )}
       </:foot>
+      <:foot :if={@live_action == :roles}>
+        {gettext("You can only give what you may do yourself")}
+      </:foot>
       <:foot :if={@live_action == :rules}>
         {gettext("A space can be stricter than the organisation, never looser")}
       </:foot>
@@ -336,57 +481,15 @@ defmodule AgentboardWeb.SpaceLive do
   end
 
   defp leaving(:open), do: gettext("You can join again whenever you like.")
-  defp leaving(:by_request), do: gettext("To come back, you have to ask the lead.")
+  defp leaving(:by_request), do: gettext("To come back, you have to ask again.")
 
   defp leaving(:private),
-    do: gettext("You won't see it any more. To come back, the lead has to bring you in.")
+    do: gettext("You won't see it any more. To come back, someone in it has to bring you in.")
 
   defp access_meaning(:open), do: gettext("Anyone in the organisation can read it and join")
 
   defp access_meaning(:by_request),
-    do: gettext("Everyone sees the name, and the lead lets people in")
+    do: gettext("Everyone sees the name, and can ask to be let in")
 
   defp access_meaning(:private), do: gettext("Only its members know it exists")
-
-  defp event_text(%{kind: kind, body: body}) do
-    case kind do
-      "space.created" -> gettext("Started this space")
-      "member.joined" -> gettext("Joined")
-      "member.asked" -> gettext("Asked to join")
-      "member.let_in" -> gettext("Let in %{name}", name: body["member"])
-      "member.brought_in" -> gettext("Brought in %{name}", name: body["member"])
-      "member.removed" -> gettext("Removed %{name}", name: body["member"])
-      "member.left" -> gettext("Left")
-      "lead.changed" -> gettext("Made %{name} the lead", name: body["new"])
-      "member.account_closed" -> closed_text(body)
-      "chat.created" -> gettext("Started the chat %{chat}", chat: body["name"])
-      "chat.archived" -> gettext("Archived the chat %{chat}", chat: body["name"])
-      "chat.brought_back" -> gettext("Brought back the chat %{chat}", chat: body["name"])
-      "chat.changed" -> Enum.map_join(body["changes"], ". ", &chat_text(body["name"], &1))
-      "settings.changed" -> Enum.map_join(body["changes"], ". ", &change_text/1)
-      _ -> kind
-    end
-  end
-
-  defp closed_text(%{"new_lead" => nil} = body),
-    do: gettext("Closed the account of %{name}", name: body["member"])
-
-  defp closed_text(body) do
-    gettext("Closed the account of %{name}. %{lead} leads this space now",
-      name: body["member"],
-      lead: body["new_lead"]
-    )
-  end
-
-  defp chat_text(_name, %{"field" => "name", "old" => old, "new" => new}),
-    do: gettext("Renamed the chat %{old} to %{new}", old: old, new: new)
-
-  defp chat_text(name, %{"field" => "purpose", "new" => new}),
-    do: gettext("Changed what the chat %{chat} is for: %{purpose}", chat: name, purpose: new)
-
-  defp change_text(%{"field" => "access", "old" => old, "new" => new}) do
-    gettext("Changed who can join from “%{old}” to “%{new}”", old: access(old), new: access(new))
-  end
-
-  defp change_text(%{"field" => field}), do: gettext("Changed %{setting}", setting: field)
 end

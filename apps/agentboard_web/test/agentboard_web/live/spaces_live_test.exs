@@ -48,4 +48,25 @@ defmodule AgentboardWeb.SpacesLiveTest do
     {:ok, _} = Spaces.remove(scope(lead), space.id, me.id)
     refute has_element?(view, "#rail-space-#{space.id}")
   end
+
+  test "a prefix that is taken is refused, with the same words for every space", %{conn: conn} do
+    [sam, dana] = [person(), person()]
+
+    {:ok, _} =
+      Agentboard.Spaces.create(scope(sam), %{name: "Secret", prefix: "SEC", access: :private})
+
+    {:ok, _} = Agentboard.Spaces.create(scope(sam), %{name: "Known", prefix: "KN"})
+    {:ok, view, _} = conn |> log_in(dana) |> live(~p"/spaces/new")
+
+    errors =
+      for prefix <- ["sec", "KN"] do
+        view |> form("#space-form", space: %{name: "Mine", prefix: prefix}) |> render_submit()
+        refute render(view) =~ "Secret"
+        view |> element("#space-form .error") |> render()
+      end
+
+    assert [_] = Enum.uniq(errors)
+    view |> form("#space-form", space: %{name: "Secret", prefix: ""}) |> render_submit()
+    assert [%{prefix: "SECA"}] = Agentboard.Spaces.mine(scope(dana))
+  end
 end
