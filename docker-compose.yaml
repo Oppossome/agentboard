@@ -1,0 +1,22 @@
+# The development database, with the login that config/dev.exs and config/test.exs use.
+services:
+  postgres:
+    # PostgreSQL with pgvector, for searching by meaning. The same pgvector version as in shell.nix.
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      # Reachable from this computer only.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the first start briefly runs a server that only listens on a socket.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres:

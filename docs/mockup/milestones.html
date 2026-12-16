@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. <b>No part of the real application exists yet</b>, so the next step is milestone 1.</p>
+<p>December 2026. There is a working mock-up and a design. There is also an <b>empty Phoenix project</b> with its two apps, a README and a licence, but nothing of agentboard is in it yet. The next step is milestone 1.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -53,14 +53,8 @@
 <tr><td>Search by meaning</td><td><code>pgvector</code> 0.4.2, <code>bumblebee</code> 0.8.0 with <code>exla</code> 1.1.0</td></tr>
 <tr><td>Other</td><td><code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
 </table></div>
-<p>The owner's computer uses Nix and has no Elixir of its own. Put a <code>shell.nix</code> in the project, and list setup steps one to a line in its README:</p>
-<pre><code>{ pkgs ? import (builtins.getFlake "nixpkgs") { } }:
-pkgs.mkShell {
-  packages = [ pkgs.elixir pkgs.postgresql ];
-  # Keeps Elixir's own tools in the project instead of the home folder.
-  shellHook = "export MIX_HOME=$PWD/.mix HEX_HOME=$PWD/.mix/hex";
-}</code></pre>
-<p>The first time, run <code>mix local.hex --force</code>, then <code>mix local.rebar --force</code>, then <code>mix deps.get</code>. Ignore <code>.mix</code>, <code>deps</code> and <code>_build</code> in Git. PostgreSQL is in this list but hasn't been tried in it.</p></section>
+<p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir and PostgreSQL, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
+<p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and its styles in <code>assets/css/default.css</code> are stand-ins.</p></section>
 
 <section class="doc-section" id="learned">
 <h2>What the experiments taught us</h2>
@@ -183,7 +177,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>Before you build a screen, try it in the mock-up, including its “Try” buttons in the guide.</li>
 <li>When the design changes, change the mock-up, the guide, the notes and this page together, so they never disagree.</li>
 <li>Write in plain, short sentences, in the product and in these pages. Use the words the guide uses: space, issue, member, run, artifact.</li>
-<li>Commit, push or publish only when the owner asks. Work on a branch, not on the main one.</li>
+<li>Commit, push or publish only when the owner asks.</li>
 <li>When a milestone is finished, change its label here, and add what you learned and how you checked it. Say plainly what you didn't check.</li>
 </ul>
 <p><b>Changing the mock-up.</b> It's plain HTML, CSS and JavaScript, without a build step, in <code>docs/mockup/</code>.</p>

@@ -1,0 +1,3 @@
+/* Phoenix's stand-in styles for its generated page and components. Milestone 1 replaces them
+ * with the look of docs/mockup/app.css. */
+@import "./default.css";

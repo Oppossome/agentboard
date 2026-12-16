@@ -1,0 +1,18 @@
+{ pkgs ? import (builtins.getFlake "nixpkgs") { } }:
+pkgs.mkShell {
+  packages = [
+    pkgs.beamPackages.elixir
+    # pgvector is for searching by meaning.
+    (pkgs.postgresql.withPackages (ps: [ ps.pgvector ]))
+  ]
+    # Reloads the page when a file changes. Other systems have this built in.
+    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.inotify-tools;
+
+  shellHook = ''
+    # Keeps Elixir's own tools in the project instead of the home folder.
+    export MIX_HOME=$PWD/.mix HEX_HOME=$PWD/.mix/hex
+    export ELIXIR_MAKE_CACHE_DIR=$PWD/.mix/cache
+    # The development database lives in the project too. psql, initdb and pg_ctl read these.
+    export PGDATA=$PWD/.postgres PGHOST=localhost PGUSER=postgres
+  '';
+}
