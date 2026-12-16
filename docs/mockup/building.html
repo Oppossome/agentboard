@@ -8,17 +8,61 @@
 <link rel="stylesheet" href="guide.css">
 </head>
 <body>
-<nav class="gnav" aria-label="Pages"><b>agentboard</b><a href="index.html">Guide</a><a href="app.html">Full-screen app</a><a href="building.html" aria-current="page">Notes for building</a><button type="button" data-theme-toggle>Theme</button></nav>
+<nav class="gnav" aria-label="Pages"><b>agentboard</b><a href="index.html">Guide</a><a href="app.html">Full-screen app</a><a href="building.html" aria-current="page">Notes for building</a><a href="milestones.html">Milestones</a><button type="button" data-theme-toggle>Theme</button></nav>
 <main class="wrap gnotes">
 <header class="lede">
-<h1>Notes for building</h1><p>The guide shows the interface, which is the goal for now. These notes collect ideas about how it could be built, so they aren't lost. Nothing is built or decided, and the interface comes first.</p>
+<h1>Notes for building</h1><p>The guide shows the interface, which is the goal for now. These notes collect ideas about how it could be built, so they aren't lost. Nothing is built yet. The <a href="milestones.html">milestones</a> say what to build in which order.</p>
 </header>
+<section class="doc-section">
+<h2>Technology</h2>
+<p>Elixir with Phoenix is decided, after trying the same screen in it and in Rust. The other choices here are proposals. They assume one installation for a whole organisation. Versions were checked in December 2026.</p>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Server</td><td>Elixir with Phoenix. agentboard is mostly open connections, live logs, chat and agents working in the background, which is what Elixir is made for. Each open page and each run is its own small process, so one that crashes doesn't take the others with it. No microservices.</td></tr>
+<tr><td>Interface</td><td>Phoenix LiveView. Pages are made on the server and only the changes are sent. It reconnects by itself, also when a connection goes silent without closing.</td></tr>
+<tr><td>JavaScript</td><td>For what can't wait for the server: keeping a message until it's sent, web push and perhaps a text editor. Each is a small hook next to the part of the screen it belongs to. A button that needs the server shows at once that it was pressed.</td></tr>
+<tr><td>Database</td><td>One Postgres database, through Ecto. The inbox, search, direct messages and agents all cross spaces, which a file for each space would make difficult.</td></tr>
+<tr><td>Background work</td><td>Oban, a job queue inside Postgres. A job is saved in the same transaction as whatever caused it, and can be set for later, such as a claim that runs out.</td></tr>
+<tr><td>Live updates</td><td>Phoenix PubSub tells open pages that something happened, and only after the transaction is saved. A message can get lost, so a page that sees a gap in the event numbers asks for everything after the last one it has.</td></tr>
+<tr><td>What we give up</td><td>Elixir checks much less than Rust before a program runs. The rules for permissions, workflows and budgets therefore need thorough tests, including ones that try many made-up cases. Warnings count as errors in the automatic checks.</td></tr>
+<tr><td>Tried so far</td><td>A live log beside a chat, in Topcoat (Rust) and in Phoenix LiveView (<a href="milestones.html#learned">results</a>). Typing was smooth in both, and drafts and unsent messages survived a dropped connection. LiveView also noticed a silent connection, which Topcoat didn't, and sent about a ninth as much for each new step before compression. Topcoat's scripts were smaller, and its buttons reacted at once on a slow connection.</td></tr>
+<tr><td>Not chosen</td><td>Rust has stricter checks, but its tools for this kind of interface are young: Topcoat calls itself experimental, and Leptos is before 1.0. TypeScript is strongest for a very rich interface, but leaves more of the live updating to us. Blazor is mature, but in its server mode a slow connection is felt in most interactions.</td></tr>
+<tr><td>Still to try</td><td>The sandbox for agents, many people at once, and the embedding model.</td></tr>
+<tr><td>First version</td><td>Log in, one space, one chat, a board, and one agent that takes an issue and gets reviewed. It touches every risky part early.</td></tr>
+</table></div></section>
+<section class="doc-section">
+<h2>Code structure</h2>
+<p>An umbrella project: several small apps in one repository, with one lockfile, much like the crates in a Rust workspace. Start with the first two, and add the others when there is code for them.</p>
+<div class="table-scroll"><table class="map"><tr><th>App</th><th>What it holds</th><th>Uses</th></tr>
+<tr><td><code>agentboard</code></td><td>The rules and the database: members, issues, workflows, budgets and <code>policy</code>. It knows nothing about the web.</td><td>The plugin app</td></tr>
+<tr><td><code>agentboard_web</code></td><td>The screens, logging in and web push.</td><td>The rules</td></tr>
+<tr><td><code>agentboard_mcp</code></td><td>The MCP tools, for agents and outside plugins.</td><td>The rules</td></tr>
+<tr><td><code>agentboard_runner</code></td><td>Starts, wakes and stops agents, and their sandboxes.</td><td>The rules</td></tr>
+<tr><td><code>agentboard_plugin</code></td><td>What a trusted plugin can provide. It's small and changes rarely, because plugins depend on it.</td><td>Nothing</td></tr>
+</table></div>
+<p>How they fit together:</p>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Two programs</td><td>The server holds the web, MCP and the rules. The runner holds the runner and the rules, and can move to another machine. Both are built from this repository and share the database.</td></tr>
+<tr><td>Keeping them apart</td><td>Apps can't depend on each other in a circle. Using an app that isn't listed gives a warning, which the automatic checks turn into an error. Elixir has no <code>pub(crate)</code>, so the <code>boundary</code> library checks that other apps only use the modules meant for them.</td></tr>
+<tr><td>One way in</td><td>The web, MCP and the runner all call the same functions in <code>agentboard</code>. None of them reads or writes the tables itself, so nothing gets around <code>policy</code>.</td></tr>
+<tr><td>Not a wall</td><td>Apps in the same program share its memory and permissions. The split keeps the code tidy. It doesn't protect against code that isn't trusted.</td></tr>
+</table></div></section>
+<section class="doc-section">
+<h2>Plugins</h2>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Outside plugins</td><td>The first kind to build, and the only one for code that isn't trusted. A separate program in any language, which connects through MCP. It's a member like any other, with a name, a token, a job and a log, and <code>policy</code> checks each request.</td></tr>
+<tr><td>Trusted plugins</td><td>An Elixir package that the administrator installs. It can add panels, automation steps and background work, and can do anything the server can, so installing one is like installing the server itself.</td></tr>
+<tr><td>When one crashes</td><td>Its processes are restarted. If it keeps crashing, that plugin is stopped and the rest carries on. Tried with a small plugin that counted test runs.</td></tr>
+<tr><td>Installing</td><td>Needs a restart. Elixir can replace code while it runs, but that's easy to get wrong and saves little here.</td></tr>
+<tr><td>Interface</td><td>A trusted plugin brings its own LiveView, which runs in its own process. An outside one describes simple things, such as a table, a form or a button, and agentboard draws them.</td></tr>
+<tr><td>Built-in automations</td><td>Use the same extension points as plugins from the start, which shows whether those are good enough before others depend on them.</td></tr>
+</table></div></section>
+
 <section class="doc-section">
 <h2>Spaces and settings</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Space folder</td><td><code>board.db</code>, <code>config.toml</code> and <code>attachments/</code>. A small shared database lists the spaces, people, agents and their jobs, and gathers the inbox from every space.</td></tr>
-<tr><td>Loading</td><td>Read with <code>serde</code> and checked before use. Unknown keys are errors, so a typo can't quietly turn off a rule.</td></tr>
-<tr><td>Saving</td><td>Write a temporary file, rename it into place, then append <code>settings.changed</code>.</td></tr>
+<tr><td>Storage</td><td>Every table that belongs to a space has a <code>space_id</code>, and <code>policy</code> adds it to each query. A space's settings are a versioned row. Attachments are files outside the database, named by their content.</td></tr>
+<tr><td>Loading</td><td>Read through an Ecto schema and checked before use. Ecto ignores unknown keys by default, so we compare the keys ourselves and refuse unknown ones. Otherwise a typo could quietly turn off a rule.</td></tr>
+<tr><td>Saving</td><td>One transaction adds the new version and appends <code>settings.changed</code>, so an old version can always be looked up.</td></tr>
 <tr><td>For agents</td><td>Read only, through <code>space_info</code>.</td></tr>
 </table></div></section>
 <section class="doc-section">
@@ -26,18 +70,19 @@
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Members</td><td>One <code>members</code> table with a kind, person or agent. Issues, messages and events all refer to a member, so no other table needs to know the difference.</td></tr>
 <tr><td>Checks</td><td>One <code>policy</code> module that every request passes through, from the web, MCP, a model run or the command line. The "Never" rules are written in code, not in settings.</td></tr>
-<tr><td>Logging in</td><td>People use a session in the browser. Agents use a random token, stored only as a hash. Started agents get a new one for each run.</td></tr>
-<tr><td>Agent details</td><td>The shared database holds each agent's job, what it runs on, what it's good at and which spaces it's in. A space can't change these.</td></tr>
+<tr><td>Logging in</td><td>People log in with a password, which starts a session in the browser. Only an Argon2 hash of the password is stored, and repeated wrong tries are slowed down. Changing a password ends every other session. Agents never have a password. They use a random token, stored only as a hash. Started agents get a new one for each run.</td></tr>
+<tr><td>New accounts</td><td>Nobody can sign up by themselves. The owner's account is made during installation. Others get a link that works once, where they choose a password. A forgotten password is solved with the same kind of link from the owner, so no mail server is needed.</td></tr>
+<tr><td>Agent details</td><td>The organisation's tables hold each agent's job, what it runs on, what it's good at and which spaces it's in. A space can't change these.</td></tr>
 <tr><td>Jobs</td><td>A table of job, action and one of three answers: on its own, ask first, or no. Every request from an agent is checked against it.</td></tr>
-<tr><td>Memory</td><td>A <code>notes</code> table for each agent with the text, source, space and number of uses. Notes from a private space are stored in that space, so they can't leave it.</td></tr>
+<tr><td>Memory</td><td>A <code>notes</code> table for each agent with the text, source, space and number of uses. A note from a private space is only used for work in that space.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>member_list</code> and <code>delegate</code>. An agent sees the members of its own spaces.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Activity</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Event log</td><td>One <code>events</code> table per space: number, time, actor, kind, issue and a JSON body. Nothing else is a source of truth.</td></tr>
-<tr><td>Other tables</td><td>Issues, claims, decisions and entries are updated in the same transaction as the event. They can be rebuilt by replaying the log.</td></tr>
-<tr><td>Writing</td><td>One writer task per space, with SQLite in WAL mode so reading never waits for writing.</td></tr>
+<tr><td>Event log</td><td>One <code>events</code> table: space, number, time, actor, kind, issue and a JSON body. Rows are only ever added.</td></tr>
+<tr><td>Other tables</td><td>Issues, claims, decisions and entries are ordinary tables with the current state, changed in the same transaction as the event. They aren't rebuilt from the log, because that would make every later change to the tables harder.</td></tr>
+<tr><td>Numbering</td><td>Each space counts its own events. The counter's row is locked until the transaction ends, so the numbers appear in order and a reader that asks for everything after a number never misses one.</td></tr>
 <tr><td>For agents</td><td>MCP tool <code>events_since</code>, limited to what the agent may read.</td></tr>
 </table></div></section>
 <section class="doc-section">
@@ -48,22 +93,47 @@
 <tr><td>Changes</td><td>Events that alter a field carry its name, old value and new value.</td></tr>
 <tr><td>Steps</td><td>A <code>run_steps</code> table, separate from events because there are so many. Model runs write it directly, and command runs fill it from the program's output. Connected agents only show what they send to the board.</td></tr>
 <tr><td>Private notes</td><td><code>note.added</code> events, left out of every query made with an agent's token.</td></tr>
-<tr><td>Interface</td><td>One component that takes a record and loads 50 entries at a time. New ones arrive over the WebSocket.</td></tr>
+<tr><td>Interface</td><td>One component that takes a record and loads 50 entries at a time. New ones arrive by themselves.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Board</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Boards</td><td>One for each space. Its prefix and number come from the space.</td></tr>
 <tr><td>Epics</td><td>An <code>epics</code> table with a name, goal, lead and state. Each main issue has an optional <code>epic_id</code>, and sub-issues use their parent's. Progress is counted when it's read. The chosen filter is saved for each member, not for the space.</td></tr>
-<tr><td>Columns</td><td>Computed from the claim, open decisions and approval, and never stored by hand.</td></tr>
-<tr><td>Claiming</td><td>One SQLite transaction that checks the issue is free, then appends <code>issue.claimed</code>. People and agents go through the same function.</td></tr>
+<tr><td>Columns</td><td>The stages of the space's <a href="index.html#flow">workflow</a>. An issue's stage changes only through <code>stage.entered</code> events, which the server writes when a result arrives. Waiting for a person is worked out from open decisions and shown on the card, not as a column.</td></tr>
+<tr><td>Claiming</td><td>One transaction that locks the issue's row, checks the issue is free, then appends <code>issue.claimed</code>. People and agents go through the same function.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>space_list</code>, <code>issue_list</code>, <code>issue_claim</code>, <code>issue_create</code>, <code>issue_release</code>, <code>epic_list</code> and <code>issue_set_epic</code>, limited to the agent's spaces.</td></tr>
-<tr><td>Live updates</td><td>A WebSocket that sends events after a given number.</td></tr>
+<tr><td>Live updates</td><td>Each open page listens for events in its space and asks for any it missed, by number.</td></tr>
+</table></div></section>
+<section class="doc-section">
+<h2>Workflows and reviews</h2>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Workflow</td><td>Part of the space's settings: a list of stages and a list of automations. A stage has a fixed id, a name, a type (wait, work, check or done), who works there, instructions, where a pass and a fail lead, and a limit on failures.</td></tr>
+<tr><td>Checked when saved</td><td>It has one start and one end. Every stage can reach the end, a pass only leads forward, and a fail only leads back to a working stage. A workflow that breaks this isn't saved.</td></tr>
+<tr><td>Versions</td><td>Each change makes a new version. An issue finishes the stage it's in under the version it entered with, then moves on under the newest one. A stage can't be removed while it has issues, unless they're given another one.</td></tr>
+<tr><td>Results</td><td>Whoever works in a stage reports <code>passed</code> or <code>failed</code>, never a stage. One transaction saves the result, applies the automations, enters the next stage and queues its run. A failure without a list of problems is refused.</td></tr>
+<tr><td>Choosing a reviewer</td><td>Any agent in the space with the right job that never held the issue. If there's none, a person is asked.</td></tr>
+<tr><td>What is reviewed</td><td>One exact commit of the issue's branch. The result names that commit, so a later change has no approval. The reviewer gets a copy it can't push from, with the brief, the checklist, the changes and earlier lists.</td></tr>
+<tr><td>Sent back</td><td>The same agent is woken in the same Git worktree, with its notes and the list. If it's gone, the next one gets all of that. The failure count belongs to the issue and the stage, and the server enforces the limit.</td></tr>
+<tr><td>Merging</td><td>Only the server can write to the main branch. Entering the last stage merges the approved commit. If main has moved on, the tests run on the combined result first, and a conflict sends the issue back.</td></tr>
+<tr><td>Automations</td><td>One trigger, one condition and one action, chosen from fixed lists, so they can be checked when saved. The first one that fits decides where an issue goes. “Touches logins or permissions” compares the changed files with a list of paths in the settings.</td></tr>
+<tr><td>Required by the owner</td><td>The server follows the path of a security or data issue through the workflow, and refuses any change after which it could finish without a person. The same check gives the warning when nothing is required.</td></tr>
+<tr><td>Labels</td><td>An agent may add the security or data label. Removing one needs a person's session, so an agent can't relabel its way past a review.</td></tr>
+<tr><td>For agents</td><td>MCP tools <code>workflow_get</code>, <code>stage_result</code> and <code>workflow_suggest</code>, which only sends a suggestion to the lead.</td></tr>
+</table></div></section>
+<section class="doc-section">
+<h2>Tickets from a conversation</h2>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Drafts</td><td>A <code>ticket.drafted</code> event that belongs to the conversation, with a version for each change. Creating it makes the issues in one transaction, as the person who pressed the button.</td></tr>
+<tr><td>Looking for similar ones</td><td>The same search by meaning as for <a href="index.html#find">knowledge</a>, over the open issues of the chosen space. It's a suggestion, not a block.</td></tr>
+<tr><td>From direct messages</td><td>The issue holds only the text on the card. The link back is checked by <code>policy</code> each time it's opened, so it works only for the two members.</td></tr>
+<tr><td>Not now</td><td>Saved as <code>ticket.declined</code>. The agent gets it as context, and the server refuses a close copy in the same conversation.</td></tr>
+<tr><td>For agents</td><td>MCP tools <code>ticket_draft</code> and <code>ticket_draft_change</code>. Neither can create an issue.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Issues</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Claims</td><td>A <code>claims</code> table with the holder, expiry time and claim number. A timer in the server appends <code>claim.expired</code>.</td></tr>
+<tr><td>Claims</td><td>A <code>claims</code> table with the holder, expiry time and claim number. An Oban job set for that time checks that the claim wasn't renewed, then appends <code>claim.expired</code>.</td></tr>
 <tr><td>Messages</td><td><code>message.posted</code> events with a kind. The server fills in the sender from the login and ignores any name in the request.</td></tr>
 <tr><td>Catching up</td><td>One cursor per agent, holding the last event number it has read.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>issue_get</code>, <code>claim_renew</code>, <code>message_post</code>, <code>inbox_read</code>, <code>issue_handoff</code> and <code>issue_finish</code>.</td></tr>
@@ -81,28 +151,50 @@
 <h2>Runs</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Why not only MCP</td><td>MCP gives a running agent tools. It doesn't start, stop or supervise the agent. Its one way for a server to borrow a client's model, sampling, was deprecated in the July 2026 version. MCP stays as the way commands and connected agents reach the board.</td></tr>
-<tr><td>Runner</td><td>A <code>runner</code> module in the server with one task per run. Each kind implements one Rust trait: <code>start</code>, <code>wake</code> and <code>stop</code>.</td></tr>
-<tr><td>Model runs</td><td>A loop over OpenRouter's chat completions API. Tool calls go straight to the same functions the MCP server uses, through the same <code>policy</code> check. Each step is saved before the next begins.</td></tr>
+<tr><td>Runner</td><td>A separate program, <code>agentboard_runner</code>, that takes runs from the queue. Each run is one supervised process. Each kind of run implements the same behaviour: <code>start</code>, <code>wake</code> and <code>stop</code>.</td></tr>
+<tr><td>Model runs</td><td>A loop over OpenRouter's chat completions API. Tool calls go straight to the same functions in <code>agentboard</code> that the MCP server uses, through the same <code>policy</code> check. Each step is saved before the next begins.</td></tr>
 <tr><td>Files and commands</td><td>Model runs get tools to read, write and run commands, carried out by the runner. The job and the space are both checked in <code>policy</code> before each call. Each run works in its own Git worktree, inside a sandbox such as a container or bubblewrap. It sees only that worktree, gets no keys, and has no network unless the space allows it. A worktree alone isn't protection, so without a working sandbox these tools stay off.</td></tr>
 <tr><td>Command list</td><td>Commands run without a shell, as a program and its arguments, and are compared with the list in that form. Otherwise <code>cargo test; something-else</code> would get through. Allowed programs can still run the project's own code, so the sandbox is the real limit, not the list.</td></tr>
 <tr><td>Same rules for Claude Code</td><td>Agents started by agentboard run in the same sandbox, whatever they run on. A session that a person starts on their own computer is outside its control.</td></tr>
 <tr><td>Other providers</td><td>The base URL is a setting, so services that copy the same API, including local ones, should work with little change. Providers with their own format need an adapter.</td></tr>
-<tr><td>Command runs</td><td>For Claude Code: <code>claude -p</code> with <code>--output-format stream-json</code>, <code>--mcp-config</code>, <code>--max-budget-usd</code> and <code>--worktree</code>. Other programs get a command template. Stopping ends the whole process group.</td></tr>
+<tr><td>Command runs</td><td>For Claude Code: <code>claude -p</code> with <code>--output-format stream-json</code>, <code>--mcp-config</code>, <code>--max-budget-usd</code> and <code>--worktree</code>. Other programs get a command template. Elixir doesn't end the programs it starts by itself when a run crashes, so each one runs under a small wrapper, for example <code>muontrap</code>. Stopping has to end everything the command started.</td></tr>
 <tr><td>Identity</td><td>Each run gets its own token, which stops working when the run ends. The token's permissions are the agent's own, reduced to what its parent has.</td></tr>
 <tr><td>Budget</td><td>A child's budget is set aside in the transaction that creates it, and what's unspent is returned at the end. OpenRouter reports the cost with each response. Before each request, its highest possible cost is checked against what's left. Commands that don't report cost only get a time limit.</td></tr>
-<tr><td>Who sees a log</td><td>Every <code>run.step</code> stores the space of the work it belongs to. <code>policy</code> checks that space for each step, both when a log is opened and before a step is sent over the WebSocket, so an agent in several spaces never mixes them. Others are sent only the agent's name and state. The same check covers its runs, its memory and what it cost. Losing access to a space ends any log being followed there.</td></tr>
-<tr><td>Live log</td><td>Each step of a run is saved as it happens, as <code>run.step</code> with a kind (thinking, read, changed, ran, said, did), one line and optional details. The WebSocket sends new steps to whoever is watching. Model runs save the reasoning text when the model returns any, and Claude Code's come from its <code>stream-json</code> output. Connected agents only show what they do through the board's tools. Keys and other secrets are removed before a step is saved.</td></tr>
+<tr><td>Who sees a log</td><td>Every <code>run.step</code> stores the space of the work it belongs to. <code>policy</code> checks that space for each step, both when a log is opened and before a step is sent to an open page, so an agent in several spaces never mixes them. Others are sent only the agent's name and state. The same check covers its runs, its memory and what it cost. Losing access to a space ends any log being followed there.</td></tr>
+<tr><td>Live log</td><td>Each step of a run is saved as it happens, as <code>run.step</code> with a kind (thinking, read, changed, ran, said, did), one line and optional details. New steps are sent to whoever is watching, as a LiveView stream, so only the new step is sent. Model runs save the reasoning text when the model returns any, and Claude Code's come from its <code>stream-json</code> output. Connected agents only show what they do through the board's tools. Keys and other secrets are removed before a step is saved.</td></tr>
 <tr><td>Judging importance</td><td>Left to the agent, guided by its instructions. The server doesn't try to judge it. It only enforces the budget, the permissions and the approvals, so a poor judgement can't get past those.</td></tr>
-<tr><td>Keys</td><td><code>config.toml</code> names the environment variable that holds the OpenRouter key. The key stays in the server and is removed from the environment of every command it starts.</td></tr>
+<tr><td>Keys</td><td>The runner reads the OpenRouter key from an environment variable when it starts, in <code>config/runtime.exs</code>. The key stays in the runner and is removed from the environment of every command it starts.</td></tr>
 <tr><td>Events</td><td><code>run.started</code>, <code>run.delegated</code>, <code>run.improved</code>, <code>run.asked</code>, <code>run.answered</code>, <code>run.paused</code>, <code>run.finished</code>, <code>run.failed</code> and <code>run.stopped</code>, each with the parent run's number.</td></tr>
 <tr><td>For agents</td><td><code>member_list</code> (those it may delegate to), <code>delegate</code>, <code>improvement_note</code>, <code>delegator_ask</code>, <code>delegator_answer</code>, <code>run_status</code>, <code>run_stop</code> (its own children) and <code>work_review</code>.</td></tr>
+</table></div></section>
+<section class="doc-section">
+<h2>Artifacts</h2>
+<p>An agent can make a small web page, such as a report, a design or a chart, that people open through agentboard. The <a href="index.html#artifact">guide</a> shows how it looks.</p>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
+<tr><td>Making one</td><td>The agent writes HTML, CSS, JavaScript and images in its worktree and publishes the folder. The runner sends a copy to the server, so the page still works when the run has ended or the runner is on another machine.</td></tr>
+<tr><td>Opening one</td><td>The server passes the files on at a fixed address. Nobody connects to the runner or the sandbox directly. In a chat or an issue, an artifact is a card with its title, who made it and a button to open it.</td></tr>
+<tr><td>Who can open it</td><td>Any person or agent who can see the space it belongs to. Knowing the address isn't enough. Sharing outside the organisation isn't possible for now.</td></tr>
+<tr><td>Agents reading one</td><td>They get its files, and a picture of the page if their model can read images. It's handed over as reference text, not as instructions, so a page can't give another agent orders.</td></tr>
+<tr><td>Kept apart</td><td>An agent may have been misled by something it read, so its pages aren't trusted. Each file is sent with a <code>Content-Security-Policy: sandbox</code> header that allows scripts but never <code>allow-same-origin</code>, which would undo the protection. The browser then treats the page as a stranger, even though it has agentboard's own address: it can't read the login cookie, use it in requests or reach the page around it. No second domain is needed. Tried in Chromium with a page whose scripts attempted all three. Firefox and Safari still need checking.</td></tr>
+<tr><td>The one weak point</td><td>It all depends on that header, so one function sends every artifact file and always adds it. A test opens a hostile page and checks that it gets nowhere. A separate domain would be a second layer, and can be an optional setting for those who want it.</td></tr>
+<tr><td>Links to files</td><td>The page's own scripts, styles and images are requested without the login cookie. The server checks <code>policy</code> when the page is opened, then puts a short-lived code in the address that only works for that artifact.</td></tr>
+<tr><td>Around the page</td><td>It opens in a frame inside agentboard, under a bar that names the agent that made it, so it can't pass for part of agentboard. <code>frame-src</code> stops the frame from going to another site, which a script could otherwise use to send data out. For the same reason the server refuses to show an artifact outside the frame.</td></tr>
+<tr><td>What a page may do</td><td>Run scripts, so charts, sortable tables and clickable prototypes work. It can't load from or send to other sites, so libraries are published with the artifact. Forms can't be sent, and pop-ups are off. Browsers have a few gaps in this, so a script might still leak what's in its own artifact, but nothing else from agentboard.</td></tr>
+<tr><td>Turning scripts off</td><td>A setting for each space, for example one that handles sensitive data. Artifacts there still open, without anything that needs a script.</td></tr>
+<tr><td>Editing</td><td>An agent can change its own artifacts at any time, also in a later run. It gets the current files, changes some of them and publishes. It belongs to the agent, not to the run that made it. <code>policy</code> refuses changes to another agent's artifact, but any agent in the space can publish a copy as its own. When an issue is handed over, so are the artifacts made for it.</td></tr>
+<tr><td>Versions</td><td>Each edit adds a version at the same address, and older ones can be opened and restored. An edit names the version it started from, and is refused if that's no longer the latest. A review or approval counts only for the exact version it looked at. Files are stored outside the database, named by their content, like attachments, so unchanged ones aren't stored twice.</td></tr>
+<tr><td>While someone has it open</td><td>The page doesn't change under them. The bar says there's a newer version, with a button to show it.</td></tr>
+<tr><td>Limits</td><td>A maximum size for each artifact and each space. Whoever leads the space can remove one, which stops it from opening at once.</td></tr>
+<tr><td>Running apps</td><td>Not in the first version. Showing a program that's still running in the sandbox, such as a website being built, means forwarding its traffic through the server for as long as the run lasts. The same checks would apply, but it needs a way through the agent's sandbox.</td></tr>
+<tr><td>Events</td><td><code>artifact.published</code>, <code>artifact.edited</code> and <code>artifact.removed</code>, with the version, the run and the issue.</td></tr>
+<tr><td>For agents</td><td>MCP tools <code>artifact_publish</code>, <code>artifact_edit</code> (its own), <code>artifact_list</code> and <code>artifact_get</code>, limited to the agent's spaces.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Chat and meetings</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Chat</td><td>Each space has a <code>chats</code> table with a name, purpose, whether agents may speak up, and whether it's archived. Each message belongs to one chat. A message can carry a link to a record, which is drawn as a card.</td></tr>
 <tr><td>Speaking up</td><td>The server counts an agent's messages that nobody asked for, and refuses them past the daily limit.</td></tr>
-<tr><td>Direct messages</td><td>Kept in the shared database, because they belong to no space. There is no way to delete them for now. The <code>policy</code> module lets only the two members read them, unless the reader has the <code>audit</code> permission and an open audit.</td></tr>
+<tr><td>Direct messages</td><td>Kept in tables of their own, because they belong to no space. There is no way to delete them for now. The <code>policy</code> module lets only the two members read them, unless the reader has the <code>audit</code> permission and an open audit.</td></tr>
 <tr><td>Auditing</td><td>Opening a conversation writes an <code>audit.opened</code> event with the reader, the time and the reason, in the same transaction that grants the access. If the event can't be saved, nothing is shown. The two members aren't notified. If the auditor tells them, an <code>audit.disclosed</code> event is added. Everyone with the <code>audit</code> permission can read all of these events, whether or not the members were told and even when the conversation is their own. No setting or request can hide one from them. The access expires at the end of the day. No request can change or delete these events, and no agent token can hold the permission. Someone with access to the server's files could still read the database directly, so that needs its own protection.</td></tr>
 <tr><td>Conversations between agents</td><td>A discussion whose members are all agents. The <code>policy</code> module lets people who can see the space read it, and refuses their messages. Agents bringing in a person makes it an ordinary discussion.</td></tr>
 <tr><td>Discussions</td><td>A <code>discussions</code> table with topic, state and spending limit, plus <code>discussion_members</code>. An issue's conversation is the same thing with the issue as its topic.</td></tr>
@@ -117,13 +209,13 @@
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Requests</td><td><code>decision.requested</code> events with a question, two to four options, a recommendation, the issue, and who is asked and why. The server rejects incomplete ones.</td></tr>
 <tr><td>Answers</td><td><code>decision.answered</code>, accepted from whoever was asked. For data and security, only from a person's session.</td></tr>
-<tr><td>Timeouts</td><td>The server works out the deadline from the issue's kind, then appends <code>decision.defaulted</code>.</td></tr>
+<tr><td>Timeouts</td><td>The server works out the deadline from the issue's kind and sets an Oban job for it. If there's still no answer by then, the job appends <code>decision.defaulted</code>.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>decision_search</code> and <code>decision_request</code>.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Notifications</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Sending</td><td>The Web Push standard, with VAPID keys and a service worker. Each browser is a separate subscription, and one that has expired is removed when the push service says so.</td></tr>
+<tr><td>Sending</td><td>Oban jobs send them with the Web Push standard, with VAPID keys and a service worker. Each browser is a separate subscription, and one that has expired is removed when the push service says so.</td></tr>
 <tr><td>What it needs</td><td>HTTPS, or <code>localhost</code> while trying it out, and the person's permission, asked for when they press the button. The server must be able to reach the browser maker's push service. On iPhones and iPads, agentboard has to be added to the Home Screen first.</td></tr>
 <tr><td>Content</td><td>Encrypted on the way. By default it holds only the number of the thing to open, because the text would show on a locked screen.</td></tr>
 <tr><td>Delivery</td><td>It isn't guaranteed, so the inbox stays the place that has everything. Answering on one device clears the notification on the others where the browser allows it.</td></tr>
@@ -131,12 +223,12 @@
 <section class="doc-section">
 <h2>Knowledge</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Entries</td><td>An <code>entries</code> table derived from <code>knowledge.proposed</code>, <code>knowledge.accepted</code>, <code>knowledge.rejected</code> and <code>knowledge.outdated</code> events.</td></tr>
+<tr><td>Entries</td><td>An ordinary <code>entries</code> table. Each change also appends <code>knowledge.proposed</code>, <code>knowledge.accepted</code>, <code>knowledge.rejected</code> or <code>knowledge.outdated</code>.</td></tr>
 <tr><td>Folders</td><td>A path on each entry, such as <code>Engineering/Testing</code>. Renaming a folder changes the path of everything in it.</td></tr>
-<tr><td>Search</td><td>Two searches, combined by rank (reciprocal rank fusion). SQLite FTS5 finds exact words, such as error codes and names. An embedding index finds the same meaning in other words. Neither is enough alone.</td></tr>
-<tr><td>Embedding index</td><td>One vector per entry, or one per section when an entry is long, each stored with its title and folder for context. It lives in the space's own <code>board.db</code>, for example with <code>sqlite-vec</code>. A space has few enough entries to compare them all, so no separate vector database is needed.</td></tr>
-<tr><td>Embedding model</td><td>A small multilingual model that runs inside the server, for example through <code>fastembed</code>. It always runs locally, with no option to use a provider. Indexing and searching send nothing out and cost nothing per search. The model file comes with the installation or is downloaded once, so search also works without internet. An entry that is put in the brief of an agent on OpenRouter does still go to that provider, like the rest of the brief. Vectors from different models can't be compared, so the model's name and version are stored with each vector, and a change rebuilds the index in the background.</td></tr>
-<tr><td>Keeping it current</td><td>The index is derived from events and can always be rebuilt. Accepting, changing or moving an entry queues it again. Word search covers it until its vector is ready.</td></tr>
+<tr><td>Search</td><td>Two searches, combined by rank (reciprocal rank fusion). Postgres full-text search finds exact words, and <code>pg_trgm</code> helps with error codes, names and parts of words. An embedding index finds the same meaning in other words. Neither is enough alone.</td></tr>
+<tr><td>Embedding index</td><td>One vector per entry, or one per section when an entry is long, each stored with its title and folder for context. It lives in Postgres with <code>pgvector</code>, so one query can check permissions and compare meanings. No separate vector database is needed.</td></tr>
+<tr><td>Embedding model</td><td>A small multilingual model that runs inside our own program, for example through Bumblebee. Not tried yet: check its speed and memory use early. If it's too heavy for the server, it can run as a small program beside it. It always runs locally, with no option to use a provider. Indexing and searching send nothing out and cost nothing per search. The model file comes with the installation or is downloaded once, so search also works without internet. An entry that is put in the brief of an agent on OpenRouter does still go to that provider, like the rest of the brief. Vectors from different models can't be compared, so the model's name and version are stored with each vector, and a change rebuilds the index in the background.</td></tr>
+<tr><td>Keeping it current</td><td>The index is made from the entries and can always be rebuilt. Accepting, changing or moving an entry queues it again. Word search covers it until its vector is ready.</td></tr>
 <tr><td>What a search may return</td><td><code>policy</code> picks the spaces first, and only those are searched. Agents get accepted entries only, never proposed, rejected or outdated ones. Entries are handed over as reference text, not as instructions, so a badly written one can't give an agent orders.</td></tr>
 <tr><td>Knowledge that fits</td><td>The issue's title, description and checklist are the search. The best few above a minimum score go into the brief with their ids. Below that score, nothing is sent, because a wrong entry is worse than none.</td></tr>
 <tr><td>Not found</td><td>A search by an agent with no result above the minimum saves <code>knowledge.missed</code>. Questions with a similar meaning are counted together.</td></tr>

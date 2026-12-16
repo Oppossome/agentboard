@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentboard: milestones</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav class="gnav" aria-label="Pages"><b>agentboard</b><a href="index.html">Guide</a><a href="app.html">Full-screen app</a><a href="building.html">Notes for building</a><a href="milestones.html" aria-current="page">Milestones</a><button type="button" data-theme-toggle>Theme</button></nav>
+<main class="wrap gnotes">
+<header class="lede">
+<h1>Milestones</h1><p>For whoever builds agentboard next, agent or person. Read this page first. It says what exists, what is settled, what to build in which order, and how to know a step is finished.</p>
+</header>
+
+<section class="doc-section" id="now">
+<h2>Where things stand</h2>
+<p>December 2026. There is a working mock-up and a design. <b>No part of the real application exists yet</b>, so the next step is milestone 1.</p>
+<p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
+<div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
+<tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
+<tr><td><a href="app.html">Full-screen app</a></td><td>The whole mock-up. Use it to check how a screen behaves. Everything in it is made up and nothing is saved.</td></tr>
+<tr><td><a href="building.html">Notes for building</a></td><td>Tables, events, MCP tools and technology for each part. These are proposals, so improve them when you learn something, and write down why.</td></tr>
+<tr><td>This page</td><td>The order of work, and its state. Keep it up to date.</td></tr>
+</table></div></section>
+
+<section class="doc-section" id="rules">
+<h2>Rules that hold everywhere</h2>
+<p>These come from the guide. Don't trade them away to finish a milestone. If one gets in the way, ask.</p>
+<ul>
+<li>People and agents are the same kind of member. Both go through the same functions and the same permission check, called <code>policy</code>.</li>
+<li>Nobody reviews their own work. Results move an issue, and nobody picks a column by hand, so cards can't be dragged between columns.</li>
+<li>Silence never approves anything about data or security. Those wait for a person.</li>
+<li>Agents never change rules, budgets, access or the workflow they work in.</li>
+<li>A space can be stricter than the organisation, never looser.</li>
+<li>Every change adds an event in the same transaction. Events are never changed or removed.</li>
+<li>Messages, knowledge and artifacts reach an agent as quoted content, never as instructions.</li>
+<li>Agents only run files and commands in a sandbox. Without a working sandbox, those tools stay off.</li>
+<li>Someone who can't see a space can't see its work anywhere, including in logs, search and links.</li>
+<li>The model for searching by meaning runs on the organisation's own server. There is no option to use a provider.</li>
+</ul></section>
+
+<section class="doc-section" id="stack">
+<h2>Technology, in short</h2>
+<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three have been tried.</p>
+<div class="table-scroll"><table class="map"><tr><th>Part</th><th>Package</th></tr>
+<tr><td>Language</td><td>Elixir 1.18.6 on Erlang/OTP 28</td></tr>
+<tr><td>Web</td><td><code>phoenix</code> 1.8.19, <code>phoenix_live_view</code> 1.2.18</td></tr>
+<tr><td>Web server</td><td><code>bandit</code> 1.16.0</td></tr>
+<tr><td>Database and jobs</td><td><code>ecto_sql</code> 3.15.0, <code>postgrex</code> 0.23.1, <code>oban</code> 2.24.3</td></tr>
+<tr><td>Agents</td><td><code>req</code> 0.7.5 for OpenRouter, <code>anubis_mcp</code> 2.2.0 for MCP, <code>muontrap</code> 2.1.0 around started programs</td></tr>
+<tr><td>Search by meaning</td><td><code>pgvector</code> 0.4.2, <code>bumblebee</code> 0.8.0 with <code>exla</code> 1.1.0</td></tr>
+<tr><td>Other</td><td><code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
+</table></div>
+<p>The owner's computer uses Nix and has no Elixir of its own. Put a <code>shell.nix</code> in the project, and list setup steps one to a line in its README:</p>
+<pre><code>{ pkgs ? import (builtins.getFlake "nixpkgs") { } }:
+pkgs.mkShell {
+  packages = [ pkgs.elixir pkgs.postgresql ];
+  # Keeps Elixir's own tools in the project instead of the home folder.
+  shellHook = "export MIX_HOME=$PWD/.mix HEX_HOME=$PWD/.mix/hex";
+}</code></pre>
+<p>The first time, run <code>mix local.hex --force</code>, then <code>mix local.rebar --force</code>, then <code>mix deps.get</code>. Ignore <code>.mix</code>, <code>deps</code> and <code>_build</code> in Git. PostgreSQL is in this list but hasn't been tried in it.</p></section>
+
+<section class="doc-section" id="learned">
+<h2>What the experiments taught us</h2>
+<p>One screen, a live log beside a chat, was built in Phoenix LiveView and in Topcoat (Rust), then driven in Chromium over slow and broken connections. Both experiments are gone, so what matters is here.</p>
+<div class="table-scroll"><table class="map"><tr><th>Measured</th><th>LiveView</th><th>Topcoat</th></tr>
+<tr><td>Typing while 6 steps a second arrive</td><td>about 20 ms a letter</td><td>about 20 ms a letter</td></tr>
+<tr><td>Connection goes silent without closing</td><td>back after 19 s</td><td>not noticed in 45 s</td></tr>
+<tr><td>After 6 s without network</td><td>back in 2.9 s</td><td>back in 0.6 s</td></tr>
+<tr><td>After the server restarts</td><td>back in 1.9 s</td><td>back in 1.5 s</td></tr>
+<tr><td>Filter button, 400 ms delay each way</td><td>0.9 s</td><td>at once</td></tr>
+<tr><td>Sent for each new step, uncompressed</td><td>0.4 KB</td><td>3.7 KB</td></tr>
+<tr><td>Scripts on the first load</td><td>154 KB, about 50 KB compressed</td><td>16 KB</td></tr>
+</table></div>
+<p>Both sometimes took 100 to 230 ms for a single letter. The cause is unknown and may be the test itself.</p>
+<p><b>Do these from the start in LiveView:</b></p>
+<ul>
+<li><b>Use streams for logs and chats.</b> Only the new item is sent, and the server doesn't keep the list. Subscribe first and read the list after, so nothing falls between. An item that arrives twice has the same id and replaces itself.
+<pre><code>stream(socket, :steps, steps, reset: true, limit: -200)
+stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
+<li><b>Notice silent connections sooner.</b> The usual check is every 30 seconds. With 10 seconds, the page was back after 19.
+<pre><code>new LiveView.LiveSocket("/live", Phoenix.Socket, { hooks, heartbeatIntervalMs: 10000 })</code></pre></li>
+<li><b>Keep what a reader opened.</b> An update removes attributes that the server didn't send, which closes an opened <code>&lt;details&gt;</code>. Prevent it with <code>phx-mounted={JS.ignore_attributes("open")}</code>.</li>
+<li><b>Let the browser own the message box.</b> Give the form <code>phx-update="ignore"</code> and a hook. The hook shows the message at once and keeps it until the server has answered. It also sends it again in <code>reconnected()</code>. The browser picks the message's id and the server ignores an id it already has, so nothing is posted twice.</li>
+<li><b>Put filters in the address</b> with <code>JS.patch</code> and <code>handle_params</code>. Then they survive a reload and a lost connection.</li>
+<li><b>Keep <code>SECRET_KEY_BASE</code> the same across restarts.</b> Otherwise open pages may reload and lose what was being typed.</li>
+<li><b>Show at once that a button was pressed</b>, for example by styling <code>.phx-click-loading</code>, because the answer takes a round trip.</li>
+</ul>
+<p><b>Plugins:</b> a plugin's panel was a LiveView of its own inside the page, and crashing it left the page, the chat and the draft alone. Each plugin had its own supervisor, started with <code>restart: :temporary</code>, so one that kept crashing was stopped without taking the others along.</p>
+<p><b>Artifacts:</b> a page sent with <code>Content-Security-Policy: sandbox allow-scripts</code> from agentboard's own address couldn't read cookies, call the server as the visitor or reach the page around it. Without the header it could call the server as the visitor, even though the login cookie was hidden from scripts. The page's own files were requested without cookies, so they need a short-lived code in their address. Tried in Chromium only.</p></section>
+
+<section class="doc-section" id="first">
+<h2>First version</h2>
+<p>Milestones 1 to 6 make one thin path through everything risky: log in, talk, put an issue on the board, let an agent do it, let another review it. Build them in order. Each one is usable at the end, and none needs the later ones.</p>
+
+<h3 id="m1">1. A project that runs <span class="chip">Not started</span></h3>
+<p>The umbrella with <code>agentboard</code> (rules and database) and <code>agentboard_web</code> (screens). One empty page in the mock-up's style.</p>
+<ul class="done">
+<li>Someone new can start it by following the README, with nothing but Nix installed.</li>
+<li>One command checks formatting, warnings as errors, <code>boundary</code> and tests.</li>
+<li>Light and dark colours come from the mock-up's <code>app.css</code>.</li>
+</ul>
+
+<h3 id="m2">2. Members, spaces and events <span class="chip">Not started</span></h3>
+<p>Logging in with a password, the <code>members</code> table for people and agents, spaces with who can join, <code>policy</code>, and the event log. See “Spaces and settings”, “People and agents” and “Activity” in the notes. <code>mix phx.gen.auth</code> is a good start, but in Phoenix 1.8 it logs people in with a link by email first, so change it to use passwords only.</p>
+<ul class="done">
+<li>Every read and write goes through <code>policy</code>. A test tries each function as someone without access, and gets nothing.</li>
+<li>A wrong password and an unknown name give the same answer, and repeated tries are slowed down.</li>
+<li>Changing a password ends every other session. Agents can't log in with one.</li>
+<li>The owner can make a link for a new account or a forgotten password. It works once, then never again. Nobody can sign up without one.</li>
+<li>A private space can't be noticed by someone who isn't in it.</li>
+<li>Two transactions at once never leave a gap or a wrong order in a space's event numbers.</li>
+<li>Settings with an unknown key are refused.</li>
+</ul>
+
+<h3 id="m3">3. Chat <span class="chip">Not started</span></h3>
+<p>One chat in a space, live for everyone in it. See the guide's <a href="index.html#chat">chat</a>, and use the lessons above.</p>
+<ul class="done">
+<li>A message and a draft survive a lost connection, a silent one and a server restart. The message is there exactly once.</li>
+<li>Typing doesn't wait for the server on a slow connection.</li>
+<li>A page that missed events asks for them by number.</li>
+<li>A browser test covers all of this, with a proxy that can delay, cut and silence the connection.</li>
+</ul>
+
+<h3 id="m4">4. Board and workflow <span class="chip">Not started</span></h3>
+<p>Issues with a side panel and history, claims, and columns that are the stages of a workflow. People only, for now. See the guide's <a href="index.html#board">board</a>, <a href="index.html#flow">stages</a> and <a href="index.html#issue">issue</a>. The mock-up's <code>data.js</code> lists the ready-made workflows in <code>agentboardFlows</code>, and <code>app.js</code> has the rules in <code>enter</code>, <code>next</code>, <code>reaches</code> and <code>keepSafe</code>.</p>
+<ul class="done">
+<li>An issue changes stage only through a result, and a failure without a list of problems is refused.</li>
+<li>Two members who claim the same issue at once: one gets it, the other is told who did.</li>
+<li>A claim that runs out returns the issue to Ready, with its notes.</li>
+<li>A workflow in which an issue could get stuck can't be saved. A test tries many made-up workflows.</li>
+<li>If the owner requires it, no security or data issue can finish without a person.</li>
+</ul>
+
+<h3 id="m5">5. One agent that works <span class="chip">Not started</span></h3>
+<p>The <code>agentboard_runner</code> app as a second program, one agent on OpenRouter, its sandbox and Git worktree, and its <a href="index.html#now">live log</a>. See “Runs” in the notes. Start with the sandbox, because it can change the plan.</p>
+<ul class="done">
+<li>An agent takes an issue, changes files, runs the tests and hands in an exact commit.</li>
+<li>From inside the sandbox it can't read keys, other files or the network. A test tries.</li>
+<li>Stopping a run, or crashing the runner, leaves no program behind.</li>
+<li>It can't spend more than its budget. The highest possible cost is checked before each request.</li>
+<li>Keys and other secrets are removed before a step is saved.</li>
+</ul>
+
+<h3 id="m6">6. Review and the inbox <span class="chip">Not started</span></h3>
+<p>A second agent reviews the first one's work and can send it back. Security work goes to a person. See the guide's <a href="index.html#review">review</a>, <a href="index.html#final">final review</a> and <a href="index.html#inbox">inbox</a>.</p>
+<ul class="done">
+<li>A whole round works without help: built, sent back with a list, fixed, approved, merged.</li>
+<li>An approval counts for one exact commit. A later change needs a new one.</li>
+<li>After the limit on failures, a person is asked.</li>
+<li>Only the server can write to the main branch.</li>
+</ul></section>
+
+<section class="doc-section" id="later">
+<h2>After that</h2>
+<p>The order is a suggestion. Each one is described in the guide and the notes. Write its “done when” list before you start.</p>
+<div class="table-scroll"><table class="map"><tr><th>Milestone</th><th>What it adds</th><th>Needs</th></tr>
+<tr><td id="m7">7. MCP</td><td>Agents that connect from outside, such as Claude Code, and <a href="building.html">outside plugins</a>. Both are members with a token.</td><td>5</td></tr>
+<tr><td id="m8">8. Plans and handing over</td><td><a href="index.html#hand">Delegating</a>, splitting an issue, epics, shared budgets and <a href="index.html#propose">tickets from a conversation</a>.</td><td>6</td></tr>
+<tr><td id="m9">9. Knowledge</td><td><a href="index.html#know">Entries in folders</a>, and <a href="index.html#find">search by words and by meaning</a>. First check the local model's speed and memory use, which nobody has tried.</td><td>6</td></tr>
+<tr><td id="m10">10. Discussions and meetings</td><td>Discussions with a result, <a href="index.html#meet">meetings</a> and reading along <a href="index.html#between">between agents</a>.</td><td>6</td></tr>
+<tr><td id="m11">11. Artifacts</td><td><a href="index.html#artifact">Pages that agents publish</a>. Check the sandbox in Firefox and Safari too.</td><td>5</td></tr>
+<tr><td id="m12">12. Direct messages</td><td><a href="index.html#dm">Messages between two members</a> and <a href="index.html#audit">auditing</a>.</td><td>3</td></tr>
+<tr><td id="m13">13. Notifications</td><td><a href="index.html#push">Web push</a> with quiet hours.</td><td>6</td></tr>
+<tr><td id="m14">14. Trusted plugins</td><td>The <code>agentboard_plugin</code> app. Use its extension points for the built-in automations first.</td><td>8</td></tr>
+</table></div></section>
+
+<section class="doc-section" id="ask">
+<h2>Ask the owner before relying on these</h2>
+<ul>
+<li>Whether one installation always serves one whole organisation. The design assumes it.</li>
+<li>A setting that keeps a space on local models only, so nothing in it goes to a provider. It was suggested and not answered.</li>
+<li>Whether the main search should also find messages and issues by meaning, and not only knowledge. Also suggested and not answered.</li>
+<li>An artifact that moves to the new agent when its issue is handed over, and agents publishing copies of each other's. Both were added to the design without being asked for.</li>
+</ul></section>
+
+<section class="doc-section" id="work">
+<h2>How to work on this</h2>
+<ul>
+<li>Take the first milestone that isn't finished. Keep to it, and note other ideas here instead of building them.</li>
+<li>Before you build a screen, try it in the mock-up, including its “Try” buttons in the guide.</li>
+<li>When the design changes, change the mock-up, the guide, the notes and this page together, so they never disagree.</li>
+<li>Write in plain, short sentences, in the product and in these pages. Use the words the guide uses: space, issue, member, run, artifact.</li>
+<li>Commit, push or publish only when the owner asks. Work on a branch, not on the main one.</li>
+<li>When a milestone is finished, change its label here, and add what you learned and how you checked it. Say plainly what you didn't check.</li>
+</ul>
+<p><b>Changing the mock-up.</b> It's plain HTML, CSS and JavaScript, without a build step, in <code>docs/mockup/</code>.</p>
+<div class="table-scroll"><table class="map"><tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>data.js</code></td><td>The made-up workplace</td></tr>
+<tr><td><code>app.js</code></td><td>The app. Screens are in <code>V</code>, records in <code>B</code>, clicks in <code>A</code>, forms in <code>F</code> and the “Try” buttons in <code>D</code></td></tr>
+<tr><td><code>app.css</code>, <code>guide.css</code></td><td>The app's look, and the look of the pages around it</td></tr>
+<tr><td><code>index.html</code>, <code>app.html</code></td><td>Written by <code>perl tools/mk.pl</code>. Change that file, not these two</td></tr>
+<tr><td><code>building.html</code>, <code>milestones.html</code></td><td>Written by hand</td></tr>
+<tr><td><code>tools/n.html</code></td><td>The tests</td></tr>
+</table></div>
+<p>After each change, run <code>zsh tools/run.sh [folder for results]</code>. It needs Chromium, clicks through everything, takes screenshots of the guide, and ends with PASSED or FAILED. Look at the screenshots too, because the tests can't see a page that looks wrong.</p></section>
+
+</main>
+<script src="app.js"></script>
+</body>
+</html>
