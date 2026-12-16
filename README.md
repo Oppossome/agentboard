@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and an empty Phoenix project. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project with one empty page. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
@@ -45,7 +45,7 @@ Then open <http://localhost:4000>. `pg_ctl stop` stops the database.
 | --- | --- |
 | `mix test` | Runs the tests. The database has to be running. |
 | `mix format` | Formats the code. |
-| `mix precommit` | Compiles with warnings as errors, removes unused dependencies from the lockfile, formats and tests. |
+| `mix precommit` | Checks everything: formatting, unused dependencies in the lockfile, warnings, which app uses what, and the tests. It changes nothing. The database has to be running. |
 
 ## What is where
 

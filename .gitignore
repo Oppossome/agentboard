@@ -26,9 +26,6 @@ erl_crash.dump
 # Hex, Rebar and Mix archives, kept in the project by shell.nix.
 /.mix/
 
-# The development database, see README.md.
-/.postgres/
-
 .direnv/
 .claude/
 .vscode/

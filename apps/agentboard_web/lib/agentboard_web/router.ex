@@ -17,7 +17,7 @@ defmodule AgentboardWeb.Router do
   scope "/", AgentboardWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    live "/", InboxLive
   end
 
   # Other scopes may use custom stacks.

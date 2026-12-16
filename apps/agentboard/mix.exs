@@ -13,7 +13,8 @@ defmodule Agentboard.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
-      deps: deps()
+      deps: deps(),
+      compilers: [:boundary] ++ Mix.compilers()
     ]
   end
 
@@ -40,7 +41,8 @@ defmodule Agentboard.MixProject do
       {:phoenix_pubsub, "~> 2.4"},
       {:ecto_sql, "~> 3.13"},
       {:postgrex, ">= 0.0.0"},
-      {:jason, "~> 1.2"}
+      {:jason, "~> 1.2"},
+      {:boundary, "~> 0.12.1", runtime: false}
     ]
   end
 

@@ -14,7 +14,7 @@ defmodule AgentboardWeb.MixProject do
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       deps: deps(),
-      compilers: [:phoenix_live_view] ++ Mix.compilers(),
+      compilers: [:boundary, :phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader]
     ]
   end
@@ -51,7 +51,8 @@ defmodule AgentboardWeb.MixProject do
       {:gettext, "~> 1.0"},
       {:agentboard, in_umbrella: true},
       {:jason, "~> 1.2"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      {:boundary, "~> 0.12.1", runtime: false}
     ]
   end
 

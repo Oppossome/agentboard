@@ -16,8 +16,9 @@ defmodule AgentboardWeb do
   below. Instead, define additional modules and import
   those modules here.
   """
+  use Boundary, deps: [Agentboard], exports: [], check: [aliases: true]
 
-  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
+  def static_paths, do: ~w(assets images robots.txt)
 
   def router do
     quote do

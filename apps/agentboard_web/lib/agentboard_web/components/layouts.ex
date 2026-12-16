@@ -1,27 +1,22 @@
 defmodule AgentboardWeb.Layouts do
   @moduledoc """
-  This module holds layouts and related functionality
-  used by your application.
+  The frame around every page: the rail on the left, the menu beside it, and
+  the page with its header and footer. The names of the classes are the ones in
+  `docs/mockup/app.css`.
   """
   use AgentboardWeb, :html
 
-  # Embed all files in layouts/* within this module.
-  # The default root.html.heex file contains the HTML
-  # skeleton of your application, namely HTML headers
-  # and other static content.
   embed_templates "layouts/*"
 
   @doc """
-  Renders your app layout.
-
-  This function is typically invoked from every template,
-  and it often contains your application menu, sidebar,
-  or similar.
+  Renders a page inside the app's frame.
 
   ## Examples
 
-      <Layouts.app flash={@flash}>
-        <h1>Content</h1>
+      <Layouts.app flash={@flash} title="Inbox">
+        <:menu>...</:menu>
+        <p>Content</p>
+        <:foot>You're up to date</:foot>
       </Layouts.app>
 
   """
@@ -31,46 +26,57 @@ defmodule AgentboardWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
 
+  attr :title, :string, required: true, doc: "the heading of the page"
+
+  slot :menu, required: true, doc: "what is in the menu beside the rail"
   slot :inner_block, required: true
+  slot :foot, doc: "one line below the page"
 
   def app(assigns) do
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
-      <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
-        </a>
-      </div>
-      <div class="flex-none">
-        <ul class="flex px-1 space-x-4 items-center">
-          <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
-          </li>
-          <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
-          </li>
-          <li>
-            <a href="https://phoenix.hexdocs.pm/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
-            </a>
-          </li>
-        </ul>
-      </div>
-    </header>
+    <div id="app" class="ab">
+      <nav class="rail" aria-label={gettext("Main")}>
+        <.link
+          id="rail-inbox"
+          class="r"
+          navigate={~p"/"}
+          title={gettext("Inbox")}
+          aria-label={gettext("Inbox")}
+          aria-current="true"
+        >
+          <.icon name="inbox" />
+        </.link>
+      </nav>
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl space-y-4">
-        {render_slot(@inner_block)}
-      </div>
-    </main>
+      <div id="menu" class="menu">{render_slot(@menu)}</div>
+
+      <main class="view">
+        <header class="head">
+          <.button
+            id="menu-button"
+            class="btn small menubtn"
+            aria-controls="menu"
+            aria-expanded="false"
+            phx-click={
+              JS.toggle_class("menuon", to: "#app")
+              |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+            }
+          >
+            {gettext("Menu")}
+          </.button>
+          <h2>{@title}</h2>
+        </header>
+        <div class="body">{render_slot(@inner_block)}</div>
+        <footer class="foot">{render_slot(@foot)}</footer>
+      </main>
+    </div>
 
     <.flash_group flash={@flash} />
     """
   end
 
   @doc """
-  Shows the flash group with standard titles and content.
+  Shows messages about what just happened, and whether the connection is lost.
 
   ## Examples
 
@@ -81,38 +87,30 @@ defmodule AgentboardWeb.Layouts do
 
   def flash_group(assigns) do
     ~H"""
-    <div id={@id} aria-live="polite">
+    <div id={@id} class="flashes" aria-live="polite">
       <.flash kind={:info} flash={@flash} />
       <.flash kind={:error} flash={@flash} />
 
       <.flash
         id="client-error"
         kind={:error}
-        title={gettext("We can't find the internet")}
-        phx-disconnected={
-          show(".phx-client-error #client-error")
-          |> JS.remove_attribute("hidden", to: ".phx-client-error #client-error")
-        }
-        phx-connected={hide("#client-error") |> JS.set_attribute({"hidden", ""})}
+        title={gettext("No connection")}
+        phx-disconnected={JS.remove_attribute("hidden", to: ".phx-client-error #client-error")}
+        phx-connected={JS.set_attribute({"hidden", ""}, to: "#client-error")}
         hidden
       >
-        {gettext("Attempting to reconnect")}
-        <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
+        {gettext("Trying again…")}
       </.flash>
 
       <.flash
         id="server-error"
         kind={:error}
-        title={gettext("Something went wrong!")}
-        phx-disconnected={
-          show(".phx-server-error #server-error")
-          |> JS.remove_attribute("hidden", to: ".phx-server-error #server-error")
-        }
-        phx-connected={hide("#server-error") |> JS.set_attribute({"hidden", ""})}
+        title={gettext("Something went wrong")}
+        phx-disconnected={JS.remove_attribute("hidden", to: ".phx-server-error #server-error")}
+        phx-connected={JS.set_attribute({"hidden", ""}, to: "#server-error")}
         hidden
       >
-        {gettext("Attempting to reconnect")}
-        <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
+        {gettext("Trying again…")}
       </.flash>
     </div>
     """

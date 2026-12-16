@@ -1,0 +1,53 @@
+/* The colours of docs/mockup/app.css. A test compares the two, so change both together.
+ * The page follows the computer's light or dark setting, without a script. */
+:root {
+  color-scheme: light;
+  --ink: #15231f;
+  --ink-2: #24362f;
+  --ink-fg: #b9c9c2;
+  --menu: #eef2f0;
+  --bg: #ffffff;
+  --soft: #f5f8f6;
+  --hover: #e6ece9;
+  --fg: #16201d;
+  --muted: #56645f;
+  --line: #dbe3df;
+  --line-2: #b8c5bf;
+  --accent: #08705a;
+  --on-accent: #ffffff;
+  --tint: #d9efe7;
+  --person: #b6460f;
+  --person-bg: #fbe3d6;
+  --agent: #08604e;
+  --agent-bg: #cfe9e0;
+  --warn: #6d4a00;
+  --warn-bg: #ffe9b0;
+  --danger: #ad1f2d;
+  --font: "Inter", "Noto Sans", "Cantarell", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+:root {
+  color-scheme: dark;
+  --ink: #0b1210;
+  --ink-2: #1d2c27;
+  --ink-fg: #9fb1aa;
+  --menu: #17211e;
+  --bg: #1d2825;
+  --soft: #24312d;
+  --hover: #2c3b36;
+  --fg: #ebf2ef;
+  --muted: #a5b5af;
+  --line: #32423c;
+  --line-2: #50635b;
+  --accent: #5fd0b0;
+  --on-accent: #07231b;
+  --tint: #214438;
+  --person: #ffa679;
+  --person-bg: #55301d;
+  --agent: #7bdcc0;
+  --agent-bg: #1f4a3d;
+  --warn: #ffd978;
+  --warn-bg: #4b3a10;
+  --danger: #ff8d93;
+}
+}

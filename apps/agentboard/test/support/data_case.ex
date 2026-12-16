@@ -14,6 +14,8 @@ defmodule Agentboard.DataCase do
   this option is not recommended for other databases.
   """
 
+  # Tests may reach into everything, so their helpers are not checked.
+  use Boundary, top_level?: true, check: [in: false, out: false]
   use ExUnit.CaseTemplate
 
   using do

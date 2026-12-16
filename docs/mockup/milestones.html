@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also an <b>empty Phoenix project</b> with its two apps, a README and a licence, but nothing of agentboard is in it yet. The next step is milestone 1.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project that runs</b>: its two apps, the checks and one empty page in the mock-up's style. Nothing is stored yet and nobody can log in. The next step is milestone 2.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -43,7 +43,7 @@
 
 <section class="doc-section" id="stack">
 <h2>Technology, in short</h2>
-<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three have been tried.</p>
+<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto and <code>boundary</code> have been tried.</p>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>Package</th></tr>
 <tr><td>Language</td><td>Elixir 1.18.6 on Erlang/OTP 28</td></tr>
 <tr><td>Web</td><td><code>phoenix</code> 1.8.19, <code>phoenix_live_view</code> 1.2.18</td></tr>
@@ -54,7 +54,7 @@
 <tr><td>Other</td><td><code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
 </table></div>
 <p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir and PostgreSQL, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
-<p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and its styles in <code>assets/css/default.css</code> are stand-ins.</p></section>
+<p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and styles are gone.</p></section>
 
 <section class="doc-section" id="learned">
 <h2>What the experiments taught us</h2>
@@ -89,13 +89,22 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <h2>First version</h2>
 <p>Milestones 1 to 6 make one thin path through everything risky: log in, talk, put an issue on the board, let an agent do it, let another review it. Build them in order. Each one is usable at the end, and none needs the later ones.</p>
 
-<h3 id="m1">1. A project that runs <span class="chip">Not started</span></h3>
+<h3 id="m1">1. A project that runs <span class="chip ok">Finished</span></h3>
 <p>The umbrella with <code>agentboard</code> (rules and database) and <code>agentboard_web</code> (screens). One empty page in the mock-up's style.</p>
 <ul class="done">
 <li>Someone new can start it by following the README, with nothing but Nix installed.</li>
 <li>One command checks formatting, warnings as errors, <code>boundary</code> and tests.</li>
 <li>Light and dark colours come from the mock-up's <code>app.css</code>.</li>
 </ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><code>mix precommit</code> is the one command. It only checks, so it fails on badly formatted code instead of changing it.</li>
+<li>Another app may only use the modules that <code>Agentboard</code> lists in <code>exports</code>. The list is empty for now. <code>Agentboard.Repo</code> should never be in it, so that no screen can get around <code>policy</code>.</li>
+<li>The colours are copied to <code>assets/css/colors.css</code>, and a test compares them with the mock-up. Bring over the other rules with the screen that needs them.</li>
+<li>The page follows the computer's light or dark setting, without a script. The mock-up's Theme button belongs to the pages around it, so the app has none.</li>
+<li>Pages show only the controls that work already. The frame has one button, for the inbox.</li>
+</ul>
+<p><b>How it was checked.</b> The README's steps were followed in a new copy, in a <code>nix-shell --pure</code> on Linux, with the database on another port because 5432 was taken. Each check was made to fail on purpose: formatting, a warning, a forbidden module, and a changed colour. In Chromium we looked at the page in light, dark and narrow, opened the menu, and stopped and restarted the server. <b>Not checked:</b> macOS, other browsers, a production release, and a connection that goes silent.</p>
 
 <h3 id="m2">2. Members, spaces and events <span class="chip">Not started</span></h3>
 <p>Logging in with a password, the <code>members</code> table for people and agents, spaces with who can join, <code>policy</code>, and the event log. See “Spaces and settings”, “People and agents” and “Activity” in the notes. <code>mix phx.gen.auth</code> is a good start, but in Phoenix 1.8 it logs people in with a link by email first, so change it to use passwords only.</p>

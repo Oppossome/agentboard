@@ -50,7 +50,13 @@ defmodule Agentboard.Umbrella.MixProject do
     [
       # run `mix setup` in all child apps
       setup: ["cmd mix setup"],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+      # Only checks. Run `mix format` or `mix deps.unlock --unused` to fix what it finds.
+      precommit: [
+        "format --check-formatted",
+        "deps.unlock --check-unused",
+        "compile --warnings-as-errors",
+        "test"
+      ]
     ]
   end
 end
