@@ -9,6 +9,8 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - `boundary` checks which modules an app may use from another. When `agentboard_web` needs a module, add it to `exports` in `apps/agentboard/lib/agentboard.ex`, but never `Agentboard.Repo`
 - Every function that other apps can call takes an `Agentboard.Scope`, asks `Agentboard.Policy`, and is tried without access in `access_test.exs`. Change data only inside `Agentboard.Events.Log.write/2`
+- Chat messages are events, but `Agentboard.Events` leaves them out. Read them with `Agentboard.Chats`
+- What has to survive a bad connection is tested in Chromium, see `chat_browser_test.exs`. Such tests have the tag `:browser`, and only `mix precommit` runs them
 - Use `:req` (`Req`) for HTTP requests when they are first needed (it is not a dependency yet), **avoid** `:httpoison`, `:tesla`, and `:httpc`
 
 ### Phoenix v1.8 guidelines

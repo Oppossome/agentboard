@@ -26,6 +26,7 @@ button:disabled { cursor: default; }
 .r { position: relative; flex: none; width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: inherit; font-weight: 600; display: grid; place-items: center; text-decoration: none; }
 .r:hover { background: var(--ink-2); color: #fff; }
 .r[aria-current] { background: var(--ink-2); color: #fff; box-shadow: inset 3px 0 0 #5fd0b0; }
+.r .num { position: absolute; top: -2px; right: -3px; min-width: 17px; padding: 0 4px; border-radius: 9px; background: #f2b84b; color: #2b1c00; font-size: 11px; line-height: 17px; }
 .r svg { width: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 .menu { background: var(--menu); border-right: 1px solid var(--line); padding: 14px 8px; overflow: auto; }
@@ -37,12 +38,17 @@ button:disabled { cursor: default; }
 .nav[aria-current] { background: var(--tint); font-weight: 600; }
 .nav .num { font-size: 12px; font-weight: 600; color: var(--accent); }
 
+.plus { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: inherit; font-size: 17px; line-height: 1; text-decoration: none; }
+.plus:hover { background: var(--hover); }
+
 .view { display: flex; flex-direction: column; background: var(--bg); }
 .head { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
 .head h2 { font-size: 16px; line-height: 1.3; margin: 0; white-space: nowrap; }
 .crumb { color: var(--muted); font-weight: 400; }
+.sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .hacts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
 .body { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
+.flush { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .foot { min-height: 36px; padding: 8px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 
 /* Buttons and forms. */
@@ -69,6 +75,8 @@ input[type="checkbox"] { width: 17px; height: 17px; margin-right: 6px; vertical-
 
 /* Messages about what just happened, and a lost connection. */
 .flashes { position: fixed; z-index: 10; right: 16px; bottom: 52px; display: grid; gap: 8px; width: min(360px, calc(100% - 32px)); }
+/* Above the message box, which still works without a connection. */
+.ab:has(.compose) ~ .flashes { bottom: 112px; }
 .flash { display: flex; align-items: start; gap: 10px; padding: 11px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); box-shadow: 0 16px 40px rgba(0,0,0,.28); }
 .flash.error { border-color: var(--danger); }
 .flash > div { flex: 1; min-width: 0; }
@@ -79,7 +87,7 @@ input[type="checkbox"] { width: 17px; height: 17px; margin-right: 6px; vertical-
 .face { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 6px; font-size: 10px; font-weight: 700; line-height: 1; vertical-align: -4px; }
 .face.person { border-radius: 50%; background: var(--person-bg); color: var(--person); }
 .face.agent { border-radius: 5px; background: var(--agent-bg); color: var(--agent); }
-.r .face, .row > .face, .item > .face { width: 30px; height: 30px; font-size: 12px; margin: 0; }
+.r .face, .msg > .face, .row > .face, .item > .face { width: 30px; height: 30px; font-size: 12px; margin: 0; }
 .who { display: inline-flex; align-items: center; font-weight: 600; white-space: nowrap; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--hover); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .chip.ok { background: var(--tint); color: var(--agent); }
@@ -92,8 +100,11 @@ td .acts, .stack .acts { margin: 0; }
 .box p { margin: 4px 0 0; }
 .box.risk { border-color: var(--warn); }
 .row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; padding: 10px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+a.row { color: inherit; text-decoration: none; }
+.one { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: var(--soft); }
 .line { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.line a { color: var(--accent); }
 .line > :first-child { flex: 1; min-width: 0; }
 .scroll { overflow-x: auto; }
 .ab table { width: 100%; border-collapse: collapse; }
@@ -114,6 +125,24 @@ td .acts, .stack .acts { margin: 0; }
 .rules section > h4:first-child { margin-top: 12px; }
 .cmdbox { display: block; margin: 10px 0; padding: 9px 12px; border-radius: 8px; background: var(--ink); color: #e4efea; font: 13px/1.5 ui-monospace, "Noto Sans Mono", monospace; overflow-wrap: anywhere; user-select: all; }
 
+/* A chat. The browser holds its place by hand, so the automatic way is off. */
+.msgs { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 10px 20px; }
+.msg { display: flex; gap: 11px; padding: 9px 0; }
+.msg > div { flex: 1; min-width: 0; }
+.ab .said { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.at { color: var(--accent); }
+/* It mentions you. The one that was opened from the inbox stands out more. */
+.forme { margin: 0 -12px; padding: 9px 12px; border-radius: 10px; background: var(--soft); }
+.here { box-shadow: inset 3px 0 0 var(--accent); }
+.earlier { text-align: center; }
+.compose { flex: none; display: flex; align-items: end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.compose .entry { flex: 1; resize: none; field-sizing: content; max-height: 40dvh; }
+.compose > span { flex: 1; align-self: center; }
+/* A message that waits for the server. It only says so when that takes long. */
+.waiting { opacity: .65; }
+.waiting .m { animation: appear 0s 1s both; }
+@keyframes appear { from { visibility: hidden; } }
+
 /* Pages for someone who isn't logged in. */
 .door { min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: var(--menu); }
 .door > div { width: min(380px, 100%); padding: 26px 28px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg); }
@@ -129,6 +158,7 @@ td .acts, .stack .acts { margin: 0; }
   .btn.menubtn { display: inline-flex; }
   .head { padding: 8px 12px; flex-wrap: wrap; }
   .head h2 { white-space: normal; }
-  .crumb { display: none; }
+  .crumb, .sub { display: none; }
   .body { padding: 12px; }
+  .body.flush { padding: 0; }
 }

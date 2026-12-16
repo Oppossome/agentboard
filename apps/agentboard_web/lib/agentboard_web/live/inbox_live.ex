@@ -1,14 +1,15 @@
 defmodule AgentboardWeb.InboxLive do
-  @moduledoc "What needs you, from all your spaces. For now that is who asks to join them."
+  @moduledoc """
+  What needs you, from all your spaces. For now that is who mentions you, and who asks to
+  join them. What is here comes with the rail, see `AgentboardWeb.Auth`.
+  """
   use AgentboardWeb, :live_view
   alias Agentboard.Spaces
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, socket |> assign(:page_title, gettext("Inbox")) |> load()}
+    {:ok, assign(socket, :page_title, gettext("Inbox"))}
   end
-
-  defp load(socket), do: assign(socket, :requests, Spaces.requests(socket.assigns.current_scope))
 
   # The menu links to this page, so the address can change without a new page.
   @impl true
@@ -22,14 +23,18 @@ defmodule AgentboardWeb.InboxLive do
         {:error, _} -> put_flash(socket, :error, gettext("That isn't waiting any more."))
       end
 
-    {:noreply, load(socket)}
+    {:noreply, socket}
   end
 
   @impl true
-  def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}
+  def handle_info({:agentboard, _}, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do
+    %{requests: requests, mentions: mentions} = assigns.rail.inbox
+    count = length(requests) + length(mentions)
+    assigns = assign(assigns, requests: requests, mentions: mentions, count: count)
+
     ~H"""
     <Layouts.app
       flash={@flash}
@@ -44,12 +49,12 @@ defmodule AgentboardWeb.InboxLive do
           <span class="d">{gettext("From all your spaces")}</span>
         </div>
         <h4>{gettext("Needs you")}</h4>
-        <.nav id="menu-inbox-all" patch={~p"/"} current num={length(@requests)}>
+        <.nav id="menu-inbox-all" patch={~p"/"} current num={@count}>
           {gettext("All")}
         </.nav>
       </:menu>
 
-      <p :if={@requests == []} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
+      <p :if={@count == 0} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
       <h4 :if={@requests != []}>{gettext("Someone is waiting")}</h4>
       <button
         :for={r <- @requests}
@@ -68,9 +73,30 @@ defmodule AgentboardWeb.InboxLive do
         <span class="m">{gettext("Let in")}</span>
       </button>
 
-      <:foot :if={@requests == []}>{gettext("You're up to date")}</:foot>
-      <:foot :if={@requests != []}>
-        {ngettext("1 thing needs you", "%{count} things need you", length(@requests))}
+      <h4 :if={@mentions != []}>{gettext("When you have time")}</h4>
+      <.link
+        :for={m <- @mentions}
+        id={"mention-#{m.chat.space_id}-#{m.message.number}"}
+        class="row"
+        navigate={~p"/spaces/#{m.chat.space_id}/chats/#{m.chat.id}?at=#{m.message.number}"}
+      >
+        <.face member={m.member} />
+        <span>
+          <b class="one">{m.message.body["text"]}</b>
+          <span class="d">
+            {gettext("Mention from %{name} in %{space}, %{chat}",
+              name: m.member.name,
+              space: m.space,
+              chat: m.chat.name
+            )}
+          </span>
+        </span>
+        <.time id={"mention-#{m.chat.space_id}-#{m.message.number}-at"} at={m.message.at} />
+      </.link>
+
+      <:foot :if={@count == 0}>{gettext("You're up to date")}</:foot>
+      <:foot :if={@count > 0}>
+        {ngettext("1 thing needs you", "%{count} things need you", @count)}
       </:foot>
     </Layouts.app>
     """

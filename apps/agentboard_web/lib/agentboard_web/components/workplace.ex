@@ -38,10 +38,14 @@ defmodule AgentboardWeb.Workplace do
     ~H"""
     <.link id={@id} class="nav" aria-current={@current && "page"} {@rest}>
       <span>{render_slot(@inner_block)}</span>
-      <span :if={@num > 0} class="num">{@num}</span>
+      <span :if={@num > 0} class="num">{count(@num)}</span>
     </.link>
     """
   end
+
+  @doc "A number beside something. A large one is cut short."
+  def count(n) when n > 99, do: "99+"
+  def count(n), do: to_string(n)
 
   @doc "A moment, in the reader's own time zone once the page is ready."
   attr :id, :string, required: true

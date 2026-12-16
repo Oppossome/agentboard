@@ -36,7 +36,11 @@ defmodule AgentboardWeb.Router do
       live "/people/new", PeopleLive, :new
       live "/spaces", SpacesLive, :list
       live "/spaces/new", SpacesLive, :new
-      live "/spaces/:id", SpaceLive, :activity
+      live "/spaces/:id", ChatLive
+      live "/spaces/:id/chats/new", ChatFormLive, :new
+      live "/spaces/:id/chats/:chat", ChatLive
+      live "/spaces/:id/chats/:chat/change", ChatFormLive, :change
+      live "/spaces/:id/activity", SpaceLive, :activity
       live "/spaces/:id/members", SpaceLive, :members
       live "/spaces/:id/rules", SpaceLive, :rules
       live "/account", AccountLive

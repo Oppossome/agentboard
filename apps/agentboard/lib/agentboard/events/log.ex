@@ -71,6 +71,15 @@ defmodule Agentboard.Events.Log do
     ])
   end
 
+  @doc "The number of the newest event. Inside `write/2` nobody else can add one."
+  def last_number(space_id), do: Repo.one!(from l in log(space_id), select: l.last_number)
+
+  @doc "Tells the open pages of these members that they have more or less to read."
+  def announce_unread(member_ids),
+    do: Enum.each(member_ids, &broadcast(member_topic(&1), :unread_changed))
+
+  def member_topic(member_id), do: "member:" <> member_id
+
   def topic(nil), do: "organisation"
   def topic(space_id), do: "space:" <> space_id
 
@@ -105,7 +114,18 @@ defmodule Agentboard.Events.Log do
     if event.space_id,
       do: broadcast(topic(event.space_id), {:event, event.space_id, event.number})
 
-    broadcast(topic(nil), :organisation_changed)
+    # What someone says changes no member or space, so only that space hears of it.
+    if event.kind == "message.posted",
+      do: announce_unread(members(event.space_id)),
+      else: broadcast(topic(nil), :organisation_changed)
+  end
+
+  defp members(space_id) do
+    Repo.all(
+      from sm in "space_members",
+        where: sm.space_id == type(^space_id, :binary_id),
+        select: type(sm.member_id, :binary_id)
+    )
   end
 
   defp broadcast(topic, message),

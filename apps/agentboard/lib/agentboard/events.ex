@@ -2,6 +2,9 @@ defmodule Agentboard.Events do
   @moduledoc """
   Reading the event log, and hearing about new events. Everything that changes
   appends one, through `Agentboard.Events.Log`.
+
+  Chat messages are events too, but this module leaves them out. `Agentboard.Chats`
+  reads them.
   """
   import Ecto.Query
   alias Agentboard.Events.{Event, Log}
@@ -12,8 +15,15 @@ defmodule Agentboard.Events do
   @doc """
   Sends `{:agentboard, :organisation_changed}` when members or spaces may have
   changed. Read again what you show.
+
+  Also sends `{:agentboard, :unread_changed}` when the member has more or less to
+  read, see `Agentboard.Chats`.
   """
-  def subscribe(%Scope{}), do: Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.topic(nil))
+  def subscribe(%Scope{member: member}) do
+    :ok = Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.member_topic(member.id))
+    Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.topic(nil))
+  end
+
   def subscribe(nil), do: {:error, :forbidden}
 
   @doc """
@@ -68,7 +78,7 @@ defmodule Agentboard.Events do
     from e in Event,
       join: a in assoc(e, :actor),
       as: :actor,
-      where: e.space_id == ^space.id,
+      where: e.space_id == ^space.id and e.kind != "message.posted",
       preload: [actor: a]
   end
 end

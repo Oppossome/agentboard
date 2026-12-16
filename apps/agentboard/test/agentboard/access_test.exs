@@ -5,7 +5,7 @@ defmodule Agentboard.AccessTest do
   """
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Accounts, Events, Members, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Members, Spaces}
 
   # These are for someone who isn't logged in yet, or hold no data.
   @without_scope [
@@ -14,12 +14,35 @@ defmodule Agentboard.AccessTest do
     {Accounts, :name_for_link, 1},
     {Accounts, :use_link, 2},
     {Accounts, :session_days, 0},
-    {Accounts, :link_days, 0}
+    {Accounts, :link_days, 0},
+    {Chats, :longest, 0}
   ]
+
+  # The id of the space's own chat, or the same wrong id when there is no such space.
+  defp chat(space) do
+    with {:ok, id} <- Ecto.UUID.cast(space.id),
+         %{id: chat} <- Repo.get_by(Chats.Chat, space_id: id, name: "General") do
+      chat
+    else
+      _ -> space.id
+    end
+  end
 
   # How to call each function that is about one space.
   defp in_space do
     %{
+      {Chats, :list, 2} => &Chats.list(&1, &2.id),
+      {Chats, :create, 3} => &Chats.create(&1, &2.id, %{name: "New"}),
+      {Chats, :get, 2} => &Chats.get(&1, chat(&2)),
+      {Chats, :change, 3} => &Chats.change(&1, chat(&2), %{purpose: "New"}),
+      {Chats, :archive, 2} => &Chats.archive(&1, chat(&2)),
+      {Chats, :bring_back, 2} => &Chats.bring_back(&1, chat(&2)),
+      {Chats, :recent, 2} => &Chats.recent(&1, chat(&2)),
+      {Chats, :recent, 3} => &Chats.recent(&1, chat(&2), before: 9),
+      {Chats, :since, 3} => &Chats.since(&1, chat(&2), 0),
+      {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
+      {Chats, :seen, 3} => &Chats.seen(&1, chat(&2), 1),
+      {Chats, :seen, 4} => &Chats.seen(&1, chat(&2), 1, [1]),
       {Events, :subscribe, 2} => &Events.subscribe(&1, &2.id),
       {Events, :since, 3} => &Events.since(&1, &2.id, 0),
       {Events, :recent, 2} => &Events.recent(&1, &2.id),
@@ -55,6 +78,8 @@ defmodule Agentboard.AccessTest do
 
   defp lists do
     %{
+      {Chats, :unread, 1} => &Chats.unread/1,
+      {Chats, :mentions, 1} => &Chats.mentions/1,
       {Members, :list, 1} => &Members.list/1,
       {Spaces, :list, 1} => &Spaces.list/1,
       {Spaces, :mine, 1} => &Spaces.mine/1,
@@ -64,7 +89,7 @@ defmodule Agentboard.AccessTest do
 
   test "every public function is tried here" do
     public =
-      for module <- [Accounts, Events, Members, Spaces],
+      for module <- [Accounts, Chats, Events, Members, Spaces],
           {name, arity} <- module.__info__(:functions),
           do: {module, name, arity}
 
@@ -122,11 +147,25 @@ defmodule Agentboard.AccessTest do
     outsider = scope(person())
 
     for {{_, name, _}, call} <- in_space(),
-        name in [:let_in, :bring_in, :remove, :change_settings, :leave, :hand_over],
+        name in [
+          :let_in,
+          :bring_in,
+          :remove,
+          :change_settings,
+          :leave,
+          :hand_over,
+          :post,
+          :seen,
+          :create,
+          :change,
+          :archive,
+          :bring_back
+        ],
         do: assert({:error, :forbidden} = call.(outsider, space))
 
     assert {:ok, _} = Spaces.get(outsider, space.id)
     assert {:ok, [_]} = Events.recent(outsider, space.id)
+    assert {:ok, [], false} = Chats.recent(outsider, chat(space))
   end
 
   test "an agent only knows its own spaces, and never changes who is in them" do
@@ -152,7 +191,11 @@ defmodule Agentboard.AccessTest do
           :remove,
           :change_settings,
           :leave,
-          :hand_over
+          :hand_over,
+          :create,
+          :change,
+          :archive,
+          :bring_back
         ],
         do: assert({:error, :forbidden} = call.(scope(agent), space))
 

@@ -1,0 +1,519 @@
+defmodule AgentboardWeb.ChatLive do
+  @moduledoc """
+  A chat in a space, live for everyone who can read it.
+
+  The message box belongs to the browser. Its hook shows a message at once, keeps
+  it until the server has answered and sends it again after a lost connection. The
+  browser picks the id of a message, so it's never there twice.
+
+  A page that comes back says which messages it had, and gets everything from there on.
+
+  Messages count as read when the newest one is on the screen, and a mention when it
+  was on the screen itself. Until then they stay in the rail and in the inbox.
+  """
+  use AgentboardWeb, :live_view
+  import AgentboardWeb.SpaceParts
+  alias Agentboard.{Chats, Events, Spaces}
+
+  # The numbers that an event can have.
+  @numbers 1..0x7FFFFFFFFFFFFFFF
+
+  @impl true
+  def mount(%{"id" => id} = params, _session, socket) do
+    # Before reading, so that nothing falls between.
+    if connected?(socket), do: Events.subscribe(socket.assigns.current_scope, id)
+
+    socket =
+      socket
+      |> assign(
+        id: id,
+        chat_id: params["chat"],
+        at: at(params),
+        first: nil,
+        last: 0,
+        earlier?: false,
+        empty?: true
+      )
+      |> stream_configure(:messages, dom_id: &"message-#{&1.number}")
+      |> load()
+
+    {:ok, if(socket.redirected, do: socket, else: load_messages(socket))}
+  end
+
+  # The message to open at, when the address names one.
+  defp at(%{"at" => at}) when is_binary(at) do
+    case Integer.parse(at) do
+      {n, ""} when n in @numbers -> n
+      _ -> nil
+    end
+  end
+
+  defp at(_), do: nil
+
+  # Reads the space again, through policy. Someone who lost access has to leave.
+  defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
+    with {:ok, space} <- Spaces.get(scope, id),
+         {:ok, members} <- Spaces.members(scope, id),
+         {:ok, chats} <- Chats.list(scope, id),
+         %{} = chat <- chat(chats, socket.assigns.chat_id) do
+      assign(socket,
+        page_title: "#{chat.name} · #{space.name}",
+        space: space,
+        chats: chats,
+        chat: chat,
+        count: length(members)
+      )
+    else
+      _ -> leave_hidden(socket)
+    end
+  end
+
+  defp chat([general | _], nil), do: general
+  defp chat(chats, id), do: Enum.find(chats, &(&1.id == id))
+
+  defp load_messages(%{assigns: %{current_scope: scope, chat: chat, at: at}} = socket) do
+    {opts, last} =
+      case had(socket) do
+        nil when at != nil -> {[before: at], at - 1}
+        nil -> {[], 0}
+        from -> {[from: from], 0}
+      end
+
+    case Chats.recent(scope, chat.id, opts) do
+      {:ok, messages, earlier?} ->
+        socket =
+          socket
+          |> assign(
+            earlier?: earlier?,
+            empty?: messages == [],
+            first: number(List.first(messages))
+          )
+          |> assign(last: number(List.last(messages)) || last)
+          |> stream(:messages, messages, reset: true)
+
+        # What came before the one to open at is here. Now that one and everything after it.
+        if opts[:before], do: catch_up(socket), else: socket
+
+      {:error, _} ->
+        leave_hidden(socket)
+    end
+  end
+
+  # What the page showed before it connected, see `params` in app.js.
+  defp had(socket) do
+    chat = socket.assigns.chat.id
+
+    case connected?(socket) && get_connect_params(socket) do
+      %{"chat" => %{"id" => ^chat, "from" => from}} when from in @numbers ->
+        from
+
+      _ ->
+        nil
+    end
+  end
+
+  defp number(nil), do: nil
+  defp number(message), do: message.number
+
+  # Asks for everything after the last one, also when the news of one got lost.
+  defp catch_up(%{assigns: assigns} = socket) do
+    case Chats.since(assigns.current_scope, assigns.chat.id, assigns.last) do
+      {:ok, [], _} ->
+        socket
+
+      {:ok, messages, more?} ->
+        socket =
+          socket
+          |> assign(empty?: false, last: number(List.last(messages)))
+          |> assign(first: assigns.first || number(hd(messages)))
+          |> stream(:messages, messages)
+
+        if more?, do: catch_up(socket), else: socket
+
+      {:error, _} ->
+        leave_hidden(socket)
+    end
+  end
+
+  @impl true
+  def handle_event("post", params, %{assigns: assigns} = socket) do
+    case Chats.post(assigns.current_scope, assigns.chat.id, params["id"], params["text"]) do
+      # The message goes along with the answer, so it takes the place of the waiting one.
+      {:ok, reached} ->
+        {:reply, %{sent: true}, socket |> tell(reached) |> catch_up()}
+
+      {:error, reason} ->
+        message =
+          if reason == :archived,
+            do: gettext("This chat is archived, so your message wasn't sent."),
+            else: gettext("Your message wasn't sent. It's in the box again.")
+
+        {:reply, %{sent: false}, socket |> put_flash(:error, message) |> load()}
+    end
+  end
+
+  def handle_event("seen", %{"number" => number, "mentions" => mentions}, socket)
+      when (number == 0 or number in @numbers) and is_list(mentions) do
+    mentions = Enum.filter(mentions, &(&1 in @numbers))
+    Chats.seen(socket.assigns.current_scope, socket.assigns.chat.id, number, mentions)
+    {:noreply, socket}
+  end
+
+  def handle_event("earlier", _params, %{assigns: assigns} = socket) do
+    case Chats.recent(assigns.current_scope, assigns.chat.id, before: assigns.first) do
+      {:ok, messages, earlier?} ->
+        {:noreply,
+         socket
+         |> assign(earlier?: earlier?, first: number(List.first(messages)) || assigns.first)
+         |> stream(:messages, Enum.reverse(messages), at: 0)}
+
+      {:error, _} ->
+        {:noreply, leave_hidden(socket)}
+    end
+  end
+
+  def handle_event("bring-back", _params, %{assigns: assigns} = socket) do
+    case Chats.bring_back(assigns.current_scope, assigns.chat.id) do
+      {:ok, _} ->
+        {:noreply, load(socket)}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+    end
+  end
+
+  def handle_event("join", _params, %{assigns: assigns} = socket) do
+    socket =
+      case Spaces.join(assigns.current_scope, assigns.id) do
+        {:ok, space} ->
+          put_flash(socket, :info, gettext("You joined %{space}", space: space.name))
+
+        {:error, _} ->
+          put_flash(socket, :error, gettext("That didn't work. Try again."))
+      end
+
+    {:noreply, load(socket)}
+  end
+
+  # Says so when a mention doesn't do what the writer may expect.
+  defp tell(socket, %{told: told, absent: absent}) do
+    agents = for %{kind: :agent, name: name} <- told, do: name
+
+    cond do
+      absent != [] ->
+        names = Enum.join(absent, ", ")
+
+        put_flash(
+          socket,
+          :error,
+          gettext("Not in this space, so not told: %{names}", names: names)
+        )
+
+      agents != [] ->
+        names = Enum.join(agents, ", ")
+        put_flash(socket, :info, gettext("Agents can't answer yet: %{names}", names: names))
+
+      true ->
+        socket
+    end
+  end
+
+  @impl true
+  def handle_info({:agentboard, {:event, _, _}}, socket), do: {:noreply, catch_up(socket)}
+  def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rail={@rail}
+      here={@space.id}
+      crumb={@space.name}
+      title={@chat.name}
+      sub={@chat.purpose}
+      flush
+    >
+      <:menu><.space_menu space={@space} chats={@chats} rail={@rail} current={@chat.id} /></:menu>
+
+      <:actions :if={@space.mine && !@chat.archived_at}>
+        <.button
+          id="change-chat"
+          class="btn small"
+          navigate={~p"/spaces/#{@space.id}/chats/#{@chat.id}/change"}
+        >
+          {gettext("Change")}
+        </.button>
+      </:actions>
+
+      <div id="talk" class="msgs" phx-hook=".Talk" data-at={@at}>
+        <div :if={@earlier?} class="earlier">
+          <.button id="earlier" class="btn small" phx-click="earlier">
+            {gettext("Show earlier")}
+          </.button>
+        </div>
+        <p :if={@empty?} id="chat-empty" class="empty">{gettext("No messages yet.")}</p>
+        <div
+          id="messages"
+          role="log"
+          aria-label={gettext("Messages")}
+          phx-update="stream"
+          data-chat={@chat.id}
+        >
+          <div
+            :for={{id, message} <- @streams.messages}
+            id={id}
+            class={["msg", mine?(message, @current_scope) && "forme", message.number == @at && "here"]}
+            data-number={message.number}
+            data-mention={mine?(message, @current_scope)}
+            data-sent={message.actor.id == @current_scope.member.id && message.body["id"]}
+          >
+            <.face member={message.actor} />
+            <div>
+              <div class="by">
+                <b>{message.actor.name}</b> <.time id={"#{id}-at"} at={message.at} />
+              </div>
+              <p class="said" phx-no-format><%= for part <- parts(message.body) do %><b :if={part.name} class="at">{part.text}</b><%= if !part.name do %>{part.text}<% end %><% end %></p>
+            </div>
+          </div>
+        </div>
+        <div :if={@space.mine} id="waiting" phx-update="ignore"></div>
+      </div>
+      <span :if={@space.mine} id="seen" phx-hook=".Seen" hidden></span>
+
+      <form
+        :if={@space.mine && !@chat.archived_at}
+        id="composer"
+        class="compose"
+        phx-hook=".Composer"
+        phx-update="ignore"
+        data-keep={"chat:#{@current_scope.member.id}:#{@chat.id}"}
+      >
+        <textarea
+          name="text"
+          class="entry"
+          rows="1"
+          maxlength={Chats.longest()}
+          aria-label={gettext("Message %{chat}", chat: @chat.name)}
+          placeholder={gettext("Message %{chat}, or mention someone with @", chat: @chat.name)}
+        ></textarea>
+        <%!-- Not a submit button: before the page is ready, that would load it again. --%>
+        <button type="button" class="btn primary">{gettext("Send")}</button>
+        <template>
+          <div class="msg waiting">
+            <.face member={@current_scope.member} />
+            <div>
+              <div class="by">
+                <b>{@current_scope.member.name}</b>
+                <span class="m">{gettext("Sending…")}</span>
+              </div>
+              <p class="said"></p>
+            </div>
+          </div>
+        </template>
+      </form>
+      <div :if={@chat.archived_at} id="chat-archived" class="compose">
+        <span class="m">{gettext("This chat is archived. You can read it, but nobody writes in it.")}</span>
+        <.button :if={@space.mine} id="bring-back" phx-click="bring-back">{gettext("Bring back")}</.button>
+      </div>
+      <div :if={!@space.mine && !@chat.archived_at} id="not-in" class="compose">
+        <span class="m">{gettext("Join this space to write here.")}</span>
+        <.button id="join-space" variant="primary" phx-click="join">{gettext("Join")}</.button>
+      </div>
+
+      <:foot>
+        {ngettext("%{count} member", "%{count} members", @count)}. {readers(@space.access)}
+      </:foot>
+    </Layouts.app>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Talk">
+      // Stays at the newest message, or at the one that was being read. It never sends
+      // anything, because LiveView holds back changes to an element that waits for an answer.
+      export default {
+        mounted() {
+          this.atEnd = true
+          this.remember = () => {
+            const box = this.el.getBoundingClientRect()
+            this.atEnd = this.el.scrollHeight - this.el.scrollTop - box.height < 40
+            const first = [...this.el.querySelectorAll("#messages > .msg")]
+              .find(m => m.getBoundingClientRect().bottom > box.top)
+            this.reading = first && {id: first.id, top: first.getBoundingClientRect().top - box.top}
+          }
+          this.keep = () => {
+            const reading = !this.atEnd && this.reading && document.getElementById(this.reading.id)
+            if (this.atEnd) this.el.scrollTop = this.el.scrollHeight
+            else if (reading) {
+              const top = reading.getBoundingClientRect().top - this.el.getBoundingClientRect().top
+              this.el.scrollTop += top - this.reading.top
+            }
+          }
+          this.toEnd = () => { this.atEnd = true; this.keep() }
+          this.el.addEventListener("scroll", this.remember, {passive: true})
+          this.el.addEventListener("agentboard:sent", this.toEnd)
+          this.changes = new MutationObserver(this.keep)
+          this.changes.observe(this.el, {childList: true, subtree: true})
+          this.sizes = new ResizeObserver(this.keep)
+          this.sizes.observe(this.el)
+          // The address can name a message. It comes near the top, with what was before it.
+          const at = document.getElementById("message-" + this.el.dataset.at)
+          if (at) { this.atEnd = false; this.reading = {id: at.id, top: 60} }
+          this.keep()
+        },
+        destroyed() { this.changes.disconnect(); this.sizes.disconnect() }
+      }
+    </script>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Seen">
+      // Tells the server what was really on the screen: how far, once the newest message
+      // shows, and which mentions. Not while the page is in the background.
+      export default {
+        mounted() {
+          this.upTo = 0
+          this.told = new Set()
+          this.talk = document.getElementById("talk")
+          this.messages = document.getElementById("messages")
+          // After the frame, so that the list has found its place.
+          this.look = () => {
+            cancelAnimationFrame(this.frame)
+            this.frame = requestAnimationFrame(() => this.check())
+          }
+          this.changes = new MutationObserver(this.look)
+          this.changes.observe(this.messages, {childList: true})
+          this.talk.addEventListener("scroll", this.look, {passive: true})
+          document.addEventListener("visibilitychange", this.look)
+          this.look()
+        },
+        reconnected() { this.upTo = 0; this.told.clear(); this.look() },
+        destroyed() {
+          cancelAnimationFrame(this.frame)
+          this.changes.disconnect()
+          this.talk.removeEventListener("scroll", this.look)
+          document.removeEventListener("visibilitychange", this.look)
+        },
+        check() {
+          if (document.hidden) return
+          const box = this.talk.getBoundingClientRect(), last = this.messages.lastElementChild
+          const atEnd = last && last.getBoundingClientRect().bottom <= box.bottom + 40
+          const number = atEnd ? Math.max(this.upTo, Number(last.dataset.number)) : this.upTo
+          const mentions = [...this.messages.querySelectorAll("[data-mention]")].filter(m => {
+            const {top, bottom} = m.getBoundingClientRect()
+            return !this.told.has(m.dataset.number) && bottom > box.top && top < box.bottom
+          }).map(m => m.dataset.number)
+          if (number === this.upTo && !mentions.length) return
+          this.upTo = number
+          mentions.forEach(m => this.told.add(m))
+          // Without an answer, reconnected() looks again.
+          this.pushEvent("seen", {number, mentions: mentions.map(Number)}).catch(() => {})
+        }
+      }
+    </script>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
+      // Owns the message box. What was typed and what has no answer yet is kept for this tab,
+      // so it also survives when the page is loaded again.
+      const newId = () => {
+        // crypto.randomUUID is missing on a page without https.
+        const b = crypto.getRandomValues(new Uint8Array(16))
+        b[6] = b[6] & 15 | 64
+        b[8] = b[8] & 63 | 128
+        const hex = [...b].map(x => x.toString(16).padStart(2, "0")).join("")
+        return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5")
+      }
+      export default {
+        mounted() {
+          this.box = this.el.querySelector("textarea")
+          this.list = document.getElementById("waiting")
+          let kept = {}
+          try { kept = JSON.parse(sessionStorage.getItem(this.el.dataset.keep)) || {} } catch {}
+          this.waiting = kept.waiting || []
+          // Someone may have typed more before the page was ready.
+          if (kept.draft && kept.draft !== this.box.value) {
+            this.box.value = [kept.draft, this.box.value].filter(Boolean).join("\n")
+          }
+
+          this.box.addEventListener("input", () => this.save())
+          this.box.addEventListener("keydown", e => {
+            if (e.key !== "Enter" || e.shiftKey || e.isComposing) return
+            e.preventDefault()
+            this.send()
+          })
+          this.el.querySelector("button").addEventListener("click", () => {
+            this.send()
+            this.box.focus()
+          })
+
+          const messages = document.getElementById("messages")
+          this.arrivals = new MutationObserver(() => this.settle())
+          this.arrivals.observe(messages, {childList: true})
+          this.settle()
+          this.waiting.forEach(m => this.push(m))
+          this.save()
+        },
+        reconnected() { this.settle(); this.waiting.forEach(m => this.push(m)) },
+        destroyed() { this.arrivals.disconnect(); this.list.replaceChildren() },
+
+        send() {
+          const text = this.box.value.trim()
+          if (!text) return
+          const message = {id: newId(), text}
+          this.waiting.push(message)
+          this.box.value = ""
+          this.save()
+          this.show()
+          this.list.parentElement.dispatchEvent(new Event("agentboard:sent"))
+          this.push(message)
+        },
+        push(message) {
+          this.pushEvent("post", message).then(({sent}) => {
+            if (!this.waiting.some(m => m.id === message.id)) return
+            if (!sent) this.box.value = [message.text, this.box.value].filter(Boolean).join("\n")
+            this.done([message.id])
+          }, () => {}) // No answer. It stays here until the page is connected again.
+        },
+        // Once a message is in the chat, it no longer waits.
+        settle() {
+          this.done(this.waiting.map(m => m.id)
+            .filter(id => document.querySelector(`#messages > [data-sent="${id}"]`)))
+        },
+        done(ids) {
+          this.waiting = this.waiting.filter(m => !ids.includes(m.id))
+          this.save()
+          this.show()
+        },
+        save() {
+          const kept = {draft: this.box.value, waiting: this.waiting}
+          try {
+            if (kept.draft || kept.waiting.length) sessionStorage.setItem(this.el.dataset.keep, JSON.stringify(kept))
+            else sessionStorage.removeItem(this.el.dataset.keep)
+          } catch {}
+        },
+        show() {
+          const template = this.el.querySelector("template").content.firstElementChild
+          this.list.replaceChildren(...this.waiting.map(m => {
+            const item = template.cloneNode(true)
+            item.querySelector(".said").textContent = m.text
+            return item
+          }))
+        }
+      }
+    </script>
+    """
+  end
+
+  defp mine?(message, scope), do: scope.member.name in (message.body["mentions"] || [])
+
+  # The text in pieces, so that the names of who was told stand out.
+  defp parts(%{"text" => text, "mentions" => [_ | _] = names}) do
+    pattern = ~r/(?<![\w@.\/-])@(?:#{Enum.join(names, "|")})(?!\w|-\w)/iu
+
+    for piece <- Regex.split(pattern, text, include_captures: true),
+        do: %{text: piece, name: name?(piece, names)}
+  end
+
+  defp parts(%{"text" => text}), do: [%{text: text, name: false}]
+
+  defp name?("@" <> name, names), do: String.downcase(name) in names
+  defp name?(_, _), do: false
+
+  defp readers(:open), do: gettext("Everyone in the organisation can read this.")
+  defp readers(_), do: gettext("Only they can read this.")
+end

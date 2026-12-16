@@ -2,11 +2,11 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in and start spaces. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces and talk in them. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
-You need [Nix](https://nixos.org/download/) with [flakes turned on](https://wiki.nixos.org/wiki/Flakes#Setup). It brings Elixir and PostgreSQL. Everything else stays inside this folder.
+You need [Nix](https://nixos.org/download/) with [flakes turned on](https://wiki.nixos.org/wiki/Flakes#Setup). It brings Elixir, PostgreSQL and, on Linux, Chromium for the tests. Everything else stays inside this folder.
 
 Run these once, in this folder:
 
@@ -46,9 +46,11 @@ Then open <http://localhost:4000>. `pg_ctl stop` stops the database.
 
 | Command | What it does |
 | --- | --- |
-| `mix test` | Runs the tests. The database has to be running. |
+| `mix test` | Runs the tests, except those in a browser. The database has to be running. |
 | `mix format` | Formats the code. |
-| `mix precommit` | Checks everything: formatting, unused dependencies in the lockfile, warnings, which app uses what, and the tests. It changes nothing. The database has to be running. |
+| `mix precommit` | Checks everything: formatting, unused dependencies in the lockfile, warnings, which app uses what, and all tests, also those in a browser. It takes about two minutes and changes none of your code. The database has to be running. |
+
+On a Mac, Nix has no Chromium. Set `CHROMIUM` to the path of Chromium or Google Chrome for `mix precommit`.
 
 ## What is where
 

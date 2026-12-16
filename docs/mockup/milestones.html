@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members and start spaces. There is no chat, board or working agent yet. The next step is milestone 3.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces and talk in them. There is no board or working agent yet. The next step is milestone 4.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -134,14 +134,33 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <p><b>Left for later:</b> tokens for agents (milestones 5 and 7), <code>event_links</code> (with the first history panel, in milestone 4). Work that someone still holds when they leave a space or their account is closed goes back to Ready in the mock-up, and their questions go to the lead, so do that in milestone 4. Closing an agent's account belongs to milestone 5.</p>
 <p><b>How it was checked.</b> Tests cover each point above. Those about two things at once use real transactions that wait for each other. In Chromium, starting from the README, the owner used their link, added a person and an agent, started a space and let someone in. After a password change, the other browser was cut off at once and showed the login page within 10 seconds. For the later additions, someone left a space, came back, was made its lead and then had their account closed. They were logged out, and the space went back to the owner. <b>Not checked:</b> other browsers, a proxy in front, many people at once, and a production release.</p>
 
-<h3 id="m3">3. Chat <span class="chip">Not started</span></h3>
-<p>One chat in a space, live for everyone in it. See the guide's <a href="index.html#chat">chat</a>, and use the lessons above.</p>
+<h3 id="m3">3. Chat <span class="chip ok">Finished</span></h3>
+<p>Chats in a space, live for everyone in it. See the guide's <a href="index.html#chat">chat</a>, and use the lessons above.</p>
 <ul class="done">
 <li>A message and a draft survive a lost connection, a silent one and a server restart. The message is there exactly once.</li>
 <li>Typing doesn't wait for the server on a slow connection.</li>
 <li>A page that missed events asks for them by number.</li>
 <li>A browser test covers all of this, with a proxy that can delay, cut and silence the connection.</li>
 </ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><b>A message is an event</b>, not a row in a table of its own. So it has a number, can't be changed, and a page finds what it missed by number. <code>Agentboard.Events</code> leaves messages out, so Activity stays short. <code>Agentboard.Chats</code> reads them.</li>
+<li><b>The sender picks the id of a message</b>, and the server ignores one it already has from that sender. Agents can use this too when no answer comes.</li>
+<li><b>A hook that sends something holds back its own part of the page</b> until the server answers. So the message box and the list have separate hooks. With one for both, nobody's messages would appear while yours is on its way.</li>
+<li><b>After a lost connection LiveView builds the list again.</b> The page says which message it had first, and gets everything from there, up to 500. A reader further up keeps their place.</li>
+<li>What was typed and not sent yet is kept in the browser for that tab, member and chat. It survives loading the page again, but not closing the tab.</li>
+<li><b>A server that stops has to say “restarting”</b> (<code>shutdown_close: 1012</code> in <code>config.exs</code>). The web server says “closed” by itself. Then LiveView loads the page again after some seconds, perhaps while the server is still gone.</li>
+<li>The button isn't a submit button, because before the page is ready that would load it again and lose the text.</li>
+<li>Several chats, mentions and numbers for what is new were first left for later, and added when the owner asked.</li>
+<li><b>How far someone has read isn't an event.</b> The log would show everyone who reads what. So <code>Chats.seen</code> is a change without one, next to logging in.</li>
+<li><b>Only what was on the screen counts as read.</b> The rest of a chat is read when its newest message shows. A mention counts by itself and stays in the inbox until that message was on the screen, so opening a long chat at its end doesn't hide it.</li>
+<li>What was said before someone came into a space isn't new to them. <code>space_members.from_number</code> holds where they began.</li>
+<li>The rail, with its numbers and the inbox, is read again on each message by every open page of the members. If that gets slow with many people, wait a moment and read once for several.</li>
+<li>Browser tests use real connections to the database and clean up after themselves. In the sandbox all pages share one, which is lost when a page closes while it reads.</li>
+<li>A space opens on its chat, as in the mock-up. Someone who isn't in an open space can read the chat and has to join to write. A message can have 10,000 characters, which is our choice.</li>
+</ul>
+<p><b>Left for later:</b> agents that answer a mention, and whether they may speak up in a chat (milestone 5). For now the writer is told that agents can't answer yet, so remove that message then. Turning a message into an issue (milestone 4) or a discussion (milestone 10). The list isn't cut short while a page stays open.</p>
+<p><b>How it was checked.</b> <code>chat_browser_test.exs</code> runs Chromium against the real server, with a small proxy between them. It cuts the connection, silences it, drops only the answers, delays everything by 2 seconds each way, restarts the server and loads the page again. After each, the message is there once and the draft is still in the box. We broke the code in five ways, and the tests noticed four. The fifth, a server that doesn't check the id, is caught by the tests in <code>agentboard</code>. Another browser test checks what counts as read. We looked at the page in light, dark and narrow. <b>Not checked:</b> other browsers, phones, a real bad network, many people at once, and a production release.</p>
 
 <h3 id="m4">4. Board and workflow <span class="chip">Not started</span></h3>
 <p>Issues with a side panel and history, claims, and columns that are the stages of a workflow. People only, for now. See the guide's <a href="index.html#board">board</a>, <a href="index.html#flow">stages</a> and <a href="index.html#issue">issue</a>. The mock-up's <code>data.js</code> lists the ready-made workflows in <code>agentboardFlows</code>, and <code>app.js</code> has the rules in <code>enter</code>, <code>next</code>, <code>reaches</code> and <code>keepSafe</code>.</p>

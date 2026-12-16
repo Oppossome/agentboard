@@ -21,6 +21,9 @@ config :agentboard_web,
 config :agentboard_web, AgentboardWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
+  # Says "restarting" to open pages when the server stops, so they connect again. Bandit's
+  # usual code means "go away", and then LiveView loads the page again.
+  http: [websocket_options: [shutdown_close: 1012]],
   render_errors: [
     formats: [html: AgentboardWeb.ErrorHTML, json: AgentboardWeb.ErrorJSON],
     layout: false
@@ -47,7 +50,7 @@ config :logger, :default_formatter,
 config :phoenix, :json_library, Jason
 
 # Never write these to the log
-config :phoenix, :filter_parameters, ["password", "token"]
+config :phoenix, :filter_parameters, ["password", "token", "text"]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

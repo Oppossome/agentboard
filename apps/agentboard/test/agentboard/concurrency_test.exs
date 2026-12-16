@@ -6,30 +6,16 @@ defmodule Agentboard.ConcurrencyTest do
   use ExUnit.Case, async: false
   import Agentboard.Fixtures
   import Ecto.Query
-  alias Agentboard.{Accounts, Events, Repo, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Repo, Spaces}
   alias Agentboard.Accounts.Link
   alias Agentboard.Events.{Event, Log}
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
-    on_exit(fn -> unboxed(&clean/0) end)
+    on_exit(fn -> unboxed(&Agentboard.DataCase.clean/0) end)
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
-
-  defp clean do
-    Repo.transact(fn ->
-      # Switches off the trigger that protects events, for this transaction.
-      Repo.query!("SET LOCAL session_replication_role = replica")
-
-      for table <- ~w(events event_logs space_settings join_requests space_members spaces
-                      sessions account_links throttles members),
-          do: Repo.query!("DELETE FROM #{table}")
-
-      Repo.query!("INSERT INTO event_logs (id) VALUES (gen_random_uuid())")
-      {:ok, nil}
-    end)
-  end
 
   # Runs all at the same moment, each in its own connection.
   defp together(count, fun) do
@@ -119,6 +105,16 @@ defmodule Agentboard.ConcurrencyTest do
                    select: e.kind
                )
              end)
+  end
+
+  test "a message that is sent many times at once is there once" do
+    lead = unboxed(fn -> person() end)
+    space = unboxed(fn -> space(lead) end)
+    chat = unboxed(fn -> general(space) end)
+    id = Ecto.UUID.generate()
+    results = together(6, fn _ -> Chats.post(scope(lead), chat.id, id, "Hello") end)
+    assert Enum.all?(results, &match?({:ok, _}, &1))
+    assert {:ok, [_], false} = unboxed(fn -> Chats.recent(scope(lead), chat.id) end)
   end
 
   test "a link that is used many times at once works once" do

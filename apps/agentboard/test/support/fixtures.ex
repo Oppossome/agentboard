@@ -19,6 +19,9 @@ defmodule Agentboard.Fixtures do
 
   def scope(member), do: %Scope{member: member}
 
+  @doc "The chat that every space has."
+  def general(space), do: Repo.get_by!(Agentboard.Chats.Chat, space_id: space.id, name: "General")
+
   @doc "A space with this lead and these other members."
   def space(lead, access \\ :open, others \\ []) do
     {:ok, space} = Spaces.create(scope(lead), %{name: "A space", access: access})

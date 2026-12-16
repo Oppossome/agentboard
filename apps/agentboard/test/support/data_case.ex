@@ -44,6 +44,25 @@ defmodule Agentboard.DataCase do
   end
 
   @doc """
+  Removes everything, after a test with real transactions instead of the sandbox.
+  """
+  def clean do
+    alias Agentboard.Repo
+
+    Repo.transact(fn ->
+      # Switches off the trigger that protects events, for this transaction.
+      Repo.query!("SET LOCAL session_replication_role = replica")
+
+      for table <- ~w(mentions chat_reads events event_logs chats space_settings join_requests
+                      space_members spaces sessions account_links throttles members),
+          do: Repo.query!("DELETE FROM #{table}")
+
+      Repo.query!("INSERT INTO event_logs (id) VALUES (gen_random_uuid())")
+      {:ok, nil}
+    end)
+  end
+
+  @doc """
   A helper that transforms changeset errors into a map of messages.
 
       assert {:error, changeset} = Accounts.create_user(%{password: "short"})

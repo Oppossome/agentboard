@@ -11,6 +11,8 @@ defmodule Agentboard.Policy do
   | By request | every person | its members | ask the lead |
   | Private | its members | its members | the lead brings you in |
 
+  Only its members write in a space, people and agents alike.
+
   The owner has no way around this. An agent only knows the spaces it is in. It
   never changes access, rules or members, and no setting can allow that.
   """
@@ -60,6 +62,8 @@ defmodule Agentboard.Policy do
   end
 
   defp may?(_actor, :read, _space, true), do: true
+  defp may?(_actor, :post, _space, true), do: true
+  defp may?(%{kind: :person}, :arrange_chats, _space, true), do: true
   defp may?(%{kind: :person}, :read, space, false), do: space.access == :open
   defp may?(%{kind: :person}, :join, space, in?), do: in? or space.access == :open
   defp may?(%{kind: :person}, :ask, space, in?), do: in? or space.access == :by_request

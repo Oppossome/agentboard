@@ -2,6 +2,7 @@ defmodule Agentboard.Spaces do
   @moduledoc "Spaces, who is in them, and their settings."
   import Ecto.Query
   alias Agentboard.{Policy, Repo}
+  alias Agentboard.Chats.Chat
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.Spaces.{Settings, Space}
@@ -86,6 +87,7 @@ defmodule Agentboard.Spaces do
           Log.create(id)
           insert_member(space, actor)
           insert_settings(space, 1, settings, actor)
+          Repo.insert!(Chat.general(space))
           {:ok, space, {actor.id, "space.created", %{"name" => space.name}}}
         end
       end)
@@ -263,6 +265,7 @@ defmodule Agentboard.Spaces do
     row = %{
       space_id: Ecto.UUID.dump!(space.id),
       member_id: Ecto.UUID.dump!(member.id),
+      from_number: Log.last_number(space.id),
       inserted_at: DateTime.utc_now()
     }
 

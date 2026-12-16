@@ -6,7 +6,9 @@ pkgs.mkShell {
     (pkgs.postgresql.withPackages (ps: [ ps.pgvector ]))
   ]
     # Reloads the page when a file changes. Other systems have this built in.
-    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.inotify-tools;
+    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.inotify-tools
+    # For the browser tests. Nix has it for Linux only. Elsewhere, set CHROMIUM to one.
+    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.chromium;
 
   shellHook = ''
     # Keeps Elixir's own tools in the project instead of the home folder.

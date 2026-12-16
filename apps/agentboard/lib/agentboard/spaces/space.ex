@@ -12,6 +12,8 @@ defmodule Agentboard.Spaces.Space do
     # What the member who asked has to do with it. Filled by `Agentboard.Spaces`.
     field :mine, :boolean, virtual: true, default: false
     field :asked, :boolean, virtual: true, default: false
+    # How many messages are new to them. Filled by whoever shows it.
+    field :unread, :integer, virtual: true, default: 0
     belongs_to :lead, Agentboard.Members.Member
     many_to_many :members, Agentboard.Members.Member, join_through: "space_members"
     timestamps()

@@ -81,7 +81,7 @@ defmodule AgentboardWeb.SpacesLive do
           <span class="d">{gettext("One for each team or project")}</span>
         </div>
         <h4>{gettext("Your spaces")}</h4>
-        <.nav :for={s <- @rail} id={"menu-space-#{s.id}"} navigate={~p"/spaces/#{s.id}"}>
+        <.nav :for={s <- @rail.spaces} id={"menu-space-#{s.id}"} navigate={~p"/spaces/#{s.id}"}>
           {s.name}
         </.nav>
       </:menu>

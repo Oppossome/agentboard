@@ -4,6 +4,7 @@ defmodule Agentboard.Spaces.Departure do
   use this: it doesn't ask policy, and `Agentboard.Accounts.close/2` does.
   """
   import Ecto.Query
+  alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.Repo
   alias Agentboard.Spaces.Space
@@ -60,6 +61,7 @@ defmodule Agentboard.Spaces.Departure do
     row = %{
       space_id: Ecto.UUID.dump!(space.id),
       member_id: Ecto.UUID.dump!(member.id),
+      from_number: Log.last_number(space.id),
       inserted_at: DateTime.utc_now()
     }
 

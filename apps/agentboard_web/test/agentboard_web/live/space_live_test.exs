@@ -15,7 +15,7 @@ defmodule AgentboardWeb.SpaceLiveTest do
     ]
 
     answers =
-      for id <- ids, path <- ["", "/members", "/rules"] do
+      for id <- ids, path <- ["", "/activity", "/members", "/rules"] do
         assert {:error, {:live_redirect, redirect}} = live(conn, "/spaces/#{id}#{path}")
         redirect
       end
@@ -26,7 +26,7 @@ defmodule AgentboardWeb.SpaceLiveTest do
   test "new events appear by themselves, and can be filtered", %{conn: conn} do
     lead = person()
     space = space(lead, :open)
-    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}")
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/activity")
     assert has_element?(view, "#event-1")
 
     {:ok, _} = Spaces.join(scope(person()), space.id)
@@ -48,7 +48,7 @@ defmodule AgentboardWeb.SpaceLiveTest do
               access: if(rem(n, 2) == 1, do: :private, else: :open)
             })
 
-    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}")
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/activity")
     assert has_element?(view, "#event-61")
     refute has_element?(view, "#event-1")
     view |> element("#earlier") |> render_click()
@@ -71,7 +71,7 @@ defmodule AgentboardWeb.SpaceLiveTest do
   test "someone who is removed has to leave the page", %{conn: conn} do
     [lead, member] = [person(), person()]
     space = space(lead, :private, [member])
-    {:ok, view, _} = conn |> log_in(member) |> live(~p"/spaces/#{space.id}")
+    {:ok, view, _} = conn |> log_in(member) |> live(~p"/spaces/#{space.id}/activity")
     {:ok, _} = Spaces.remove(scope(lead), space.id, member.id)
     assert_redirect(view, ~p"/spaces")
   end

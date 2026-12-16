@@ -7,7 +7,7 @@ defmodule AgentboardWeb.Auth do
   use Gettext, backend: AgentboardWeb.Gettext
   import Phoenix.Controller
   import Plug.Conn
-  alias Agentboard.{Accounts, Events, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Spaces}
   alias Phoenix.LiveView
 
   @doc "Puts the scope of the logged-in member in `current_scope`, or `nil`."
@@ -61,8 +61,14 @@ defmodule AgentboardWeb.Auth do
   defp socket_id(session_id), do: "session:" <> session_id
 
   @doc """
-  For every LiveView of someone who is logged in. Keeps the spaces in the rail
-  up to date. Pages get `{:agentboard, message}` as well, to read again what they show.
+  For every LiveView of someone who is logged in. Keeps `rail` up to date:
+
+    * `spaces` - those the member is in, with how much is new in each
+    * `unread` - the same for each chat, by its id
+    * `inbox` - what needs the member: `requests` to join and `mentions`
+
+  Pages get `{:agentboard, message}` as well, to read again what they show, except
+  for `:unread_changed`, which changes nothing else.
   """
   def on_mount(:member, _params, session, socket) do
     case Accounts.scope_for_session(session["session_token"]) do
@@ -74,17 +80,31 @@ defmodule AgentboardWeb.Auth do
 
         {:cont,
          socket
-         |> Phoenix.Component.assign(current_scope: scope, rail: Spaces.mine(scope))
+         |> Phoenix.Component.assign(current_scope: scope, rail: rail(scope))
          |> LiveView.attach_hook(:rail, :handle_info, &refresh_rail/2)}
     end
   end
 
-  defp refresh_rail({:agentboard, :organisation_changed}, socket) do
-    rail = Spaces.mine(socket.assigns.current_scope)
-    {:cont, Phoenix.Component.assign(socket, :rail, rail)}
+  defp refresh_rail({:agentboard, message}, socket)
+       when message in [:organisation_changed, :unread_changed] do
+    rail = rail(socket.assigns.current_scope)
+    socket = Phoenix.Component.assign(socket, :rail, rail)
+    {if(message == :unread_changed, do: :halt, else: :cont), socket}
   end
 
   defp refresh_rail(_message, socket), do: {:cont, socket}
+
+  defp rail(scope) do
+    unread = Chats.unread(scope)
+    in_space = Enum.group_by(unread, & &1.space_id, & &1.count)
+
+    %{
+      spaces:
+        for(s <- Spaces.mine(scope), do: %{s | unread: Enum.sum(Map.get(in_space, s.id, []))}),
+      unread: Map.new(unread, &{&1.chat_id, &1.count}),
+      inbox: %{requests: Spaces.requests(scope), mentions: Chats.mentions(scope)}
+    }
+  end
 
   @doc "The address someone connects from, as text."
   def ip(conn), do: conn.remote_ip |> :inet.ntoa() |> to_string()

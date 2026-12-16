@@ -26,11 +26,19 @@ import {hooks as colocatedHooks} from "phoenix-colocated/agentboard_web"
 import topbar from "../vendor/topbar"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+// From which message on a chat is on the page. After a lost connection it gets the same ones
+// again and all that it missed, so someone who reads further up keeps their place.
+const shownMessages = () => {
+  const chat = document.getElementById("messages")
+  const first = chat?.firstElementChild
+  return first ? {id: chat.dataset.chat, from: Number(first.dataset.number)} : null
+}
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   // Notices a connection that went silent sooner than the usual 30 seconds.
   heartbeatIntervalMs: 10000,
-  params: {_csrf_token: csrfToken},
+  params: () => ({_csrf_token: csrfToken, chat: shownMessages()}),
   hooks: {...colocatedHooks},
 })
 

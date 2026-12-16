@@ -23,7 +23,7 @@ defmodule AgentboardWeb.Layouts do
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
   attr :current_scope, :map, required: true, doc: "who is logged in"
-  attr :rail, :list, required: true, doc: "the spaces of the member"
+  attr :rail, :map, required: true, doc: "see `AgentboardWeb.Auth.on_mount/4`"
 
   attr :here, :any,
     required: true,
@@ -31,6 +31,11 @@ defmodule AgentboardWeb.Layouts do
 
   attr :title, :string, required: true, doc: "the heading of the page"
   attr :crumb, :string, default: nil, doc: "what comes before the heading"
+  attr :sub, :string, default: nil, doc: "a few words after the heading"
+
+  attr :flush, :boolean,
+    default: false,
+    doc: "whether the page fills everything and scrolls by itself"
 
   slot :menu, required: true, doc: "what is in the menu beside the rail"
   slot :actions, doc: "buttons beside the heading"
@@ -41,7 +46,13 @@ defmodule AgentboardWeb.Layouts do
     ~H"""
     <div id="app" class="ab">
       <nav class="rail" aria-label={gettext("Main")}>
-        <.rail_link id="rail-inbox" to={~p"/"} label={gettext("Inbox")} current={@here == :inbox}>
+        <.rail_link
+          id="rail-inbox"
+          to={~p"/"}
+          label={gettext("Inbox")}
+          num={length(@rail.inbox.requests) + length(@rail.inbox.mentions)}
+          current={@here == :inbox}
+        >
           <.icon name="inbox" />
         </.rail_link>
         <.rail_link
@@ -54,10 +65,11 @@ defmodule AgentboardWeb.Layouts do
         </.rail_link>
         <hr />
         <.rail_link
-          :for={space <- @rail}
+          :for={space <- @rail.spaces}
           id={"rail-space-#{space.id}"}
           to={~p"/spaces/#{space.id}"}
           label={space.name}
+          num={space.unread}
           current={@here == space.id}
         >
           {String.slice(space.name, 0, 2)}
@@ -99,9 +111,10 @@ defmodule AgentboardWeb.Layouts do
             {gettext("Menu")}
           </.button>
           <h2><span :if={@crumb} class="crumb">{@crumb} / </span>{@title}</h2>
+          <span :if={@sub} class="sub">{@sub}</span>
           <div class="hacts">{render_slot(@actions)}</div>
         </header>
-        <div class="body">{render_slot(@inner_block)}</div>
+        <div class={["body", @flush && "flush"]}>{render_slot(@inner_block)}</div>
         <footer class="foot">{render_slot(@foot)}</footer>
       </main>
     </div>
@@ -114,6 +127,7 @@ defmodule AgentboardWeb.Layouts do
   attr :to, :string, required: true
   attr :label, :string, required: true
   attr :current, :boolean, required: true
+  attr :num, :integer, default: 0
   slot :inner_block, required: true
 
   defp rail_link(assigns) do
@@ -123,10 +137,13 @@ defmodule AgentboardWeb.Layouts do
       class="r"
       navigate={@to}
       title={@label}
-      aria-label={@label}
+      aria-label={
+        if @num > 0, do: gettext("%{label}, %{count} new", label: @label, count: @num), else: @label
+      }
       aria-current={@current && "true"}
     >
       {render_slot(@inner_block)}
+      <span :if={@num > 0} class="num">{count(@num)}</span>
     </.link>
     """
   end

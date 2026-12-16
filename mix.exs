@@ -55,7 +55,7 @@ defmodule Agentboard.Umbrella.MixProject do
         "format --check-formatted",
         "deps.unlock --check-unused",
         "compile --warnings-as-errors",
-        "test"
+        "test --include browser"
       ]
     ]
   end

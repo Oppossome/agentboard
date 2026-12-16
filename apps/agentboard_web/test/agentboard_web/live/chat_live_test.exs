@@ -1,0 +1,232 @@
+defmodule AgentboardWeb.ChatLiveTest do
+  @moduledoc "What the server does. `AgentboardWeb.ChatBrowserTest` covers the message box."
+  use AgentboardWeb.ConnCase
+  import Ecto.Query
+  import Phoenix.LiveViewTest
+  alias Agentboard.Events.Event
+  alias Agentboard.{Chats, Repo, Spaces}
+
+  defp say(member, space, text) do
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(member), general(space).id, id, text)
+    Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+  end
+
+  defp open(conn, member, space), do: conn |> log_in(member) |> live(~p"/spaces/#{space.id}")
+
+  test "what someone says appears for everyone in the space, and nowhere else", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    other = space(lead)
+    {:ok, mine, _} = open(conn, lead, space)
+    {:ok, theirs, _} = open(conn, member, space)
+    {:ok, elsewhere, _} = open(conn, lead, other)
+    assert has_element?(mine, "#chat-empty")
+
+    id = Ecto.UUID.generate()
+
+    for _ <- 1..2,
+        do: mine |> element("#composer") |> render_hook("post", %{id: id, text: "<b>Hi"})
+
+    assert has_element?(mine, "#messages > [data-sent='#{id}'] .said", "<b>Hi")
+    assert has_element?(theirs, "#messages > .msg:only-child .said", "<b>Hi")
+    refute has_element?(theirs, "[data-sent]")
+    refute has_element?(theirs, "#chat-empty")
+    assert has_element?(elsewhere, "#chat-empty")
+  end
+
+  test "a message whose news got lost comes along with the next one", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    {:ok, view, _} = open(conn, lead, space)
+    first = say(lead, space, "First")
+    assert has_element?(view, "#message-#{first}")
+    lost = first + 1
+
+    # Saved like any other, but nobody is told.
+    event = Repo.get_by!(Event, space_id: space.id, number: first)
+    body = %{event.body | "id" => Ecto.UUID.generate(), "text" => "Lost"}
+    Repo.insert!(%{event | number: lost, body: body, __meta__: %Event{}.__meta__})
+    Repo.update_all(from(l in "event_logs", where: not is_nil(l.space_id)), inc: [last_number: 1])
+    refute has_element?(view, "#message-#{lost}")
+
+    next = say(lead, space, "Next")
+    assert has_element?(view, "#message-#{first} + #message-#{lost} + #message-#{next}")
+  end
+
+  test "earlier messages are behind a button", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    [first | _] = numbers = for n <- 1..60, do: say(lead, space, "#{n}")
+    {:ok, view, _} = open(conn, lead, space)
+    refute has_element?(view, "#message-#{first}")
+    assert has_element?(view, "#message-#{List.last(numbers)}:last-child")
+
+    view |> element("#earlier") |> render_click()
+    assert has_element?(view, "#message-#{first}:first-child + #message-#{first + 1}")
+    refute has_element?(view, "#earlier")
+  end
+
+  test "what can't be sent is refused, and the page stays", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    {:ok, view, _} = open(conn, lead, space)
+
+    for params <- [%{}, %{id: "1", text: "Hi"}, %{id: Ecto.UUID.generate(), text: " "}] do
+      view |> element("#composer") |> render_hook("post", params)
+      assert_reply view, %{sent: false}
+    end
+
+    assert has_element?(view, "#chat-empty")
+  end
+
+  test "someone who isn't in an open space reads, and writes after joining", %{conn: conn} do
+    [lead, visitor] = [person(), person()]
+    space = space(lead)
+    number = say(lead, space, "Hello")
+    {:ok, view, _} = open(conn, visitor, space)
+    assert has_element?(view, "#message-#{number}")
+    refute has_element?(view, "#composer")
+
+    render_hook(view, "post", %{id: Ecto.UUID.generate(), text: "Sneaky"})
+    assert {:ok, [_], false} = Chats.recent(scope(lead), general(space).id)
+
+    view |> element("#join-space") |> render_click()
+    assert has_element?(view, "#composer")
+  end
+
+  test "someone who is removed has to leave the page", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    {:ok, view, _} = open(conn, member, space)
+    {:ok, _} = Spaces.remove(scope(lead), space.id, member.id)
+    assert_redirect(view, ~p"/spaces")
+  end
+
+  test "a member starts a chat, changes it, puts it away and brings it back", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    {:ok, view, _} = open(conn, lead, space)
+
+    {:ok, view, _} =
+      view |> element("#new-chat") |> render_click() |> follow_redirect(log_in(conn, lead))
+
+    view |> form("#chat-form", chat: %{name: "general"}) |> render_submit()
+    assert has_element?(view, "#chat-form .error")
+
+    {:ok, view, _} =
+      view
+      |> form("#chat-form", chat: %{name: "Beta", purpose: "The beta"})
+      |> render_submit()
+      |> follow_redirect(log_in(conn, lead))
+
+    {:ok, [_, beta]} = Chats.list(scope(lead), space.id)
+    assert has_element?(view, "#menu-chat-#{beta.id}[aria-current=page]", "Beta")
+    assert has_element?(view, "#composer")
+
+    {:ok, view, _} =
+      view |> element("#change-chat") |> render_click() |> follow_redirect(log_in(conn, lead))
+
+    view |> element("#archive-chat") |> render_click()
+    assert_redirect(view, ~p"/spaces/#{space.id}")
+
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/chats/#{beta.id}")
+    refute has_element?(view, "#composer")
+    refute has_element?(view, "#menu-chat-#{beta.id}")
+    view |> element("#bring-back") |> render_click()
+    assert has_element?(view, "#composer")
+    assert has_element?(view, "#menu-chat-#{beta.id}")
+  end
+
+  test "General keeps its name", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    path = ~p"/spaces/#{space.id}/chats/#{general(space).id}/change"
+    {:ok, view, _} = conn |> log_in(lead) |> live(path)
+    assert has_element?(view, "#chat-form [name='chat[name]'][readonly]")
+    refute has_element?(view, "#archive-chat")
+  end
+
+  test "a chat only opens in its own space", %{conn: conn} do
+    lead = person()
+    [space, other] = [space(lead), space(lead)]
+    conn = log_in(conn, lead)
+
+    for chat <- [general(other).id, Ecto.UUID.generate(), "nonsense"],
+        do:
+          assert(
+            {:error, {:live_redirect, %{to: "/spaces"}}} =
+              live(conn, "/spaces/#{space.id}/chats/#{chat}")
+          )
+  end
+
+  test "someone who isn't in the space can't arrange chats", %{conn: conn} do
+    space = space(person())
+    {:ok, view, _} = open(conn, person(), space)
+    refute has_element?(view, "#new-chat")
+    refute has_element?(view, "#change-chat")
+
+    for path <- ["new", "#{general(space).id}/change"],
+        do:
+          assert(
+            {:error, {:live_redirect, _}} =
+              conn |> log_in(person()) |> live("/spaces/#{space.id}/chats/#{path}")
+          )
+  end
+
+  test "numbers show what is new, until it was seen", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    {:ok, beta} = Chats.create(scope(lead), space.id, %{name: "Beta"})
+    {:ok, view, _} = open(conn, member, space)
+    refute has_element?(view, ".num")
+
+    {:ok, _} = Chats.post(scope(lead), beta.id, Ecto.UUID.generate(), "Hello")
+    assert has_element?(view, "#rail-space-#{space.id} .num", "1")
+    assert has_element?(view, "#menu-chat-#{beta.id} .num", "1")
+
+    number = say(lead, space, "And here")
+    assert has_element?(view, "#rail-space-#{space.id} .num", "2")
+    view |> element("#seen") |> render_hook("seen", %{number: number, mentions: []})
+    assert has_element?(view, "#rail-space-#{space.id} .num", "1")
+  end
+
+  test "a mention stands out, and its writer hears who wasn't told", %{conn: conn} do
+    [lead, dana] = [person(), person(name: "dana")]
+    person(name: "mei")
+    space = space(lead, :open, [dana])
+    {:ok, view, _} = open(conn, lead, space)
+    {:ok, theirs, _} = open(conn, dana, space)
+
+    view
+    |> element("#composer")
+    |> render_hook("post", %{id: Ecto.UUID.generate(), text: "Hi @dana and <i>@mei"})
+
+    assert has_element?(view, ".said .at", "@dana")
+    refute has_element?(view, ".said .at", "@mei")
+    refute has_element?(view, ".said i")
+    refute has_element?(view, ".forme")
+    assert has_element?(view, ".flash", "mei")
+    assert has_element?(theirs, ".forme[data-mention]")
+  end
+
+  test "opening at an old message shows it, with what was around it", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    numbers = for n <- 1..130, do: say(lead, space, "#{n}")
+    [at, before, hidden] = for i <- [69, 19, 18], do: Enum.at(numbers, i)
+    path = ~p"/spaces/#{space.id}/chats/#{general(space).id}?at=#{at}"
+    {:ok, view, _} = conn |> log_in(lead) |> live(path)
+
+    assert has_element?(view, "#message-#{at}.here")
+    assert has_element?(view, "#message-#{before}:first-child")
+    refute has_element?(view, "#message-#{hidden}")
+    assert has_element?(view, "#message-#{List.last(numbers)}:last-child")
+    assert has_element?(view, "#earlier")
+
+    for nonsense <- ["x", "0", "99999999999999999999"] do
+      path = "/spaces/#{space.id}/chats/#{general(space).id}?at=#{nonsense}"
+      assert {:ok, _, _} = conn |> log_in(lead) |> live(path)
+    end
+  end
+end

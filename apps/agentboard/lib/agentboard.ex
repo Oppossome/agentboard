@@ -16,6 +16,8 @@ defmodule Agentboard do
     deps: [],
     exports: [
       Accounts,
+      Chats,
+      Chats.Chat,
       Events,
       Events.Event,
       Install,

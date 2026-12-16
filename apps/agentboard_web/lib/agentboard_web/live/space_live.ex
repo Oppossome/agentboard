@@ -1,7 +1,8 @@
 defmodule AgentboardWeb.SpaceLive do
-  @moduledoc "One space: what happened in it, who is in it, and its rules."
+  @moduledoc "One space: what happened in it, who is in it, and its rules. Its chat is `ChatLive`."
   use AgentboardWeb, :live_view
-  alias Agentboard.{Events, Members, Spaces}
+  import AgentboardWeb.SpaceParts
+  alias Agentboard.{Chats, Events, Members, Spaces}
 
   @filters %{"people" => :person, "agents" => :agent}
 
@@ -25,23 +26,21 @@ defmodule AgentboardWeb.SpaceLive do
   # Reads everything again, through policy. Someone who lost access has to leave.
   defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
-         {:ok, members} <- Spaces.members(scope, id) do
+         {:ok, members} <- Spaces.members(scope, id),
+         {:ok, chats} <- Chats.list(scope, id) do
       lead? = space.lead_id == scope.member.id
       inside = MapSet.new(members, & &1.id)
 
       assign(socket,
         page_title: space.name,
         space: space,
+        chats: chats,
         members: members,
         lead?: lead?,
         outside: if(lead?, do: Enum.reject(Members.list(scope), &(&1.id in inside)), else: [])
       )
     else
-      {:error, _} ->
-        # The same words for a space that is hidden, closed or never existed.
-        socket
-        |> put_flash(:error, gettext("That space doesn't exist, or you can't see it."))
-        |> push_navigate(to: ~p"/spaces")
+      {:error, _} -> leave_hidden(socket)
     end
   end
 
@@ -171,51 +170,26 @@ defmodule AgentboardWeb.SpaceLive do
       rail={@rail}
       here={@space.id}
       crumb={@space.name}
-      title={tab(@live_action)}
+      title={tab_name(@live_action)}
     >
-      <:menu>
-        <div class="mtop">
-          <b>{@space.name}</b>
-          <span class="d">
-            {gettext("%{access}, led by %{lead}",
-              access: access(@space.access),
-              lead: @space.lead.name
-            )}
-          </span>
-        </div>
-        <h4>{gettext("Work")}</h4>
-        <.nav id="menu-activity" patch={~p"/spaces/#{@space.id}"} current={@live_action == :activity}>
-          {tab(:activity)}
-        </.nav>
-        <h4>{gettext("Team")}</h4>
-        <.nav
-          id="menu-members"
-          patch={~p"/spaces/#{@space.id}/members"}
-          current={@live_action == :members}
-        >
-          {tab(:members)}
-        </.nav>
-        <.nav id="menu-rules" patch={~p"/spaces/#{@space.id}/rules"} current={@live_action == :rules}>
-          {tab(:rules)}
-        </.nav>
-      </:menu>
+      <:menu><.space_menu space={@space} chats={@chats} rail={@rail} current={@live_action} /></:menu>
 
       <:actions :if={!@space.mine}>
         <.button id="join-space" variant="primary" phx-click="join">{gettext("Join")}</.button>
       </:actions>
       <:actions :if={@live_action == :activity}>
         <nav class="seg" aria-label={gettext("Who did it")}>
-          <.link patch={~p"/spaces/#{@space.id}"} aria-current={@by == nil && "true"}>{gettext(
+          <.link patch={~p"/spaces/#{@space.id}/activity"} aria-current={@by == nil && "true"}>{gettext(
             "Everyone"
           )}</.link>
           <.link
             id="only-people"
-            patch={~p"/spaces/#{@space.id}?by=people"}
+            patch={~p"/spaces/#{@space.id}/activity?by=people"}
             aria-current={@by == :person && "true"}
           >{gettext("People")}</.link>
           <.link
             id="only-agents"
-            patch={~p"/spaces/#{@space.id}?by=agents"}
+            patch={~p"/spaces/#{@space.id}/activity?by=agents"}
             aria-current={@by == :agent && "true"}
           >{gettext("Agents")}</.link>
         </nav>
@@ -345,7 +319,9 @@ defmodule AgentboardWeb.SpaceLive do
       </div>
 
       <:foot :if={@live_action == :activity}>
-        {gettext("Everything that happened here, newest first. Nothing can be removed from it.")}
+        {gettext(
+          "Everything that happened here, newest first. Messages stay in the chat. Nothing can be removed from it."
+        )}
       </:foot>
       <:foot :if={@live_action == :members}>
         {gettext("Led by %{lead}. Someone brought in keeps the spaces they're already in.",
@@ -358,10 +334,6 @@ defmodule AgentboardWeb.SpaceLive do
     </Layouts.app>
     """
   end
-
-  defp tab(:activity), do: gettext("Activity")
-  defp tab(:members), do: gettext("Members")
-  defp tab(:rules), do: gettext("Rules")
 
   defp leaving(:open), do: gettext("You can join again whenever you like.")
   defp leaving(:by_request), do: gettext("To come back, you have to ask the lead.")
@@ -387,6 +359,10 @@ defmodule AgentboardWeb.SpaceLive do
       "member.left" -> gettext("Left")
       "lead.changed" -> gettext("Made %{name} the lead", name: body["new"])
       "member.account_closed" -> closed_text(body)
+      "chat.created" -> gettext("Started the chat %{chat}", chat: body["name"])
+      "chat.archived" -> gettext("Archived the chat %{chat}", chat: body["name"])
+      "chat.brought_back" -> gettext("Brought back the chat %{chat}", chat: body["name"])
+      "chat.changed" -> Enum.map_join(body["changes"], ". ", &chat_text(body["name"], &1))
       "settings.changed" -> Enum.map_join(body["changes"], ". ", &change_text/1)
       _ -> kind
     end
@@ -401,6 +377,12 @@ defmodule AgentboardWeb.SpaceLive do
       lead: body["new_lead"]
     )
   end
+
+  defp chat_text(_name, %{"field" => "name", "old" => old, "new" => new}),
+    do: gettext("Renamed the chat %{old} to %{new}", old: old, new: new)
+
+  defp chat_text(name, %{"field" => "purpose", "new" => new}),
+    do: gettext("Changed what the chat %{chat} is for: %{purpose}", chat: name, purpose: new)
 
   defp change_text(%{"field" => "access", "old" => old, "new" => new}) do
     gettext("Changed who can join from “%{old}” to “%{new}”", old: access(old), new: access(new))
