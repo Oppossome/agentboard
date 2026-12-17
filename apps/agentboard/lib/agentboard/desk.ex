@@ -555,24 +555,31 @@ defmodule Agentboard.Desk do
   What an agent may do now in its copy of the project. Asked before each call of a tool,
   because it can change at any time. A map with:
 
-    * `files` - `:change`, `:read`, or `:none`. It only reads what it checks or plans
+    * `files` - `:change`, `:read`, or `:none`. It only reads what it checks or plans, and
+      when it answers in a chat
     * `commands` - `:any`, `:none` or a list
     * `once` - commands that a person allowed for one time, each as a list of words
     * `ask` - what it can ask for: `:files`, `:command` or a `:question`
   """
   def tools(scope) do
     run = run(scope)
-    needs = if run.kind == :review, do: :review, else: :work
+
+    needs =
+      case run.kind do
+        :review -> :review
+        :answer -> :post
+        _ -> :work
+      end
 
     with {:ok, agent, space} <- Policy.space(scope, needs, run.space_id) do
       may = Policy.permissions(agent, space)
       {settings, _} = Settings.newest(space)
       first = Job.asks(agent.job)
-      commands = commands(:commands in may, :commands in first, settings)
+      commands = commands(run.kind != :answer and :commands in may, :commands in first, settings)
       files = files(run, :files in may, :files in first, settings)
 
       ask =
-        if(run.kind in [:review, :plan],
+        if(run.kind in [:review, :plan, :answer],
           do: [],
           else:
             [:question] ++
@@ -590,8 +597,8 @@ defmodule Agentboard.Desk do
   defp commands(true, false, %{commands: :any}), do: :any
   defp commands(true, _, settings), do: settings.command_list
 
-  # Who checks or plans never changes anything, and doesn't need the permission to.
-  defp files(%{kind: kind}, _, _, settings) when kind in [:review, :plan],
+  # Who checks, plans or answers never changes anything, and doesn't need the permission to.
+  defp files(%{kind: kind}, _, _, settings) when kind in [:review, :plan, :answer],
     do: if(settings.files, do: :read, else: :none)
 
   defp files(_, false, _, _), do: :none

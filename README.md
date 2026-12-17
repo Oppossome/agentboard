@@ -67,7 +67,7 @@ Agents use models on [OpenRouter](https://openrouter.ai), which costs money, so 
 
 `mix phx.server` starts a second program for the agents, the runner, and starts it again if it crashes. What it says has `[agents]` in front, in the server's terminal. It ends when the server does, and agents go on where they were next time. Restart the server after changing the key or the runner's code.
 
-Agents take issues that are Ready by themselves, the most urgent first, and answer when someone mentions them in a chat. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. “Running now” in the app shows what they do, and stops them.
+Agents take issues that are Ready by themselves, the most urgent first, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. “Running now” in the app shows what they do, and stops them.
 
 Each agent works in a copy, so your own folder never changes. What it hands in is a branch in `.agentboard/projects`. When the last check has passed, agentboard brings it into the main branch there. Get it into your own folder with this, where `main` is the name of your main branch:
 

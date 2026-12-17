@@ -359,6 +359,51 @@ defmodule AgentboardRunner.RunnerTest do
     assert %{actor: %{name: "ada"}, body: %{"text" => "Good, thanks."}} = List.last(messages)
   end
 
+  test "an agent reads the project to answer, and changes nothing", c do
+    {:ok, _} = Chats.post(c.sam, general(c.space).id, Ecto.UUID.generate(), "@ada does it add?")
+    names = fn request -> Enum.map(request["tools"], & &1["function"]["name"]) end
+
+    script([
+      fn request ->
+        for tool <- ~w(list_files read_file search propose_issues),
+            do: assert(tool in names.(request))
+
+        for tool <- ~w(write_file edit_file run ask hand_in tick),
+            do: refute(tool in names.(request))
+
+        uses([{"read_file", %{path: "add.sh"}}, {"write_file", %{path: "add.sh", text: "x"}}])
+      end,
+      fn request ->
+        assert ["echo $(($1 - $2))" <> _, "You aren't allowed" <> _] = results(request)
+        says("No, add.sh subtracts.")
+      end
+    ])
+
+    assert %{kind: :answer, state: :finished} = work(c)
+    {:ok, messages, _} = Chats.recent(c.sam, general(c.space).id)
+    assert List.last(messages).body["text"] == "No, add.sh subtracts."
+    assert Enum.any?(log(c), &(&1.kind == :read))
+    # Its copy is gone, and the project is the same.
+    assert [] = Project.reviews(c.home)
+    assert git(c, ~w(show HEAD:add.sh)) == "echo $(($1 - $2))"
+  end
+
+  test "an agent doesn't read the project where agents may not touch files", c do
+    {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{files: false})
+    {:ok, _} = Chats.post(c.sam, general(c.space).id, Ecto.UUID.generate(), "@ada does it add?")
+
+    script([
+      fn request ->
+        assert Enum.map(request["tools"], & &1["function"]["name"]) == ["propose_issues"]
+        assert hd(request["messages"])["content"] =~ "you can't look anything up"
+        says("I can't look.")
+      end
+    ])
+
+    assert %{kind: :answer, state: :finished} = work(c)
+    assert [] = Project.reviews(c.home)
+  end
+
   ## Stopping
 
   defp number, do: "87654" <> String.pad_leading("#{System.unique_integer([:positive])}", 4, "0")

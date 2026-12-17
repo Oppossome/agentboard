@@ -149,8 +149,10 @@ defmodule AgentboardRunner.PlanTest do
 
   test "someone who never says anything in the chat gives up", c do
     {:ok, _} = Chats.post(c.sam, general(c.space).id, Ecto.UUID.generate(), "@ada write it down")
-    script(List.duplicate(uses({"propose_issues", %{}}), 10))
+    script(List.duplicate(uses({"propose_issues", %{}}), 30))
     assert %{state: :failed} = work(c)
-    assert length(FakeModel.asked()) == 5
+    # More often where it can read the project.
+    assert length(FakeModel.asked()) == 20
+    assert List.last(FakeModel.asked())["messages"] |> List.last() |> Map.get("content") =~ "now"
   end
 end

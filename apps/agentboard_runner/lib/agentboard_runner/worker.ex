@@ -9,17 +9,20 @@ defmodule AgentboardRunner.Worker do
   alias Agentboard.Desk
   alias AgentboardRunner.{Model, Project, Tools}
 
-  @most_requests 200
   @most_tries 5
   @longest_answer 16_000
   @most_silence 3
-  # How often it can correct what it proposes in a chat.
+  # How often it can ask the model when it answers in a chat, with and without the project.
+  @most_reads 20
   @most_drafts 5
   # In bytes. After that, what older tools returned is left out.
   @long 300_000
   @keep 12
 
-  @doc "Does a run. `box` is `nil` without a sandbox, and then it can only answer."
+  @doc """
+  Does a run. `box` is `nil` without a sandbox, and then it can only answer, without
+  reading the project.
+  """
   def run(%{kind: kind}, scope, home, box) when kind in [:tests, :merge] do
     # It may have moved before this began.
     with {:ok, task} <- Desk.brief_task(scope), do: task(task, scope, home, box)
@@ -100,35 +103,81 @@ defmodule AgentboardRunner.Worker do
 
   ## An answer
 
+  # In a copy that is thrown away, if it may read the project. Otherwise it only talks.
   defp answer(c) do
+    c = %{c | copy: answer_copy(c)}
+
     told =
       Map.take(c.brief, [:chat, :purpose, :messages, :has, :open_issues, :workers, :proposed])
 
     proposing = if c.brief.can_propose, do: " " <> proposing(), else: ""
 
     answer(c, nil, [
-      %{role: "system", content: who(c.brief) <> "\n\n" <> answering() <> proposing},
+      %{role: "system", content: who(c.brief) <> "\n\n" <> answering(c.copy) <> proposing},
       %{role: "user", content: quoted(told)}
     ])
+  after
+    if c.box, do: Project.delete(c.box, c.home, c.scope.run_id)
   end
 
-  # With what it proposes, it still has to say something.
-  defp answer(c, draft, messages) do
-    tools = if c.brief.can_propose, do: Tools.to_propose(), else: []
+  defp answer_copy(%{box: nil}), do: nil
 
-    with {:ok, %{message: message}, c} <- ask(c, messages, tools) do
+  defp answer_copy(c) do
+    with {:ok, %{files: :read}} <- Desk.tools(c.scope),
+         {:ok, copy} <- Project.look(c.box, c.home, c.brief.prefix, c.scope.run_id) do
+      copy
+    else
+      _ -> nil
+    end
+  end
+
+  # With what it proposes, it still has to say something. The last time it's told so. It
+  # still gets the tools, because some providers refuse a history of tools without them.
+  defp answer(c, draft, messages) do
+    most = if c.copy, do: @most_reads, else: @most_drafts
+    last? = c.requests + 1 >= most
+    now = [%{role: "user", content: "Write your answer now, without tools."}]
+
+    with {:ok, may} <- Tools.may(c),
+         tools = answer_tools(c, may),
+         asked = if(last?, do: messages ++ now, else: messages),
+         {:ok, %{message: message}, c} <- ask(c, shorten(asked), tools) do
       think(c, message)
 
       case {message["tool_calls"], text(message)} do
-        {[_ | _] = calls, _} when tools != [] and c.requests < @most_drafts ->
-          {results, draft} = Enum.map_reduce(calls, draft, &draft(c, &1, &2))
-          answer(c, draft, messages ++ [message | results])
+        {[_ | _] = calls, _} when tools != [] and not last? ->
+          case answer_tools(c, calls, draft, []) do
+            {:ok, results, draft} -> answer(c, draft, messages ++ [message | results])
+            :end -> :ok
+          end
 
         {_, ""} ->
           Desk.give_up(c.scope, :failed, "The model said nothing.")
 
         {_, text} ->
           send_answer(c, text, draft)
+      end
+    else
+      # Its run ended, or it can't answer here any more.
+      {:error, _} -> :ok
+      # It gave up, and said why.
+      other -> other
+    end
+  end
+
+  defp answer_tools(c, may),
+    do: Tools.list(may) ++ if(c.brief.can_propose, do: Tools.to_propose(), else: [])
+
+  defp answer_tools(_c, [], draft, done), do: {:ok, Enum.reverse(done), draft}
+
+  defp answer_tools(c, [call | rest], draft, done) do
+    if get_in(call, ["function", "name"]) == "propose_issues" do
+      {result, draft} = draft(c, call, draft)
+      answer_tools(c, rest, draft, [result | done])
+    else
+      case use_tools([call], c, []) do
+        :end -> :end
+        [result] -> answer_tools(c, rest, draft, [result | done])
       end
     end
   end
@@ -230,9 +279,6 @@ defmodule AgentboardRunner.Worker do
   after
     Project.delete(c.box, c.home, c.scope.run_id)
   end
-
-  defp loop(%{requests: n} = c, _) when n >= @most_requests,
-    do: Desk.give_up(c.scope, :failed, "It didn't finish after #{n} requests.")
 
   defp loop(c, messages) do
     with {:ok, may} <- Tools.may(c) do
@@ -417,9 +463,17 @@ defmodule AgentboardRunner.Worker do
     """
   end
 
-  defp answering do
+  defp answering(nil) do
     """
     Someone mentioned you in a chat. Write the answer to the last message that mentions you, and nothing around it. Keep it short and plain. Right now you can only write: you can't look anything up, change files or promise work. If that's needed, say they can give you an issue on the board. Say so if you don't know something.\
+    """
+  end
+
+  defp answering(_copy) do
+    """
+    Someone mentioned you in a chat. Write the answer to the last message that mentions you, and nothing around it. Keep it short and plain.
+
+    You can read the project with list_files, read_file and search. Do that when the question is about the code, and look before you say how something works. Name the files you mean. You can't change files, run commands or promise work. If that's needed, say they can give you an issue on the board. Say so if you don't know something, also after looking.\
     """
   end
 
