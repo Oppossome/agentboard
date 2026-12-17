@@ -44,6 +44,7 @@ defmodule AgentboardRunner.Keeper do
   def handle_info(:say, state) do
     Process.send_after(self(), :say, @say)
     say(state)
+    tidy(state)
     {:noreply, state}
   end
 
@@ -89,6 +90,19 @@ defmodule AgentboardRunner.Keeper do
 
   defp say(state),
     do: careful(fn -> Desk.seen(state.name, Project.prefixes(state.home), state.box != nil) end)
+
+  # A worker that was killed left its copy for a review behind.
+  defp tidy(%{box: nil}), do: :ok
+
+  defp tidy(state) do
+    careful(fn ->
+      for id <- Project.reviews(state.home), not Desk.running?(id) do
+        Task.Supervisor.start_child(AgentboardRunner.Workers, fn ->
+          Project.delete(state.box, state.home, id)
+        end)
+      end
+    end)
+  end
 
   defp look(state), do: state |> stop_ended() |> start_next()
 

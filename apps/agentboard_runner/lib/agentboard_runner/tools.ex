@@ -13,12 +13,24 @@ defmodule AgentboardRunner.Tools do
   @largest 1_000_000
   @quick 60_000
 
-  @files ~w(list_files read_file search write_file edit_file)
+  @reads ~w(list_files read_file search)
+  @writes ~w(write_file edit_file)
+  # Whoever checks work ends with one of these, and whoever does it with one of those.
+  @checks ~w(show_changes approve send_back pass_on)
+  @works ~w(write_message hand_in give_back)
+  @asks %{
+    "ask" => :question,
+    "ask_for_command" => :command,
+    "ask_to_change_files" => :files
+  }
 
   @doc "What is allowed now. Without a copy of the project there's nothing to change or run."
   def may(c) do
-    with {:ok, may} <- Desk.tools(c.scope),
-         do: {:ok, if(c.copy, do: may, else: %{files: false, commands: :none})}
+    with {:ok, may} <- Desk.tools(c.scope) do
+      may = Map.put(may, :kind, c.kind)
+      nothing = %{files: :none, commands: :none, once: [], ask: may.ask -- [:files, :command]}
+      {:ok, if(c.copy, do: may, else: Map.merge(may, nothing))}
+    end
   end
 
   @doc "The tools that are allowed, the way a model wants them."
@@ -26,7 +38,7 @@ defmodule AgentboardRunner.Tools do
     for {name, about, needed, others} <- all(), allowed?(name, may) do
       properties =
         Map.new(needed ++ others, fn {key, type, text} ->
-          {key, %{type: type, description: text}}
+          {key, Map.put(type(type), :description, text)}
         end)
 
       %{
@@ -44,6 +56,9 @@ defmodule AgentboardRunner.Tools do
       }
     end
   end
+
+  defp type("list"), do: %{type: "array", items: %{type: "string"}}
+  defp type(type), do: %{type: type}
 
   defp all do
     path = {"path", "string", "From the top of the project, such as lib/a.ex"}
@@ -74,24 +89,60 @@ defmodule AgentboardRunner.Tools do
        [{"summary", "string", "What you changed, why, and how you checked it"}], []},
       {"give_back",
        "Gives the issue back if you can't finish it, so someone else can take it. Your work on it ends with this.",
-       [{"reason", "string", "What you tried, and what is missing"}], []}
+       [{"reason", "string", "What you tried, and what is missing"}], []},
+      {"ask",
+       "Asks a person something you can't decide or find out yourself. Your work stops here and goes on after the answer, so only ask what matters.",
+       [
+         {"question", "string", "One short question"},
+         {"why", "string", "What they need to know to answer it"},
+         {"options", "list",
+          "Up to 6 answers to pick from, the one you recommend first. If nobody answers for hours, that one can count"}
+       ], []},
+      {"ask_for_command",
+       "Asks a person whether you may run a command that isn't allowed. Your work stops here and goes on after the answer.",
+       [
+         {"command", "string", "Exactly what you want to run"},
+         {"why", "string", "What you need it for"}
+       ], []},
+      {"ask_to_change_files",
+       "Asks a person whether you may change files for this issue. Look at the project first. Your work stops here and goes on after the answer.",
+       [{"plan", "string", "What you want to change, and why"}], []},
+      {"show_changes", "Shows what was changed, compared with the project before.", [],
+       [{"path", "string", "Only in this file or folder"}]},
+      {"approve",
+       "Says that the work is good as it is. Only for exactly this commit. Your review ends with this.",
+       [{"summary", "string", "What you looked at and ran, and what you couldn't check"}], []},
+      {"send_back", "Sends the work back to whoever did it. Your review ends with this.",
+       [
+         {"problems", "list",
+          "Each problem, where it is and what's wrong. All of them, not only the first"}
+       ], []},
+      {"pass_on", "Lets a person check it, if you can't. Your review ends with this.",
+       [{"reason", "string", "Why you can't"}], []}
     ]
   end
 
-  defp commands("run", %{commands: list}) when is_list(list),
-    do: " Only these are allowed, exactly like this: " <> Enum.join(list, "; ")
+  defp commands("run", %{commands: list} = may) when is_list(list) do
+    once = Enum.map(may.once, &Enum.join(&1, " "))
+    " Only these are allowed, exactly like this: " <> Enum.join(list ++ once, "; ")
+  end
 
   defp commands(_, _), do: ""
 
-  defp allowed?(name, may) when name in @files, do: may.files
-  defp allowed?("run", may), do: may.commands not in [:none, []]
-  defp allowed?(_, _), do: true
+  defp allowed?(name, may) when name in @reads, do: may.files in [:read, :change]
+  defp allowed?(name, may) when name in @writes, do: may.files == :change
+  defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
+  defp allowed?("show_changes", may), do: may.kind == :review and may.files == :read
+  defp allowed?(name, may) when name in @checks, do: may.kind == :review
+  defp allowed?(name, may) when name in @works, do: may.kind == :work
+  defp allowed?(name, may), do: @asks[name] in may.ask
 
   @doc """
   Does what the model asked for. Returns `{:ok, text}` for it to read, also when something
   went wrong, or `:end` when its run has ended.
 
-  `c` has the `scope` of the run, its `box`, `home` and `copy`, and the `brief`.
+  `c` has the `scope` of the run and its `kind`, its `box`, `home` and `copy`, and the
+  `brief`. For a review also the `base` that the copy is compared with.
   """
   def call(c, name, args) do
     with {:ok, may} <- may(c),
@@ -124,6 +175,7 @@ defmodule AgentboardRunner.Tools do
 
   # No program takes a zero byte in its arguments.
   defp type?(value, "string"), do: is_binary(value) and not String.contains?(value, <<0>>)
+  defp type?(value, "list"), do: is_list(value) and Enum.all?(value, &type?(&1, "string"))
   defp type?(value, "integer"), do: is_integer(value) and value in 1..1_000_000_000
 
   ## Files
@@ -180,7 +232,7 @@ defmodule AgentboardRunner.Tools do
   end
 
   defp do_call("run", %{"command" => command}, c, may) do
-    case words(command, may.commands) do
+    case words(c, command, may) do
       {:ok, words} ->
         result = Sandbox.run(c.box, c.copy, words)
         {:ok, text} = answer(result, "It printed nothing.")
@@ -189,9 +241,71 @@ defmodule AgentboardRunner.Tools do
 
       :error ->
         Desk.step(c.scope, :ran, command, "Not allowed.")
-        {:ok, "This command isn't allowed here. Allowed: " <> Enum.join(may.commands, "; ")}
+        more = if :command in may.ask, do: " You can ask with ask_for_command.", else: ""
+        {:ok, "This command isn't allowed here." <> commands("run", may) <> "." <> more}
     end
   end
+
+  ## Asking
+
+  defp do_call("ask", args, c, _) do
+    ask(c, %{
+      kind: :question,
+      text: args["question"],
+      why: args["why"],
+      options: args["options"]
+    })
+  end
+
+  defp do_call("ask_for_command", %{"command" => command, "why" => why}, c, may) do
+    words = split(command)
+
+    cond do
+      words == :error or words == [] ->
+        {:ok, "That isn't a whole command."}
+
+      Desk.allowed?(may.commands, words) or words in may.once ->
+        {:ok, "You may run that already."}
+
+      true ->
+        text = "May I run a command that isn't on the list?"
+        ask(c, %{kind: :command, text: text, why: why, words: words})
+    end
+  end
+
+  defp do_call("ask_to_change_files", %{"plan" => plan}, c, _),
+    do: ask(c, %{kind: :files, text: "May I change files for this issue?", why: plan})
+
+  ## A review
+
+  defp do_call("show_changes", args, c, _) do
+    Desk.step(
+      c.scope,
+      :read,
+      "Looked at the changes" <> if(args["path"], do: " in #{args["path"]}", else: "")
+    )
+
+    diff = ~w(git diff --no-color --no-ext-diff --no-textconv)
+    within = [c.base, "HEAD", "--"] ++ within(args)
+
+    with {:ok, 0, list} <- quick(c, diff ++ ["--stat"] ++ within),
+         {:ok, 0, changes} <- quick(c, diff ++ within) do
+      {:ok, if(list == "", do: "Nothing changed there.", else: list <> "\n" <> changes)}
+    else
+      failed -> answer(failed, "")
+    end
+  end
+
+  defp do_call("approve", %{"summary" => summary}, c, _),
+    do: review(c, Desk.reviewed(c.scope, {:passed, summary}), "Approved it", summary)
+
+  defp do_call("send_back", %{"problems" => problems}, c, _) do
+    text = Enum.map_join(problems, "\n", &("- " <> &1))
+    review(c, Desk.reviewed(c.scope, {:failed, problems}), "Sent it back", text)
+  end
+
+  defp do_call("pass_on", %{"reason" => reason}, c, _),
+    do: review(c, Desk.pass_on(c.scope, reason), "Left it to a person", reason)
 
   ## The issue
 
@@ -236,8 +350,27 @@ defmodule AgentboardRunner.Tools do
     end
   end
 
+  # Whoever was asked has to look at the same commit, so `Agentboard.Desk` may refuse it.
+  defp review(c, {:ok, _}, text, details) do
+    Desk.step(c.scope, :did, text, details)
+    :end
+  end
+
+  defp review(c, refused, _, _), do: refused(c, refused)
+
+  defp ask(c, question) do
+    case Desk.ask(c.scope, question) do
+      {:ok, _} ->
+        Desk.step(c.scope, :did, "Asked: " <> question.text, question.why)
+        :end
+
+      other ->
+        refused(c, other)
+    end
+  end
+
   # What commands left behind doesn't count for someone who can't change files.
-  defp change(_, %{files: false}, _, _, _, _), do: {:ok, nil}
+  defp change(_, %{files: files}, _, _, _, _) when files != :change, do: {:ok, nil}
 
   defp change(c, _, issue, prefix, agent, message),
     do: Project.hand_in(c.box, c.home, issue, prefix, agent, message)
@@ -247,6 +380,9 @@ defmodule AgentboardRunner.Tools do
   end
 
   defp why(:forbidden), do: "you aren't allowed to."
+  defp why(:invalid), do: "something is empty, too long or too much."
+  defp why(:no_problems), do: "list what is wrong."
+  defp why(:moved), do: "the issue moved in the meantime."
 
   defp why(%Ecto.Changeset{errors: errors}),
     do: Enum.map_join(errors, ", ", fn {_, {t, _}} -> t end)
@@ -256,11 +392,19 @@ defmodule AgentboardRunner.Tools do
   ## Helpers
 
   # With a list of commands there is no shell, which could run something else as well.
-  defp words(command, :any), do: {:ok, ["sh", "-c", command]}
+  defp words(_, command, %{commands: :any}), do: {:ok, ["sh", "-c", command]}
 
-  defp words(command, list) do
-    words = OptionParser.split(command)
-    if words != [] and Desk.allowed?(list, words), do: {:ok, words}, else: :error
+  defp words(c, command, may) do
+    words = split(command)
+
+    if words not in [:error, []] and
+         (Desk.allowed?(may.commands, words) or Desk.use_once(c.scope, words)),
+       do: {:ok, words},
+       else: :error
+  end
+
+  defp split(command) do
+    OptionParser.split(command)
   rescue
     # A quote without its end.
     _ -> :error

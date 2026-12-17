@@ -29,6 +29,21 @@ defmodule AgentboardWeb.WorkflowLiveTest do
     assert %{pass: "final"} = Workflow.stage(flow(c), "review")
   end
 
+  test "tests can run first, or be enough", %{view: view} = c do
+    tests? = fn -> Workflow.stage(flow(c), "review").tests end
+    assert tests?.()
+    view |> form("#set-tests", on: "false") |> render_change()
+    refute tests?.()
+
+    # The usual workflow has a chore for which they are enough.
+    row = "#automation-3"
+    assert has_element?(view, row, "only run the tests")
+    assert has_element?(view, row, "Does nothing until the rules say")
+
+    {:ok, _} = Agentboard.Spaces.change_settings(scope(c.sam), c.space.id, %{tests: "mix test"})
+    refute has_element?(view, row, "Does nothing until the rules say")
+  end
+
   test "a change that could leave an issue stuck is refused, with why", %{view: view} = c do
     before = flow(c)
     view |> element("#move-right") |> render_click()

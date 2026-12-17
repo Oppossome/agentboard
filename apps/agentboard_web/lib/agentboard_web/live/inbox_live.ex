@@ -1,11 +1,15 @@
 defmodule AgentboardWeb.InboxLive do
   @moduledoc """
-  What needs you, from all your spaces: issues to decide about, who asks to join, what
+  What needs you, from all your spaces: what agents ask, issues to decide about, who asks to join, what
   happened to your issues and who mentions you. What is here comes with the rail, see
   `AgentboardWeb.Auth`.
   """
   use AgentboardWeb, :live_view
+  import AgentboardWeb.QuestionParts, only: [asks: 1]
   alias Agentboard.{Issues, Spaces}
+
+  # Each part of the menu, with what it shows.
+  @parts ~w(all decisions reviews mentions)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -14,7 +18,10 @@ defmodule AgentboardWeb.InboxLive do
 
   # The menu links to this page, so the address can change without a new page.
   @impl true
-  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+  def handle_params(params, _uri, socket) do
+    part = if params["show"] in @parts, do: params["show"], else: "all"
+    {:noreply, assign(socket, :part, part)}
+  end
 
   @impl true
   def handle_event("let-in", %{"space" => space_id, "member" => member_id}, socket) do
@@ -39,7 +46,19 @@ defmodule AgentboardWeb.InboxLive do
   def render(assigns) do
     inbox = assigns.rail.inbox
     count = inbox |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
-    assigns = assigns |> assign(inbox) |> assign(:count, count)
+
+    parts =
+      for part <- @parts do
+        shown = only(inbox, part)
+        {part, shown |> Map.values() |> Enum.map(&length/1) |> Enum.sum()}
+      end
+
+    shown = only(inbox, assigns.part)
+
+    assigns =
+      assigns
+      |> assign(shown)
+      |> assign(parts: parts, count: count, empty?: Enum.all?(shown, &(elem(&1, 1) == [])))
 
     ~H"""
     <Layouts.app
@@ -55,13 +74,41 @@ defmodule AgentboardWeb.InboxLive do
           <span class="d">{gettext("From all your spaces")}</span>
         </div>
         <h4>{gettext("Needs you")}</h4>
-        <.nav id="menu-inbox-all" patch={~p"/"} current num={@count}>
-          {gettext("All")}
+        <.nav
+          :for={{part, n} <- @parts}
+          id={"menu-inbox-#{part}"}
+          patch={if part == "all", do: ~p"/", else: ~p"/?show=#{part}"}
+          current={part == @part}
+          num={n}
+        >
+          {part_name(part)}
         </.nav>
       </:menu>
 
-      <p :if={@count == 0} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
-      <h4 :if={@requests != [] || @reviews != []}>{gettext("Someone is waiting")}</h4>
+      <p :if={@empty?} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
+      <h4 :if={@questions != [] || @requests != [] || @reviews != []}>
+        {gettext("Someone is waiting")}
+      </h4>
+      <.link
+        :for={q <- @questions}
+        id={"question-#{q.id}"}
+        class="row"
+        navigate={~p"/spaces/#{q.space_id}/board/#{q.issue.number}"}
+      >
+        <.face member={q.member} />
+        <span>
+          <b class="one">{asks(q)}</b>
+          <span class="d">
+            {gettext("%{name} asks about %{ref} %{title} in %{space}",
+              name: q.member.name,
+              ref: q.issue.ref,
+              title: q.issue.title,
+              space: q.space.name
+            )}
+          </span>
+        </span>
+        <span class="m">{gettext("Decide")}</span>
+      </.link>
       <.link
         :for={i <- @reviews}
         id={"review-#{i.id}"}
@@ -140,6 +187,29 @@ defmodule AgentboardWeb.InboxLive do
     </Layouts.app>
     """
   end
+
+  # What of it a part of the menu shows. The rest is empty.
+  defp only(inbox, "all"), do: inbox
+
+  defp only(inbox, part) do
+    Map.new(inbox, fn
+      {:reviews, list} -> {:reviews, Enum.filter(list, &(review_part(&1) == part))}
+      {key, list} -> {key, if(part(key) == part, do: list, else: [])}
+    end)
+  end
+
+  defp part(:questions), do: "decisions"
+  defp part(:requests), do: "reviews"
+  defp part(_), do: "mentions"
+
+  defp review_part(%{waiting: :stuck}), do: "decisions"
+  defp review_part(%{reviewer_id: nil}), do: "decisions"
+  defp review_part(_), do: "reviews"
+
+  defp part_name("all"), do: gettext("All")
+  defp part_name("decisions"), do: gettext("Decisions")
+  defp part_name("reviews"), do: gettext("To review")
+  defp part_name("mentions"), do: gettext("Mentions")
 
   defp notice(%{kind: "given", body: body, issue: issue}),
     do: gettext("%{name} gave it to you in %{space}", name: body["by"], space: issue.space.name)

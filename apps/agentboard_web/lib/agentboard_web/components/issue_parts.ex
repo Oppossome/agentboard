@@ -7,6 +7,7 @@ defmodule AgentboardWeb.IssueParts do
   attr :type, :atom, required: true, doc: "the type of the stage it's in"
   attr :sent_back, :boolean, required: true
   attr :skipped, :boolean, required: true
+  attr :asking, :boolean, default: false, doc: "whether an agent waits for an answer"
   attr :open, :boolean, required: true
   attr :to, :string, required: true
 
@@ -14,22 +15,35 @@ defmodule AgentboardWeb.IssueParts do
     ~H"""
     <.link
       id={"card-#{@issue.number}"}
-      class={["card", @issue.waiting && "you"]}
+      class={["card", (needs_person?(@issue) || @asking) && "you"]}
       patch={@to}
       aria-current={@open && "true"}
     >
       <span class="top"><span>{@issue.ref}</span><span>{kind(@issue.kind)}</span></span>
       <b>{@issue.title}</b>
       <span class="end">
-        <.maybe_who member={if @issue.waiting, do: @issue.reviewer, else: holder(@issue)} />
+        <.maybe_who member={
+          if @issue.waiting in [:review, :stuck], do: @issue.reviewer, else: holder(@issue)
+        } />
         <%= cond do %>
           <% @issue.waiting == :stuck -> %>
             <span class="chip warn">{gettext("Failed too often")}</span>
+          <% @issue.waiting == :tests -> %>
+            <span class="chip">{gettext("Tests run")}</span>
+          <% @issue.waiting == :merge -> %>
+            <span class="chip ok">{gettext("Merging")}</span>
+          <% @issue.waiting && !needs_person?(@issue) -> %>
+            <span :if={@issue.version > 1} class="m">
+              {gettext("Version %{n}", n: @issue.version)}
+            </span>
+            <span class="chip">{gettext("Agent reviews")}</span>
           <% @issue.waiting -> %>
             <span :if={@issue.version > 1} class="m">
               {gettext("Version %{n}", n: @issue.version)}
             </span>
             <span class="chip warn">{gettext("Needs a person")}</span>
+          <% @asking -> %>
+            <span class="chip warn">{gettext("Needs an answer")}</span>
           <% @type == :work && @sent_back -> %>
             <span class="chip warn">{gettext("Sent back")}</span>
           <% @skipped -> %>
@@ -40,6 +54,10 @@ defmodule AgentboardWeb.IssueParts do
     </.link>
     """
   end
+
+  @doc "Whether it waits for a person, and not for an agent or the program."
+  def needs_person?(%{waiting: waiting, reviewer: reviewer}),
+    do: waiting in [:review, :stuck] and not match?(%{kind: :agent}, reviewer)
 
   def holder(%{claim: %{member: member}}), do: member
   def holder(_), do: nil
@@ -55,13 +73,14 @@ defmodule AgentboardWeb.IssueParts do
 
   attr :issue, :map, required: true
   attr :workflow, :map, required: true
+  attr :kinds, :list, required: true, doc: "what the workflow takes it for"
 
   @doc "The stages this issue goes through, and where it is."
   def track(assigns) do
     %{issue: issue, workflow: flow} = assigns
     here = Enum.find_index(flow.stages, &(&1.id == issue.stage))
     checked = MapSet.new(issue.results, & &1.stage)
-    coming = if issue.finished_at, do: [], else: coming(flow, issue)
+    coming = if issue.finished_at, do: [], else: coming(flow, issue, assigns.kinds)
 
     stages =
       for {s, i} <- Enum.with_index(flow.stages),
@@ -82,10 +101,10 @@ defmodule AgentboardWeb.IssueParts do
   end
 
   # If everything passes from here on.
-  defp coming(flow, issue) do
+  defp coming(flow, issue, kinds) do
     stage = Workflow.stage(flow, issue.stage)
     stage = if stage.type == :wait, do: Workflow.first_work(flow), else: stage
-    flow |> Workflow.path(stage, to_string(issue.kind)) |> Enum.map(& &1.id)
+    flow |> Workflow.path(stage, kinds) |> Enum.map(& &1.id)
   end
 
   attr :results, :list, required: true
@@ -96,15 +115,19 @@ defmodule AgentboardWeb.IssueParts do
       <h4>{gettext("Reviews")}</h4>
       <div :for={r <- Enum.reverse(@results)} id={"result-#{r.id}"} class="round">
         <div>
-          <.who member={r.member} />
+          <.who :if={r.member} member={r.member} />
+          <b :if={r.how == :tests}>{gettext("Tests")}</b>
+          <b :if={r.how == :merge}>{gettext("Merge")}</b>
           <span class={["chip", if(r.passed, do: "ok", else: "warn")]}>{outcome(r)}</span>
           <span class="d">
             {gettext("%{stage}, version %{n}", stage: r.stage_name, n: r.version)},
             <.time id={"result-#{r.id}-at"} at={r.inserted_at} />
+            <code :if={r.commit} title={r.commit}>{String.slice(r.commit, 0, 10)}</code>
           </span>
         </div>
         <.problems list={r.problems} />
         <p :if={r.skipped} class="said">{r.reason}</p>
+        <p :if={r.summary} class="said">{r.summary}</p>
       </div>
     </section>
     """
@@ -119,7 +142,7 @@ defmodule AgentboardWeb.IssueParts do
   def problems(assigns) do
     ~H"""
     <ul :if={@list != []}>
-      <li :for={problem <- @list}>{problem}</li>
+      <li :for={problem <- @list} class="said">{problem}</li>
     </ul>
     """
   end

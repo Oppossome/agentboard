@@ -8,7 +8,7 @@ defmodule AgentboardWeb.WorkflowLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.SpaceParts
-  alias Agentboard.{Chats, Events, Members, Spaces, Workflow, Workflows}
+  alias Agentboard.{Chats, Events, Jobs, Members, Spaces, Workflow, Workflows}
   alias Agentboard.Workflow.Automation
 
   @impl true
@@ -53,6 +53,7 @@ defmodule AgentboardWeb.WorkflowLive do
   defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
+         {:ok, {settings, _}} <- Spaces.settings(scope, id),
          {:ok, found} <- Workflows.get(scope, id) do
       members = Members.list(scope)
 
@@ -66,7 +67,8 @@ defmodule AgentboardWeb.WorkflowLive do
         required: found.required,
         may?: :change_workflow in space.may,
         owner: Enum.find(members, & &1.owner),
-        jobs: for(%{kind: :agent, job: job} when job != "" <- members, uniq: true, do: job)
+        jobs: Enum.map(Jobs.list(scope), & &1.name),
+        tests: settings.tests
       )
       |> choose()
     else
@@ -111,6 +113,9 @@ defmodule AgentboardWeb.WorkflowLive do
 
   def handle_event("set", %{"pass" => id}, socket), do: change(socket, %{pass: id})
   def handle_event("set", %{"fail" => id}, socket), do: change(socket, %{fail: id})
+
+  def handle_event("set", %{"tests" => _, "on" => on}, socket),
+    do: change(socket, %{tests: on == "true"})
 
   def handle_event("limit", %{"by" => by}, %{assigns: %{stage: %{limit: limit}}} = socket)
       when is_integer(limit) do
@@ -213,6 +218,7 @@ defmodule AgentboardWeb.WorkflowLive do
   end
 
   defp then_what("tell"), do: {:tell, nil}
+  defp then_what("tests"), do: {:tests, nil}
   defp then_what("send:" <> id), do: {:send, id}
   defp then_what(_), do: nil
 
@@ -285,7 +291,7 @@ defmodule AgentboardWeb.WorkflowLive do
 
   defp problem({:automation, _}) do
     gettext(
-      "An automation would lead the wrong way. An issue goes on when it passes, and back to a stage where someone works when it fails."
+      "An automation would lead the wrong way. An issue goes on when it passes, and back to a stage where someone works when it fails. Only tests is for when it arrives where an agent checks."
     )
   end
 
@@ -380,7 +386,7 @@ defmodule AgentboardWeb.WorkflowLive do
           field={@form[:kind]}
           type="select"
           label={gettext("When")}
-          options={for k <- ["" | Workflow.kinds()], do: {condition(k), k}}
+          options={for k <- ["" | Workflow.kinds()] ++ ["touch"], do: {condition(k), k}}
         />
         <.input
           field={@form[:when]}
@@ -397,7 +403,11 @@ defmodule AgentboardWeb.WorkflowLive do
               s <- @flow.stages,
               s.type != :wait,
               do: {gettext("send it to %{stage}", stage: s.name), "send:" <> s.id}
-            ) ++ [{gettext("tell %{name}", name: @space.lead.name), "tell"}]
+            ) ++
+              [
+                {gettext("tell %{name}", name: @space.lead.name), "tell"},
+                {gettext("only run the tests, without a reviewer"), "tests"}
+              ]
           }
         />
         <div class="acts">
@@ -406,7 +416,9 @@ defmodule AgentboardWeb.WorkflowLive do
         </div>
       </.form>
       <:foot>
-        {gettext("An issue can only be sent on when it passes, and back when it fails")}
+        {gettext(
+          "An issue can only be sent on when it passes, and back when it fails. Only tests is for when it arrives where an agent checks."
+        )}
       </:foot>
     </Layouts.app>
     """
@@ -479,6 +491,7 @@ defmodule AgentboardWeb.WorkflowLive do
           flow={@flow}
           may?={@may?}
           jobs={@jobs}
+          tests={@tests}
           here={Map.get(@counts, @stage.id, 0)}
           form={@stage_form}
         />
@@ -504,8 +517,8 @@ defmodule AgentboardWeb.WorkflowLive do
                 <span :if={Workflow.needed?(@flow, i, @required)} class="d">
                   {gettext("%{owner} requires this in every space", owner: owner(@owner))}
                 </span>
-                <span :if={!Automation.works?(a)} class="d">{gettext(
-                  "Does nothing yet. It comes with the agents that review."
+                <span :if={a.action == :tests && @tests == ""} class="d">{gettext(
+                  "Does nothing until the rules say how to run the tests"
                 )}</span>
               </span>
               <.button
@@ -569,6 +582,7 @@ defmodule AgentboardWeb.WorkflowLive do
   attr :flow, :map, required: true
   attr :may?, :boolean, required: true
   attr :jobs, :list, required: true
+  attr :tests, :string, required: true, doc: "the command that runs them"
   attr :here, :integer, required: true
   attr :form, :any, required: true
 
@@ -623,7 +637,7 @@ defmodule AgentboardWeb.WorkflowLive do
             "Never someone who worked on the issue"
           )}</span>
           <span :if={@stage.type == :check and @stage.who == :agent} class="d">{gettext(
-            "Agents can't review yet, so for now a person does it"
+            "If no agent can, a person does it"
           )}</span>
         </span>
         <.pick
@@ -633,6 +647,24 @@ defmodule AgentboardWeb.WorkflowLive do
           event="set"
           options={who_options(@stage, @jobs)}
           saved={who_value(@stage)}
+          disabled={!@may?}
+        />
+      </div>
+      <div :if={@stage.type == :check && @stage.who == :agent} class="line">
+        <span>
+          <b>{gettext("Run the tests first")}</b>
+          <span class="d">
+            {if @tests == "",
+              do: gettext("The rules don't say how to run them yet, so nothing happens"),
+              else: gettext("If they fail, it goes back without a reviewer")}
+          </span>
+        </span>
+        <.switch
+          id="set-tests"
+          event="set"
+          about={{"tests", "run"}}
+          on={@stage.tests}
+          label={gettext("Run the tests first")}
           disabled={!@may?}
         />
       </div>
@@ -804,7 +836,7 @@ defmodule AgentboardWeb.WorkflowLive do
       case a.action do
         :send -> gettext("send it to %{stage}", stage: Workflow.stage(flow, a.to).name)
         :tell -> gettext("tell %{name}", name: space.lead.name)
-        :tests -> gettext("only run the tests")
+        :tests -> gettext("only run the tests, without a reviewer")
       end
 
     gettext("When %{kind} %{event}, %{what}",

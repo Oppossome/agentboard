@@ -9,6 +9,9 @@ defmodule AgentboardRunner.FakeModel do
     Agent.start_link(fn -> %{script: script, asked: [], about: about} end, name: __MODULE__)
   end
 
+  @doc "Gives it more to say."
+  def more(script), do: Agent.update(__MODULE__, &%{&1 | script: &1.script ++ script})
+
   def cost(prices), do: Agent.update(__MODULE__, &%{&1 | about: Map.merge(&1.about, prices)})
 
   @doc "All requests so far, the first one first."

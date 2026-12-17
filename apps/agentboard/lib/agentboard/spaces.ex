@@ -429,8 +429,9 @@ defmodule Agentboard.Spaces do
                   from r in "join_requests", where: r.space_id == type(^space.id, :binary_id)
                 )
 
-            {:ok, space,
-             {actor.id, "settings.changed", %{"version" => version + 1, "changes" => changes}}}
+            body = %{"version" => version + 1, "changes" => changes}
+            changed = {actor.id, "settings.changed", body}
+            {:ok, space, [changed | Moves.settle(space, actor)]}
         end
       end
     end)

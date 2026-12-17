@@ -120,7 +120,7 @@ defmodule Agentboard.Workflows do
 
       changes ->
         Settings.insert(space, version + 1, %{old | workflow: workflow}, actor)
-        c = Moves.context(space, actor, workflow, version + 1)
+        c = Moves.context(space, actor, %{old | workflow: workflow}, version + 1)
         moved = for issue <- issues, do: elem(Moves.enter(c, issue, stage), 1)
         body = %{"version" => version + 1, "changes" => changes}
         {:ok, workflow, Enum.concat([[{actor.id, "workflow.changed", body}] | moved])}
@@ -168,7 +168,12 @@ defmodule Agentboard.Workflows do
     ])
 
     body = %{"field" => "needs_person", "old" => old, "new" => new}
-    changed = Enum.flat_map(Repo.all(from s in Space, order_by: s.id), &keep_safe(&1, owner, new))
+
+    changed =
+      Enum.flat_map(Repo.all(from s in Space, order_by: s.id), fn space ->
+        keep_safe(space, owner, new) ++ hold(space, owner)
+      end)
+
     {:ok, new, [{nil, {owner.id, "organisation.changed", body}} | changed]}
   end
 
@@ -185,5 +190,19 @@ defmodule Agentboard.Workflows do
         body = %{"version" => version + 1, "changes" => changes, "required" => required}
         [{space.id, {owner.id, "workflow.changed", body}}]
     end
+  end
+
+  # Work that only waits to be merged has passed its last check already.
+  defp hold(space, owner) do
+    c = Moves.context(space, owner)
+
+    for issue <-
+          Repo.all(
+            from [issue: i] in Moves.query(),
+              where: i.space_id == ^space.id and i.waiting == :merge,
+              order_by: i.number
+          ),
+        event <- elem(Moves.hold(c, issue), 1),
+        do: {space.id, event}
   end
 end

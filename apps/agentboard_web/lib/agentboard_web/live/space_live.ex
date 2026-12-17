@@ -27,7 +27,7 @@ defmodule AgentboardWeb.SpaceLive do
   defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, members} <- Spaces.members(scope, id),
-         {:ok, {settings, _}} <- Spaces.settings(scope, id),
+         {:ok, {settings, version}} <- Spaces.settings(scope, id),
          {:ok, roles} <- Spaces.roles(scope, id),
          {:ok, ready} <- Runs.readiness(scope, id),
          {:ok, chats} <- Chats.list(scope, id) do
@@ -39,6 +39,7 @@ defmodule AgentboardWeb.SpaceLive do
         chats: chats,
         members: members,
         settings: settings,
+        version: version,
         not_ready: not_ready(ready),
         lead?: space.lead_id == scope.member.id,
         roles: roles,
@@ -206,6 +207,20 @@ defmodule AgentboardWeb.SpaceLive do
   def handle_event("money", %{"by" => by}, %{assigns: %{settings: settings}} = socket),
     do: rules(socket, %{"money" => max(0, settings.money + if(by == "1", do: 5, else: -5))})
 
+  def handle_event("hours", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
+    hours = settings.answer_hours + if(by == "1", do: 1, else: -1)
+    rules(socket, %{"answer_hours" => hours |> max(0) |> min(168)})
+  end
+
+  def handle_event("add-word", %{"word" => word}, %{assigns: assigns} = socket) do
+    if String.trim(word) == "",
+      do: {:noreply, socket},
+      else: rules(socket, %{"touch" => assigns.settings.touch ++ [word]})
+  end
+
+  def handle_event("remove-word", %{"word" => word}, %{assigns: assigns} = socket),
+    do: rules(socket, %{"touch" => List.delete(assigns.settings.touch, word)})
+
   def handle_event("add-command", %{"command" => command}, %{assigns: assigns} = socket) do
     if String.trim(command) == "",
       do: {:noreply, socket},
@@ -255,7 +270,7 @@ defmodule AgentboardWeb.SpaceLive do
         {:noreply, socket}
 
       {:ok, events} ->
-        shown = Enum.filter(events, &(assigns.by in [nil, &1.actor.kind]))
+        shown = Enum.filter(events, &(assigns.by in [nil, &1.actor && &1.actor.kind]))
 
         socket =
           assign(socket, last: List.last(events).number, empty?: assigns.empty? and shown == [])
@@ -470,6 +485,44 @@ defmodule AgentboardWeb.SpaceLive do
                 disabled={:change_settings not in @space.may}
               />
             </div>
+            <div class="line">
+              <div>
+                <b>{gettext("Touches logins or permissions")}</b>
+                <span class="d">
+                  {gettext(
+                    "An issue does, if it changes a file with one of these in its path. The workflow can send those to a person."
+                  )}
+                </span>
+              </div>
+            </div>
+            <div id="touch" class="cmds">
+              <span :for={w <- @settings.touch} class="cmd">
+                <code>{w}</code>
+                <button
+                  :if={:change_settings in @space.may}
+                  type="button"
+                  phx-click="remove-word"
+                  phx-value-word={w}
+                  aria-label={gettext("Remove %{command}", command: w)}
+                >×</button>
+              </span>
+              <span :if={@settings.touch == []} class="m">{gettext("Nothing counts as that.")}</span>
+              <form
+                :if={:change_settings in @space.may}
+                id={"add-word-#{length(@settings.touch)}"}
+                phx-submit="add-word"
+              >
+                <input
+                  class="entry"
+                  name="word"
+                  maxlength="100"
+                  autocomplete="off"
+                  aria-label={gettext("Add a part of a path")}
+                  placeholder={gettext("Add a part of a path")}
+                />
+                <button class="btn small">{gettext("Add")}</button>
+              </form>
+            </div>
           </section>
           <section>
             <h4>{gettext("Limits for agents")}</h4>
@@ -502,6 +555,43 @@ defmodule AgentboardWeb.SpaceLive do
             </div>
           </section>
           <section>
+            <h4>{gettext("Waiting")}</h4>
+            <div class="line">
+              <div>
+                <b>{gettext("Small questions")}</b>
+                <span class="d">
+                  {if @settings.answer_hours == 0,
+                    do: gettext("Every question of an agent waits for an answer"),
+                    else:
+                      gettext(
+                        "After this time, what the agent recommended counts. Never for security or data work, or to allow something"
+                      )}
+                </span>
+              </div>
+              <div class="num">
+                <button
+                  id="hours-less"
+                  type="button"
+                  phx-click="hours"
+                  phx-value-by="-1"
+                  aria-label={gettext("Less")}
+                  disabled={:change_settings not in @space.may or @settings.answer_hours == 0}
+                >−</button>
+                <output id="hours">{if @settings.answer_hours == 0,
+                  do: gettext("Never"),
+                  else: ngettext("1 hour", "%{count} hours", @settings.answer_hours)}</output>
+                <button
+                  id="hours-more"
+                  type="button"
+                  phx-click="hours"
+                  phx-value-by="1"
+                  aria-label={gettext("More")}
+                  disabled={:change_settings not in @space.may or @settings.answer_hours == 168}
+                >+</button>
+              </div>
+            </div>
+          </section>
+          <section>
             <h4>{gettext("Files and commands")}</h4>
             <p :if={@not_ready} id="not-ready" class="m">{@not_ready}</p>
             <div class="line">
@@ -509,7 +599,7 @@ defmodule AgentboardWeb.SpaceLive do
                 <b>{gettext("Agents can change files")}</b>
                 <span class="d">
                   {gettext(
-                    "In a copy of the project for each issue. What they hand in is a commit on its own branch."
+                    "In a copy of the project for each issue. What they hand in is a commit, and goes into the project after its checks."
                   )}
                 </span>
               </div>
@@ -575,9 +665,37 @@ defmodule AgentboardWeb.SpaceLive do
                 <button class="btn small">{gettext("Add")}</button>
               </form>
               <span class="d">
-                {gettext("Agents run them exactly like this, with nothing added.")}
+                {gettext(
+                  "Agents run them exactly like this, with nothing added. They can ask for others."
+                )}
               </span>
             </div>
+
+            <div class="line">
+              <div>
+                <b>{gettext("How the tests run")}</b>
+                <span class="d">
+                  {gettext(
+                    "Before an agent checks work, where the workflow says so, and when two changes come together. In a new copy, without a network. Empty means no tests."
+                  )}
+                </span>
+              </div>
+            </div>
+            <form id={"tests-#{@version}"} class="cmds" phx-submit="settings">
+              <input
+                id="tests"
+                class="entry"
+                name="settings[tests]"
+                value={@settings.tests}
+                maxlength="500"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder={gettext("Such as %{command}", command: "mix test")}
+                aria-label={gettext("How the tests run")}
+                disabled={:change_settings not in @space.may}
+              />
+              <button :if={:change_settings in @space.may} class="btn small">{gettext("Save")}</button>
+            </form>
           </section>
         </div>
       </div>

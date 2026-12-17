@@ -125,6 +125,7 @@ defmodule AgentboardRunner.Sandbox do
   ## Options
 
     * `:input` - what the program reads
+    * `:input_file` - or a file outside that it reads
     * `:output` - a file outside for what it prints, instead of returning that
     * `:limit` - how many bytes to return at most
     * `:env` - more variables, as pairs
@@ -135,7 +136,7 @@ defmodule AgentboardRunner.Sandbox do
 
     try do
       args =
-        [script(), input || "/dev/null", opts[:output] || "-"] ++
+        [script(), input || opts[:input_file] || "/dev/null", opts[:output] || "-"] ++
           box.before ++ inside(box, dir, opts[:env] || []) ++ ["--" | command]
 
       port =

@@ -172,7 +172,7 @@ defmodule AgentboardRunner.RunnerTest do
         end,
         fn request ->
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
-          assert ["write_message", "hand_in", "give_back"] = names.(request)
+          assert ["write_message", "hand_in", "give_back", "ask"] = names.(request)
           uses({"give_back", %{reason: "I can't do anything"}})
         end
       ])
@@ -426,6 +426,32 @@ defmodule AgentboardRunner.RunnerTest do
     wait_until(fn -> not running?(second) end)
     assert Repo.all(from r in Run, where: r.state == :running) == []
     refute Runs.runner?()
+  end
+
+  test "the copy of a review that was stopped is gone too", c do
+    rex = agent(name: "rex", model: "a/model", job: "Reviewer")
+    {:ok, _} = Spaces.bring_in(c.sam, c.space.id, rex.id)
+    issue(c.space)
+    n = number()
+
+    script([
+      uses([{"write_file", %{path: "x", text: "x"}}, {"hand_in", %{summary: "x"}}]),
+      endless(n)
+    ])
+
+    assert %{state: :finished} = work(c)
+
+    keeper(c)
+    wait_until(fn -> running?(n) end)
+    assert [id] = Project.reviews(c.home)
+    :ok = Runs.stop(c.sam, id)
+    wait_until(fn -> not running?(n) end)
+    send(Keeper, :say)
+    wait_until(fn -> Project.reviews(c.home) == [] end)
+
+    # Ada keeps it, and a person checks it now.
+    {:ok, %{issue: issue}} = Issues.get(c.sam, c.space.id, 1)
+    assert %{claim: %{member: %{name: "ada"}}, reviewer: %{name: "sam"}} = issue
   end
 
   @tag :capture_log

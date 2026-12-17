@@ -2,6 +2,7 @@ defmodule AgentboardWeb.Happened do
   @moduledoc "What happened, in words. Activity and the history of an issue show the same lines."
   use AgentboardWeb, :html
   alias Agentboard.Permissions
+  import AgentboardWeb.QuestionParts, only: [asks: 1]
 
   attr :id, :string, required: true
   attr :event, :map, required: true
@@ -15,7 +16,10 @@ defmodule AgentboardWeb.Happened do
     <div id={@id} class="item">
       <.face member={@event.actor} />
       <div>
-        <div class="by"><b>{@event.actor.name}</b> <.time id={"#{@id}-at"} at={@event.at} /></div>
+        <div class="by">
+          <b>{if @event.actor, do: @event.actor.name, else: gettext("agentboard")}</b>
+          <.time id={"#{@id}-at"} at={@event.at} />
+        </div>
         <p phx-no-format>{@before}<.link :if={@link} class="link" navigate={~p"/spaces/#{@event.space_id}/board/#{@event.body["number"]}"}>{@link}</.link>{@rest}</p>
         <p :if={@said} class="said">{@said}</p>
       </div>
@@ -34,60 +38,179 @@ defmodule AgentboardWeb.Happened do
   end
 
   defp said(%{kind: "issue.message", body: %{"text" => text}}), do: text
-  defp said(%{kind: "issue.failed", body: %{"problems" => list}}), do: Enum.join(list, "\n")
+
+  defp said(%{kind: kind, body: %{"problems" => [_ | _] = list}})
+       when kind in ["issue.failed", "issue.not_merged"],
+       do: Enum.join(list, "\n")
+
+  defp said(%{kind: "issue.asked", body: body}), do: asks(question(body))
+  defp said(%{kind: "issue.answered", body: body}), do: answer_text(body)
 
   defp said(%{kind: kind, body: %{"reason" => reason}})
-       when kind in ["issue.review_skipped", "run.paused", "run.failed"],
+       when kind in ["issue.review_skipped", "run.paused", "run.failed", "issue.review_given"],
        do: reason
 
   defp said(_), do: nil
+
+  # Events have the words of agentboard's own questions in English.
+  defp question(%{"kind" => kind, "question" => text}) do
+    kind = Enum.find([:command, :files, :work], :question, &("#{&1}" == kind))
+    %{kind: kind, text: text}
+  end
+
+  defp answer_text(%{"kind" => "question", "answer" => answer}), do: answer
+  defp answer_text(%{"answer" => "once"}), do: gettext("Allow it once")
+  defp answer_text(%{"answer" => "always"}), do: gettext("Always allow it here")
+  defp answer_text(%{"answer" => "yes"}), do: gettext("Yes")
+  defp answer_text(_), do: gettext("No")
 
   def event_text(%{kind: kind, body: body} = event) do
     ref = body["ref"]
 
     case kind do
-      "space.created" -> gettext("Started this space")
-      "member.joined" -> gettext("Joined")
-      "member.asked" -> gettext("Asked to join")
-      "member.let_in" -> gettext("Let in %{name}", name: body["member"])
-      "member.brought_in" -> gettext("Brought in %{name}", name: body["member"])
-      "member.removed" -> gettext("Removed %{name}", name: body["member"])
-      "member.left" -> gettext("Left")
-      "lead.changed" -> gettext("Made %{name} the lead", name: body["new"])
-      "role.changed" -> role_text(body)
-      "role.added" -> gettext("Added the role %{role}", role: role(body["name"]))
-      "role.renamed" -> renamed_text(body)
-      "role.deleted" -> gettext("Deleted the role %{role}", role: role(body["name"]))
-      "role.allowed" -> allowed_text(body)
-      "role.denied" -> denied_text(body)
-      "member.account_closed" -> closed_text(body)
-      "chat.created" -> gettext("Started the chat %{chat}", chat: body["name"])
-      "chat.archived" -> gettext("Archived the chat %{chat}", chat: body["name"])
-      "chat.brought_back" -> gettext("Brought back the chat %{chat}", chat: body["name"])
-      "chat.changed" -> Enum.map_join(body["changes"], ". ", &chat_text(body["name"], &1))
-      "settings.changed" -> Enum.map_join(body["changes"], ". ", &change_text/1)
-      "workflow.changed" -> workflow_text(body)
-      "issue.created" -> created_text(ref, body)
-      "issue.claimed" -> gettext("Took %{ref}", ref: ref)
-      "issue.given" -> gettext("Gave %{ref} to %{name}", ref: ref, name: body["member"])
-      "issue.released" -> released_text(ref, body["member"], event.actor)
-      "claim.renewed" -> gettext("Is still working on %{ref}", ref: ref)
-      "claim.expired" -> gettext("Ran out of time with %{ref}", ref: ref)
-      "issue.handed_in" -> handed_in_text(ref, body["commit"])
-      "run.started" -> started_text(ref, body)
-      "run.stopped" -> gettext("Stopped what %{name} was doing", name: body["member"])
-      "run.paused" -> paused_text(ref)
-      "run.failed" -> failed_text(ref)
-      "issue.passed" -> checked(gettext("Approved %{ref}", ref: ref), body)
-      "issue.review_skipped" -> skipped_text(ref, body)
-      "issue.failed" -> checked(gettext("Found problems in %{ref}", ref: ref), body)
-      "issue.stuck" -> stuck_text(ref, body)
-      "issue.decided" -> decided_text(ref, body["answer"])
-      "issue.review_given" -> asked_text(ref, body["asked"])
-      "issue.changed" -> kind_text(ref, body)
-      "issue.message" -> gettext("Wrote on %{ref}", ref: ref)
-      "stage.entered" -> entered_text(ref, body)
-      _ -> kind
+      "space.created" ->
+        gettext("Started this space")
+
+      "member.joined" ->
+        gettext("Joined")
+
+      "member.asked" ->
+        gettext("Asked to join")
+
+      "member.let_in" ->
+        gettext("Let in %{name}", name: body["member"])
+
+      "member.brought_in" ->
+        gettext("Brought in %{name}", name: body["member"])
+
+      "member.removed" ->
+        gettext("Removed %{name}", name: body["member"])
+
+      "member.left" ->
+        gettext("Left")
+
+      "lead.changed" ->
+        gettext("Made %{name} the lead", name: body["new"])
+
+      "role.changed" ->
+        role_text(body)
+
+      "role.added" ->
+        gettext("Added the role %{role}", role: role(body["name"]))
+
+      "role.renamed" ->
+        renamed_text(body)
+
+      "role.deleted" ->
+        gettext("Deleted the role %{role}", role: role(body["name"]))
+
+      "role.allowed" ->
+        allowed_text(body)
+
+      "role.denied" ->
+        denied_text(body)
+
+      "member.account_closed" ->
+        closed_text(body)
+
+      "chat.created" ->
+        gettext("Started the chat %{chat}", chat: body["name"])
+
+      "chat.archived" ->
+        gettext("Archived the chat %{chat}", chat: body["name"])
+
+      "chat.brought_back" ->
+        gettext("Brought back the chat %{chat}", chat: body["name"])
+
+      "chat.changed" ->
+        Enum.map_join(body["changes"], ". ", &chat_text(body["name"], &1))
+
+      "settings.changed" ->
+        Enum.map_join(body["changes"], ". ", &change_text/1)
+
+      "workflow.changed" ->
+        workflow_text(body)
+
+      "issue.created" ->
+        created_text(ref, body)
+
+      "issue.claimed" ->
+        gettext("Took %{ref}", ref: ref)
+
+      "issue.given" ->
+        gettext("Gave %{ref} to %{name}", ref: ref, name: body["member"])
+
+      "issue.released" ->
+        released_text(ref, body["member"], event.actor)
+
+      "claim.renewed" ->
+        gettext("Is still working on %{ref}", ref: ref)
+
+      "claim.expired" ->
+        gettext("Ran out of time with %{ref}", ref: ref)
+
+      "issue.handed_in" ->
+        handed_in_text(ref, body["commit"])
+
+      "run.started" ->
+        started_text(ref, body)
+
+      "run.stopped" ->
+        gettext("Stopped what %{name} was doing", name: body["member"])
+
+      "issue.tested" ->
+        tested_text(ref, body)
+
+      "issue.merged" ->
+        merged_text(ref, body["merged"])
+
+      "issue.not_merged" ->
+        gettext("%{ref} doesn't fit into the project any more", ref: ref)
+
+      "issue.asked" ->
+        gettext("Asked %{name} about %{ref}", name: body["asked"], ref: ref)
+
+      "issue.answered" ->
+        answered_text(ref, body)
+
+      "issue.question_given" ->
+        gettext("%{name} answers the question about %{ref}", name: body["asked"], ref: ref)
+
+      "run.paused" ->
+        paused_text(ref)
+
+      "run.failed" ->
+        failed_text(ref, body["run"])
+
+      "issue.passed" ->
+        checked(gettext("Approved %{ref}", ref: ref), body)
+
+      "issue.review_skipped" ->
+        skipped_text(ref, body)
+
+      "issue.failed" ->
+        checked(gettext("Found problems in %{ref}", ref: ref), body)
+
+      "issue.stuck" ->
+        stuck_text(ref, body)
+
+      "issue.decided" ->
+        decided_text(ref, body["answer"])
+
+      "issue.review_given" ->
+        asked_text(ref, body["asked"])
+
+      "issue.changed" ->
+        kind_text(ref, body)
+
+      "issue.message" ->
+        gettext("Wrote on %{ref}", ref: ref)
+
+      "stage.entered" ->
+        entered_text(ref, body)
+
+      _ ->
+        kind
     end
   end
 
@@ -106,13 +229,35 @@ defmodule AgentboardWeb.Happened do
   defp started_text(nil, body),
     do: gettext("Started to answer in %{chat}", chat: body["chat"])
 
+  defp started_text(ref, %{"review" => true}), do: gettext("Started to check %{ref}", ref: ref)
   defp started_text(ref, _), do: gettext("Started to work on %{ref}", ref: ref)
 
   defp paused_text(nil), do: gettext("Couldn't answer")
   defp paused_text(ref), do: gettext("Paused %{ref}", ref: ref)
 
-  defp failed_text(nil), do: gettext("Couldn't answer")
-  defp failed_text(ref), do: gettext("Couldn't go on with %{ref}", ref: ref)
+  defp tested_text(ref, %{"passed" => true}), do: gettext("The tests of %{ref} passed", ref: ref)
+  defp tested_text(ref, _), do: gettext("The tests of %{ref} failed", ref: ref)
+
+  defp merged_text(ref, commit) do
+    gettext("Brought %{ref} into the project, as commit %{commit}",
+      ref: ref,
+      commit: String.slice(commit, 0, 10)
+    )
+  end
+
+  defp answered_text(ref, %{"nobody" => true}),
+    do:
+      gettext("Nobody answered about %{ref} in time, so what the agent recommended counts",
+        ref: ref
+      )
+
+  defp answered_text(ref, _), do: gettext("Answered the question about %{ref}", ref: ref)
+
+  defp failed_text(nil, _), do: gettext("Couldn't answer")
+  defp failed_text(ref, "tests"), do: gettext("Couldn't run the tests of %{ref}", ref: ref)
+  defp failed_text(ref, "merge"), do: gettext("Couldn't merge %{ref}", ref: ref)
+  defp failed_text(ref, "review"), do: gettext("Couldn't go on checking %{ref}", ref: ref)
+  defp failed_text(ref, _), do: gettext("Couldn't go on with %{ref}", ref: ref)
 
   defp released_text(ref, name, %{name: actor}) when name not in [nil, actor],
     do: gettext("Took %{ref} back from %{name}", ref: ref, name: name)
@@ -210,6 +355,9 @@ defmodule AgentboardWeb.Happened do
     if why, do: "#{text}, #{why}", else: text
   end
 
+  defp entered_text(ref, %{"tests" => true} = body),
+    do: gettext("%{ref} is in %{stage}, and the tests run first", ref: ref, stage: body["name"])
+
   defp entered_text(ref, %{"type" => "check"} = body) do
     gettext("%{ref} is in %{stage}. Nobody here can check it yet", ref: ref, stage: body["name"])
   end
@@ -263,6 +411,25 @@ defmodule AgentboardWeb.Happened do
 
   defp change_text(%{"field" => "money", "old" => old, "new" => new}) do
     gettext("Agents here can spend $%{new} a day together, and not $%{old}", old: old, new: new)
+  end
+
+  defp change_text(%{"field" => "tests", "new" => ""}), do: gettext("No tests run here now")
+
+  defp change_text(%{"field" => "tests", "new" => new}),
+    do: gettext("The tests run with %{command}", command: new)
+
+  defp change_text(%{"field" => "touch", "new" => new}),
+    do: gettext("Files that touch logins are now: %{list}", list: Enum.join(new, ", "))
+
+  defp change_text(%{"field" => "answer_hours", "new" => "0"}),
+    do: gettext("Every question of an agent waits for an answer")
+
+  defp change_text(%{"field" => "answer_hours", "new" => new}) do
+    ngettext(
+      "Small questions wait 1 hour for an answer",
+      "Small questions wait %{count} hours for an answer",
+      String.to_integer(new)
+    )
   end
 
   defp change_text(%{"field" => field}), do: gettext("Changed %{setting}", setting: field)

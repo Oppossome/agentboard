@@ -89,7 +89,22 @@ defmodule AgentboardWeb.PeopleParts do
           <tr :for={p <- @permissions}>
             <td>{permission(p)}</td>
             <td :for={{j, i} <- Enum.with_index(@jobs)}>
+              <.pick
+                :if={p in Permissions.ask()}
+                id={"job-#{i}-#{p}"}
+                event="allow"
+                name={"may[#{i}][#{p}]"}
+                saved={how(j, p)}
+                options={[
+                  {gettext("On its own"), "true"},
+                  {gettext("Ask first"), "ask"},
+                  {gettext("No"), "false"}
+                ]}
+                label={"#{j.name}: #{permission(p)}"}
+                disabled={!@change?}
+              />
               <.switch
+                :if={p not in Permissions.ask()}
                 id={"job-#{i}-#{p}"}
                 event="allow"
                 about={{"job[#{i}]", p}}
@@ -103,5 +118,13 @@ defmodule AgentboardWeb.PeopleParts do
       </table>
     </div>
     """
+  end
+
+  defp how(job, permission) do
+    cond do
+      permission in job.asks -> "ask"
+      permission in job.allows -> "true"
+      true -> "false"
+    end
   end
 end

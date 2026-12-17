@@ -40,9 +40,8 @@ defmodule Agentboard.Permissions do
   ]
 
   # All that a role for agents can allow. Agents never change access, the workflow or the
-  # rules, and never skip a review. The database refuses those too. `:review` comes with
-  # the agents that review.
-  @agent [:work, :post, :arrange_chats, :take_back]
+  # rules, and never skip a review. The database refuses those too.
+  @agent [:work, :post, :review, :arrange_chats, :take_back]
 
   # All that the job of an agent can allow, the same in every space. What its role allows
   # counts only if its job does too. `:files` and `:commands` also need the space's rules.
@@ -54,10 +53,14 @@ defmodule Agentboard.Permissions do
            :commands
          ]
 
+  # Where a job can say that an agent asks a person first.
+  @ask [:work, :files, :commands]
+
   def space, do: @space
   def organisation, do: @organisation
   def agent, do: @agent
   def job, do: @job
+  def ask, do: @ask
 
   @doc "Those that a role can have, by whom it's for."
   def for(:person), do: @space

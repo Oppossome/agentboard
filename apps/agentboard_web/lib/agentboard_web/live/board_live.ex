@@ -6,7 +6,9 @@ defmodule AgentboardWeb.BoardLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.{Happened, IssueParts, RunParts, SpaceParts}
-  alias Agentboard.{Chats, Events, Issues, Runs, Spaces, Workflow}
+  import AgentboardWeb.QuestionParts, only: [answered: 1, question: 1]
+  alias Agentboard.{Chats, Events, Issues, Questions, Runs, Spaces, Workflow}
+  alias AgentboardWeb.QuestionParts
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -43,7 +45,7 @@ defmodule AgentboardWeb.BoardLive do
      socket
      |> assign(at: at, number: number, mine?: params["show"] == "mine")
      |> assign(message: to_form(%{}, as: :message), back: to_form(%{}, as: :back))
-     |> assign(skip: to_form(%{}, as: :skip))
+     |> assign(skip: to_form(%{}, as: :skip), answer: to_form(%{}, as: :answer))
      |> open(params["number"])}
   end
 
@@ -91,6 +93,7 @@ defmodule AgentboardWeb.BoardLive do
       {:ok, open} ->
         socket
         |> assign(page_title: "#{open.issue.ref} #{open.issue.title}", open: open)
+        |> assign(asking: asking(assigns.current_scope, open.issue))
         |> load_history()
 
       {:error, _} ->
@@ -98,6 +101,13 @@ defmodule AgentboardWeb.BoardLive do
         |> put_flash(:error, gettext("That issue doesn't exist."))
         |> push_navigate(to: ~p"/spaces/#{assigns.id}/board")
     end
+  end
+
+  # Each question that is open, with who may answer it.
+  defp asking(scope, issue) do
+    for %{state: :open} = q <- issue.questions,
+        {:ok, people} <- [Questions.people(scope, q.id)],
+        do: {q, people}
   end
 
   # All of it the first time, and later only what is new.
@@ -217,6 +227,28 @@ defmodule AgentboardWeb.BoardLive do
     act(socket, &Issues.skip_review(&1, &2.id, number(turn), reason), &moved(&1, socket))
   end
 
+  def handle_event("answer", %{"answer" => %{"question" => id, "text" => text}}, socket),
+    do:
+      act(socket, fn scope, _ -> Questions.answer(scope, id, text) end, &answered_by(&1, socket))
+
+  def handle_event("answer", %{"question" => id, "answer" => value}, socket) do
+    answer = QuestionParts.read(value)
+    act(socket, fn scope, _ -> Questions.answer(scope, id, answer) end, &answered_by(&1, socket))
+  end
+
+  def handle_event("pass-question", %{"question" => id, "to" => to}, socket),
+    do: pass_question(socket, id, to)
+
+  def handle_event("pass-question", %{"to" => to}, socket) do
+    case Map.to_list(to) do
+      [{_, ""}] -> {:noreply, socket}
+      [{id, member_id}] -> pass_question(socket, id, member_id)
+    end
+  end
+
+  def handle_event("typing", %{"answer" => params}, socket),
+    do: {:noreply, assign(socket, :answer, to_form(params, as: :answer))}
+
   def handle_event("typing", %{"skip" => params}, socket),
     do: {:noreply, assign(socket, :skip, to_form(params, as: :skip))}
 
@@ -228,13 +260,7 @@ defmodule AgentboardWeb.BoardLive do
   def handle_event("ask", %{"member" => ""}, socket), do: {:noreply, socket}
 
   def handle_event("ask", %{"member" => member_id}, socket) do
-    name = Enum.find_value(socket.assigns.members, &(&1.id == member_id && &1.name))
-
-    act(socket, &Issues.ask_someone(&1, &2.id, member_id), fn _ ->
-      if member_id == socket.assigns.current_scope.member.id,
-        do: gettext("It's for you now"),
-        else: gettext("%{name} was asked", name: name)
-    end)
+    act(socket, &Issues.ask_someone(&1, &2.id, member_id), fn _ -> gave(socket, member_id) end)
   end
 
   def handle_event("kind", %{"kind" => kind}, socket),
@@ -281,6 +307,25 @@ defmodule AgentboardWeb.BoardLive do
     end
   end
 
+  defp pass_question(socket, id, member_id) do
+    act(socket, fn scope, _ -> Questions.give(scope, id, member_id) end, fn _ ->
+      gave(socket, member_id)
+    end)
+  end
+
+  defp gave(%{assigns: assigns}, member_id) do
+    name = Enum.find_value(assigns.members, &(&1.id == member_id && &1.name))
+
+    if member_id == assigns.current_scope.member.id,
+      do: gettext("It's for you now"),
+      else: gettext("%{name} was asked", name: name)
+  end
+
+  defp answered_by(question, socket) do
+    name = Enum.find_value(socket.assigns.members, &(&1.id == question.member_id && &1.name))
+    gettext("%{name} has your answer", name: name)
+  end
+
   defp act(%{assigns: assigns} = socket, change, message) do
     case change.(assigns.current_scope, assigns.open.issue) do
       {:ok, issue} ->
@@ -288,6 +333,7 @@ defmodule AgentboardWeb.BoardLive do
          socket
          |> assign(sending_back?: false, back: to_form(%{}, as: :back))
          |> assign(skipping?: false, skip: to_form(%{}, as: :skip))
+         |> assign(answer: to_form(%{}, as: :answer))
          |> put_flash(:info, message.(issue))
          |> again()}
 
@@ -332,6 +378,7 @@ defmodule AgentboardWeb.BoardLive do
     cond do
       issue.finished_at -> gettext("%{ref} is done", ref: issue.ref)
       issue.waiting == :stuck -> gettext("That's the limit, so a person decides now")
+      issue.waiting == :merge -> gettext("%{ref} goes into the project now", ref: issue.ref)
       stage -> gettext("%{ref} is in %{stage} now", ref: issue.ref, stage: stage.name)
       true -> gettext("Saved")
     end
@@ -438,7 +485,8 @@ defmodule AgentboardWeb.BoardLive do
     assigns =
       assign(assigns,
         columns: Enum.group_by(shown, & &1.stage),
-        waiting: Enum.count(shown, & &1.waiting),
+        waiting:
+          Enum.count(shown, &(needs_person?(&1) or MapSet.member?(assigns.board.asking, &1.id))),
         query: if(assigns.mine?, do: "?show=mine", else: "")
       )
 
@@ -490,6 +538,7 @@ defmodule AgentboardWeb.BoardLive do
             type={s.type}
             sent_back={i.id in @board.sent_back}
             skipped={i.id in @board.skipped}
+            asking={i.id in @board.asking}
             open={i.number == @number}
             to={~p"/spaces/#{@space.id}/board/#{i.number}" <> @query}
           />
@@ -549,12 +598,16 @@ defmodule AgentboardWeb.BoardLive do
 
   defp detail_attrs(assigns) do
     %{issue: issue, stage: stage, reviewers: reviewers, skipping: skipping} = assigns.open
+    for_someone? = assigns.space.mine and issue.waiting in [:review, :stuck]
     me = assigns.current_scope.member.id
     reviewer_ids = Enum.map(reviewers, & &1.id)
 
     %{
       issue: issue,
       stage: stage,
+      kinds: assigns.open.kinds,
+      asking: assigns.asking,
+      answer: assigns.answer,
       workflow: assigns.board.workflow,
       space: assigns.space,
       back: assigns.back,
@@ -562,19 +615,22 @@ defmodule AgentboardWeb.BoardLive do
       skip: assigns.skip,
       skipping: skipping,
       skipping?: assigns.skipping?,
-      others: Enum.reject(reviewers, &(&1.id in [me, issue.reviewer_id])),
+      others: Enum.reject(reviewers ++ assigns.open.agents, &(&1.id in [me, issue.reviewer_id])),
       workers: others(assigns.workers, assigns.current_scope),
       ready: assigns.ready,
       me: me,
       mine?: match?(%{member_id: ^me}, issue.claim),
-      asked?: assigns.space.mine and issue.waiting != nil and issue.reviewer_id == me,
-      could?: assigns.space.mine and issue.waiting != nil and me in reviewer_ids,
+      asked?: for_someone? and issue.reviewer_id == me,
+      could?: for_someone? and me in reviewer_ids,
       take_back?: :take_back in assigns.space.may
     }
   end
 
   attr :issue, :map, required: true
   attr :stage, :map, required: true
+  attr :kinds, :list, required: true
+  attr :asking, :list, required: true, doc: "each open question, with who may answer it"
+  attr :answer, :map, required: true
   attr :workflow, :map, required: true
   attr :space, :map, required: true
   attr :back, :map, required: true
@@ -594,32 +650,41 @@ defmodule AgentboardWeb.BoardLive do
   defp details(assigns) do
     last = List.last(assigns.issue.results)
     redo = if assigns.stage.type == :work && last && !last.passed && !last.skipped, do: last
+    issue = assigns.issue
     agent = working_agent(assigns)
 
     run =
-      agent &&
-        Enum.find(Enum.reverse(assigns.issue.runs), &(&1.claim_id == assigns.issue.claim.id))
+      agent && newest_run(issue, &(&1.member_id == agent.id and &1.claim_id == issue.claim.id))
+
+    task =
+      newest_run(issue, &(&1.kind == issue.waiting and &1.turn == issue.turn))
 
     running? = run != nil and run.state == :running and assigns.ready != :no_runner
-    assigns = assign(assigns, redo: redo, agent: agent, run: run, running?: running?)
+    assigns = assign(assigns, redo: redo, agent: agent, run: run, running?: running?, task: task)
 
     ~H"""
-    <.track issue={@issue} workflow={@workflow} />
+    <.track issue={@issue} workflow={@workflow} kinds={@kinds} />
+    <.question :for={{q, people} <- @asking} question={q} people={people} me={@me} form={@answer} />
     <.link :if={@agent} id="agent-now" class="nowbox" navigate={~p"/running/#{@agent.id}"}>
       <b :if={@running?}>
-        {gettext("%{name} is working on it", name: @agent.name)}<span class="pulse"></span>
+        {if @issue.waiting,
+          do: gettext("%{name} is checking it", name: @agent.name),
+          else: gettext("%{name} is working on it", name: @agent.name)}<span class="pulse"></span>
       </b>
       <span :if={@running?} class="d">{gettext("See what it does")}</span>
       <b :if={!@running?}>
-        {gettext("%{name} isn't working on it right now", name: @agent.name)}
+        {if @issue.waiting,
+          do: gettext("%{name} isn't checking it right now", name: @agent.name),
+          else: gettext("%{name} isn't working on it right now", name: @agent.name)}
       </b>
       <span :if={!@running?} class="d">{idle(@agent, @ready, @run)}</span>
     </.link>
+    <.by_itself :if={@issue.waiting in [:tests, :merge]} issue={@issue} ready={@ready} task={@task} />
     <p :if={@issue.text != ""} class="said">{@issue.text}</p>
     <p :if={@issue.text == ""} class="m">{gettext("No description.")}</p>
 
     <div :if={@redo} id="sent-back" class="box">
-      <b>{gettext("Sent back by %{name}", name: @redo.member.name)}</b>
+      <b>{sent_back_by(@redo)}</b>
       <.problems list={@redo.problems} />
     </div>
 
@@ -628,7 +693,7 @@ defmodule AgentboardWeb.BoardLive do
         <dt>{gettext("Who does the work")}</dt>
         <dd id="holder"><.maybe_who member={holder(@issue)} /></dd>
       </div>
-      <div :if={@issue.waiting}>
+      <div :if={@issue.waiting in [:review, :stuck]}>
         <dt>
           {if @issue.waiting == :stuck, do: gettext("Who decides"), else: gettext("Who reviews it")}
         </dt>
@@ -656,6 +721,7 @@ defmodule AgentboardWeb.BoardLive do
             label={gettext("Kind")}
           />
           <span :if={:work not in @space.may || @issue.finished_at}>{kind(@issue.kind)}</span>
+          <span :if={"touch" in @kinds} id="touches" class="chip warn">{gettext("Touches logins")}</span>
         </dd>
       </div>
       <div>
@@ -690,14 +756,20 @@ defmodule AgentboardWeb.BoardLive do
         label={gettext("Give it to someone")}
       />
     </div>
-    <div :if={@stage.type == :work && @mine?} class="acts">
+    <div :if={@stage.type == :work && @mine? && !@issue.waiting} class="acts">
       <.button id="hand-in" class="btn small primary" phx-click="hand-in" phx-value-turn={@issue.turn}>{gettext(
         "Hand it in"
       )}</.button>
       <.button id="renew" class="btn small" phx-click="renew">{gettext("I'm still on it")}</.button>
       <.button id="release" class="btn small" phx-click="release">{gettext("Give it back")}</.button>
     </div>
-    <div :if={@stage.type == :work && @take_back? && !@mine?} class="acts">
+    <div
+      :if={
+        (@stage.type == :work && @take_back? && !@mine? && @issue.waiting != :stuck) ||
+          (@issue.waiting == :merge && (@take_back? || @mine?))
+      }
+      class="acts"
+    >
       <.button id="release" class="btn small" phx-click="release">{gettext("Make it Ready again")}</.button>
     </div>
 
@@ -705,11 +777,12 @@ defmodule AgentboardWeb.BoardLive do
       :if={@asked?}
       issue={@issue}
       workflow={@workflow}
+      kinds={@kinds}
       back={@back}
       sending_back?={@sending_back?}
       others={@others}
     />
-    <div :if={@issue.waiting && !@asked?} id="waiting" class="box">
+    <div :if={@issue.waiting in [:review, :stuck] && !@asked?} id="waiting" class="box">
       <span :if={@issue.reviewer}>{gettext("Waiting for %{name}.", name: @issue.reviewer.name)}</span>
       <span :if={!@issue.reviewer}>{gettext(
         "Nobody here can check it yet. It's for the next person who comes in."
@@ -721,6 +794,7 @@ defmodule AgentboardWeb.BoardLive do
         phx-click="ask"
         phx-value-member={@me}
       >{gettext("Check it myself")}</.button>
+      <.ask_other :if={@could?} others={@others} />
       <span :if={@mine?}>{gettext("You can't check your own work.")}</span>
       <.button
         :if={@mine? && !@issue.reviewer}
@@ -733,17 +807,52 @@ defmodule AgentboardWeb.BoardLive do
       :if={@issue.waiting && @skipping != :no}
       issue={@issue}
       workflow={@workflow}
+      kinds={@kinds}
       allowed?={@skipping == :yes}
       open?={@skipping?}
       form={@skip}
     />
 
+    <.answered questions={@issue.questions} />
     <.rounds results={@issue.results} />
     <.what_changed changes={@issue.changes} />
     """
   end
 
-  # The agent whose turn it is.
+  defp newest_run(%{runs: runs}, fits?), do: runs |> Enum.reverse() |> Enum.find(fits?)
+
+  defp sent_back_by(%{how: :tests}), do: gettext("Sent back, because the tests failed")
+
+  defp sent_back_by(%{how: :merge}),
+    do: gettext("Sent back, because it doesn't fit into the project any more")
+
+  defp sent_back_by(%{member: member}), do: gettext("Sent back by %{name}", name: member.name)
+
+  attr :issue, :map, required: true
+  attr :ready, :atom, required: true
+  attr :task, :any, required: true, doc: "the run that does it, or the last one that tried"
+
+  # Nobody has to do anything then.
+  defp by_itself(assigns) do
+    ~H"""
+    <div id="by-itself" class="nowbox">
+      <b>
+        {if @issue.waiting == :tests,
+          do: gettext("The tests run, before anyone checks it"),
+          else: gettext("Nobody has to check it any more. It goes into the project")}
+        <span :if={@task && @task.state == :running && @ready == :ready} class="pulse"></span>
+      </b>
+      <span :if={held_up(@ready, @task)} class="d">{held_up(@ready, @task)}</span>
+    </div>
+    """
+  end
+
+  # The agent whose turn it is. Not while it waits for an answer.
+  defp working_agent(%{asking: [_ | _]}), do: nil
+
+  defp working_agent(%{issue: %{waiting: :review, reviewer: %{kind: :agent} = agent}}), do: agent
+  defp working_agent(%{issue: %{waiting: waiting}}) when waiting != nil, do: nil
+
   defp working_agent(%{
          stage: %{type: :work},
          issue: %{claim: %{member: %{kind: :agent} = agent}}
@@ -754,6 +863,7 @@ defmodule AgentboardWeb.BoardLive do
 
   attr :issue, :map, required: true
   attr :workflow, :map, required: true
+  attr :kinds, :list, required: true
   attr :allowed?, :boolean, required: true
   attr :open?, :boolean, required: true
   attr :form, :map, required: true
@@ -761,7 +871,7 @@ defmodule AgentboardWeb.BoardLive do
   # Not between the answers to a review, because it isn't one.
   defp skipping(assigns) do
     stage = Workflow.stage(assigns.workflow, assigns.issue.stage)
-    {next, _} = Workflow.onward(assigns.workflow, stage, to_string(assigns.issue.kind), :pass)
+    {next, _} = Workflow.onward(assigns.workflow, stage, assigns.kinds, :pass)
     assigns = assign(assigns, :next, next)
 
     ~H"""
@@ -822,6 +932,7 @@ defmodule AgentboardWeb.BoardLive do
 
   attr :issue, :map, required: true
   attr :workflow, :map, required: true
+  attr :kinds, :list, required: true
   attr :back, :map, required: true
   attr :sending_back?, :boolean, required: true
   attr :others, :list, required: true
@@ -848,8 +959,9 @@ defmodule AgentboardWeb.BoardLive do
 
   defp deciding(assigns) do
     stage = Workflow.stage(assigns.workflow, assigns.issue.stage)
-    {next, _} = Workflow.onward(assigns.workflow, stage, to_string(assigns.issue.kind), :pass)
-    assigns = assign(assigns, :next, next)
+    {next, _} = Workflow.onward(assigns.workflow, stage, assigns.kinds, :pass)
+    files? = Enum.any?(assigns.issue.changes, &(&1.version == assigns.issue.version))
+    assigns = assign(assigns, next: next, files?: files?)
 
     ~H"""
     <section id="deciding">
@@ -887,7 +999,11 @@ defmodule AgentboardWeb.BoardLive do
           <b>{gettext("Approve it")}</b>
           <span class="d">
             {if @next.type == :done,
-              do: gettext("Then it's done"),
+              do:
+                if(@files?,
+                  do: gettext("Then it goes into the project, and is done"),
+                  else: gettext("Then it's done")
+                ),
               else: gettext("It goes on to %{stage}", stage: @next.name)}
           </span>
         </button>

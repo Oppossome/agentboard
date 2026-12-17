@@ -93,7 +93,7 @@ defmodule AgentboardWeb.RunningLiveTest do
 
     commit = String.duplicate("a", 40)
     file = %{"path" => "lib/a.ex", "added" => 1, "removed" => 2, "patch" => "@@\n+new"}
-    change = %{commit: commit, branch: "agentboard/as-1", files: [file]}
+    change = %{commit: commit, branch: "agentboard/as-1", files: [file], paths: ["lib/a.ex"]}
     {:ok, _} = Desk.hand_in(scope, change)
     refute has_element?(view, "#agent-now")
     assert has_element?(view, ".commit", commit)

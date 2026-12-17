@@ -6,10 +6,13 @@ defmodule Mix.Tasks.Agentboard.Project do
 
       $ mix agentboard.project AB ~/code/shop
 
-  Run it again to get what's new. Agents work on copies, and what they hand in is a branch
-  for each issue. To get it into your own folder:
+  Agents work on copies of it. Finished work goes into the main branch here, and your own
+  folder stays as it is. To get it there, run this in your folder:
 
-      $ git fetch .agentboard/projects/AB.git agentboard/ab-12
+      $ git pull path/to/.agentboard/projects/AB.git main
+
+  Run the task again to give the agents what's new in your folder. If both have something
+  new, it says so and changes nothing. Pull first then.
   """
   use Boundary, classify_to: AgentboardRunner
   use Mix.Task

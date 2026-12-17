@@ -24,10 +24,28 @@ defmodule Agentboard.Spaces.Settings do
     field :command_list, {:array, :string}, default: []
     # How many dollars all agents here can spend together in a day.
     field :money, :integer, default: 20
+    # Runs the tests of the project. Nothing is tested without one.
+    field :tests, :string, default: ""
+    # An issue touches logins or permissions if a path it changes has one of these in it.
+    field :touch, {:array, :string},
+      default: ~w(login logout password passwd permission session secret oauth auth/ auth.)
+
+    # After so many hours without an answer, what an agent recommends counts. Never with 0.
+    field :answer_hours, :integer, default: 4
     field :workflow, :any, virtual: true
   end
 
-  @rules [:access, :skip_review, :files, :commands, :command_list, :money]
+  @rules [
+    :access,
+    :skip_review,
+    :files,
+    :commands,
+    :command_list,
+    :money,
+    :tests,
+    :touch,
+    :answer_hours
+  ]
   @most_commands 100
 
   @doc "Changes rules, or explains what is wrong with the new ones."
@@ -38,10 +56,15 @@ defmodule Agentboard.Spaces.Settings do
     changeset =
       settings
       |> cast(attrs, @rules, empty_values: [])
-      |> validate_required(@rules -- [:command_list])
+      |> validate_required(@rules -- [:command_list, :tests, :touch])
       |> validate_number(:money, greater_than_or_equal_to: 0, less_than_or_equal_to: 100_000)
       |> update_change(:command_list, &tidy/1)
       |> validate_length(:command_list, max: @most_commands)
+      |> update_change(:tests, &line/1)
+      |> validate_length(:tests, max: 500)
+      |> update_change(:touch, &words/1)
+      |> validate_length(:touch, max: @most_commands)
+      |> validate_number(:answer_hours, greater_than_or_equal_to: 0, less_than_or_equal_to: 168)
 
     unknown
     |> Enum.reduce(changeset, &add_error(&2, :base, "unknown setting: #{&1}"))
@@ -51,6 +74,14 @@ defmodule Agentboard.Spaces.Settings do
   # So that a command is found however many spaces someone typed.
   defp tidy(commands) do
     for(c <- commands || [], c = String.slice(command(String.split(c)), 0, 200), c != "", do: c)
+    |> Enum.uniq()
+  end
+
+  defp line(text), do: (text || "") |> String.replace(~r|\s*\n\s*|, " ") |> String.trim()
+
+  defp words(words) do
+    for(w <- words || [], w = w |> String.trim() |> String.downcase(), w != "", do: w)
+    |> Enum.map(&String.slice(&1, 0, 100))
     |> Enum.uniq()
   end
 

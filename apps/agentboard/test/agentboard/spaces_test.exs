@@ -334,10 +334,10 @@ defmodule Agentboard.SpacesTest do
 
       attrs = %{"name" => "Talker", "kind" => "agent"}
       {:ok, role} = Spaces.add_role(sam, space.id, attrs, "maintainer")
-      assert role.permissions == [:work, :post, :arrange_chats, :take_back]
+      assert role.permissions == [:work, :post, :review, :arrange_chats, :take_back]
       {:ok, _} = Spaces.give_role(sam, space.id, coder.id, role.key)
 
-      for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review review),
+      for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review),
           do: assert({:error, :not_found} = Spaces.allow_role(sam, space.id, role.key, p, true))
 
       # What it was working on is Ready again when it can't work any more.

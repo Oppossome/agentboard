@@ -140,6 +140,37 @@ defmodule AgentboardWeb.SpaceLiveTest do
     assert %{money: 0, command_list: []} = rules.()
   end
 
+  test "the rules say how tests run, what touches logins and how long to wait", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :open, [member])
+    rules = fn -> elem(elem(Agentboard.Spaces.settings(scope(lead), space.id), 1), 0) end
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/rules")
+
+    view |> element("form:has(#tests)") |> render_submit(%{settings: %{tests: " mix test "}})
+    assert rules.().tests == "mix test"
+    assert has_element?(view, "#tests[value='mix test']")
+
+    for _ <- 1..4, do: view |> element("#hours-less") |> render_click()
+    assert rules.().answer_hours == 0
+    assert has_element?(view, "#hours", "Never")
+    assert has_element?(view, "#hours-less[disabled]")
+    view |> element("#hours-more") |> render_click()
+    assert has_element?(view, "#hours", "1 hour")
+
+    view |> form("#touch form", word: "billing/") |> render_submit()
+    assert "billing/" in rules.().touch
+    view |> element("#touch button[phx-value-word='billing/']") |> render_click()
+    refute "billing/" in rules.().touch
+
+    {:ok, _, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/activity")
+    {:ok, view, _} = build_conn() |> log_in(member) |> live(~p"/spaces/#{space.id}/rules")
+    assert has_element?(view, "#tests[disabled]")
+    render_click(view, "hours", %{"by" => "1"})
+    render_submit(view, "add-word", %{"word" => "x"})
+    assert %{answer_hours: 1} = rules.()
+    refute "x" in rules.().touch
+  end
+
   test "only the lead can change the rules", %{conn: conn} do
     [lead, member] = [person(), person()]
     space = space(lead, :open)
@@ -217,7 +248,8 @@ defmodule AgentboardWeb.SpaceLiveTest do
       {:ok, view, _} = live(log_in(c.conn, c.sam), ~p"/spaces/#{c.space.id}/roles")
       assert has_element?(view, "#column-agent", "1 agent")
       assert has_element?(view, "#allow-agent-work input[checked]")
-      refute has_element?(view, "#allow-agent-manage_roles, #allow-agent-review, #delete-agent")
+      assert has_element?(view, "#allow-agent-review input[checked]")
+      refute has_element?(view, "#allow-agent-manage_roles, #delete-agent")
 
       view |> element("#new-role") |> render_click()
       assert has_element?(view, "#role-form option[value=maintainer]")

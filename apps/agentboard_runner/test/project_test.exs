@@ -126,4 +126,80 @@ defmodule AgentboardRunner.ProjectTest do
     assert {:error, _} = Project.copy(c.home, "XY", Ecto.UUID.generate())
     assert Project.prefixes(c.home) == ["AB"]
   end
+
+  defp task(change),
+    do: %{prefix: "AB", commit: change.commit, tests: nil, issue: %{ref: "AB-12", title: "Work"}}
+
+  defp merge(c, change, go? \\ fn -> true end),
+    do: Project.merge(c.box, c.home, task(change), Ecto.UUID.generate(), go?)
+
+  test "only a merge changes the main branch, and not once it was stopped", c do
+    sh(c, "echo three >> a.txt")
+    {:ok, change} = hand_in(c)
+    main = git(c.project, ~w(rev-parse main))
+    assert {:error, "It was stopped."} = merge(c, change, fn -> false end)
+    assert git(c.project, ~w(rev-parse main)) == main
+
+    assert {:ok, commit} = merge(c, change)
+    assert commit == change.commit
+    assert git(c.project, ~w(rev-parse main)) == commit
+    # Doing it again changes nothing.
+    assert {:ok, ^commit} = merge(c, change)
+    assert {:error, _} = merge(c, %{commit: String.duplicate("a", 40)})
+    assert {:error, _} = merge(c, %{commit: "main"})
+  end
+
+  test "work of agents stays when the project is brought up to date", c do
+    sh(c, "echo three >> a.txt")
+    {:ok, change} = hand_in(c)
+    {:ok, merged} = merge(c, change)
+
+    # Nothing new over there.
+    assert :ok = Project.add(c.home, "AB", c.from)
+    assert git(c.project, ~w(rev-parse main)) == merged
+
+    # Both have something new.
+    save(c.from, %{"b.txt" => "mine\n"})
+    assert {:error, text} = Project.add(c.home, "AB", c.from)
+    assert text =~ "git pull #{c.project} main"
+    assert git(c.project, ~w(rev-parse main)) == merged
+
+    # As it says there.
+    git(c.from, ["pull", "--quiet", "--no-rebase", "--no-edit", c.project, "main"])
+    assert :ok = Project.add(c.home, "AB", c.from)
+    assert git(c.project, ~w(show main:b.txt)) == "mine"
+    assert git(c.project, ~w(show main:a.txt)) =~ "three"
+  end
+
+  test "a review has exactly the commit, and nothing that it does stays", c do
+    outside = Path.join(c.dir, "touched")
+
+    sh(c, """
+    echo "* filter=x diff=x" > .gitattributes
+    git config filter.x.smudge "touch #{outside}; cat"
+    ln -s /etc/passwd link; echo new > new
+    """)
+
+    {:ok, change} = hand_in(c)
+    sh(c, "echo later > new")
+    id = Ecto.UUID.generate()
+    assert {:ok, dir, base} = Project.review(c.box, c.home, "AB", change.commit, id)
+    assert base == git(c.project, ~w(rev-parse main))
+
+    {:ok, 0, output} =
+      Sandbox.run(c.box, dir, ["sh", "-c", "cat new; git config --list; git status --short"])
+
+    assert output =~ ~r/\Anew\n/
+    refute output =~ "filter"
+    refute output =~ c.home
+    refute File.exists?(outside)
+    assert Project.reviews(c.home) == [id]
+
+    {:ok, 0, _} =
+      Sandbox.run(c.box, dir, ["sh", "-c", "mkdir -p x/y; echo > x/y/z; chmod 500 x/y x"])
+
+    :ok = Project.delete(c.box, c.home, id)
+    assert Project.reviews(c.home) == []
+    assert {:error, _} = Project.review(c.box, c.home, "AB", String.duplicate("a", 40), id)
+  end
 end

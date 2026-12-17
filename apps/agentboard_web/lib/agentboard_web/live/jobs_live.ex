@@ -11,18 +11,15 @@ defmodule AgentboardWeb.JobsLive do
   defp load(socket), do: assign(socket, :jobs, Jobs.list(socket.assigns.current_scope))
 
   @impl true
-  def handle_event("allow", %{"job" => about, "on" => on}, %{assigns: assigns} = socket) do
+  def handle_event("allow", %{"job" => about, "on" => on}, socket) do
     [{index, permission}] = Map.to_list(about)
-    job = Enum.at(assigns.jobs, String.to_integer(index))
+    allow(socket, index, permission, on == "true")
+  end
 
-    case job && Jobs.allow(assigns.current_scope, job.name, permission, on == "true") do
-      {:ok, job} ->
-        message = gettext("Saved for every agent with the job %{job}", job: job.name)
-        {:noreply, socket |> put_flash(:info, message) |> load()}
-
-      _ ->
-        {:noreply, refused(socket)}
-    end
+  def handle_event("allow", %{"may" => may}, socket) do
+    [{index, about}] = Map.to_list(may)
+    [{permission, how}] = Map.to_list(about)
+    allow(socket, index, permission, Enum.find([true, :ask], false, &("#{&1}" == how)))
   end
 
   def handle_event("form", params, socket) do
@@ -44,6 +41,19 @@ defmodule AgentboardWeb.JobsLive do
         {:noreply, assign(socket, :form, form)}
 
       {:error, _} ->
+        {:noreply, refused(socket)}
+    end
+  end
+
+  defp allow(%{assigns: assigns} = socket, index, permission, how) do
+    job = Enum.at(assigns.jobs, String.to_integer(index))
+
+    case job && Jobs.allow(assigns.current_scope, job.name, permission, how) do
+      {:ok, job} ->
+        message = gettext("Saved for every agent with the job %{job}", job: job.name)
+        {:noreply, socket |> put_flash(:info, message) |> load()}
+
+      _ ->
         {:noreply, refused(socket)}
     end
   end
@@ -95,7 +105,7 @@ defmodule AgentboardWeb.JobsLive do
       <.job_table jobs={@jobs} change?={@current_scope.member.owner} />
       <p class="m under">
         {gettext(
-          "An agent may do what both its job and its role in a space allow. A space can also rule out files and commands."
+          "An agent may do what both its job and its role in a space allow. A space can also rule out files and commands. “Ask first” means a person says yes before it takes an issue by itself, changes files, or runs a command that isn't on the space's list."
         )}
       </p>
       <div class="box">

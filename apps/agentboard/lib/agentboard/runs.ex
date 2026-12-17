@@ -79,7 +79,9 @@ defmodule Agentboard.Runs do
     from r in Run,
       as: :run,
       join: s in subquery(Policy.readable_spaces(actor)),
-      on: s.id == r.space_id
+      on: s.id == r.space_id,
+      # Tests and merges are nobody's work.
+      where: not is_nil(r.member_id)
   end
 
   # A running one first, because an agent can answer someone while it works.
@@ -160,7 +162,8 @@ defmodule Agentboard.Runs do
 
   @doc """
   Stops what an agent is doing. The issue it has is Ready again, with its notes and
-  its copy of the project. Needs `:take_back` in that space.
+  its copy of the project. What it was checking goes to a person. Needs `:take_back` in
+  that space.
   """
   def stop(scope, run_id) do
     with {:ok, _} <- Policy.actor(scope),
@@ -169,6 +172,9 @@ defmodule Agentboard.Runs do
          {:ok, actor, _} <- Policy.space(scope, :take_back, run.space_id) do
       cond do
         run.state != :running -> {:error, :ended}
+        # Tests and merges belong to nobody, and end by themselves.
+        run.member_id == nil -> {:error, :forbidden}
+        run.kind == :review -> stop_review(scope, run)
         run.issue_id -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
         true -> stop_answer(actor, run)
       end
@@ -176,6 +182,23 @@ defmodule Agentboard.Runs do
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
     end
+  end
+
+  defp stop_review(scope, run) do
+    with {:ok, _} <-
+           Log.write(run.space_id, fn ->
+             with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
+               issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^run.issue_id)
+
+               if Run.finish(run.id, :stopped) do
+                 {issue, events} = Moves.ask_person(Moves.context(space, actor), issue, nil)
+                 {:ok, issue, events}
+               else
+                 {:unchanged, issue}
+               end
+             end
+           end),
+         do: :ok
   end
 
   defp stop_answer(actor, run) do

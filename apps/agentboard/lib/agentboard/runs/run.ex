@@ -1,10 +1,18 @@
 defmodule Agentboard.Runs.Run do
   @moduledoc """
-  One stretch of work by an agent: on an issue that it has, or to answer a message. It is:
+  One stretch of work, started by a runner. `kind` says what it is:
+
+    * `:work` - an agent works on an issue that it has
+    * `:answer` - an agent answers a message
+    * `:review` - an agent checks the work of someone else
+    * `:tests` - the tests of the space run on what was handed in
+    * `:merge` - what was handed in goes into the project
+
+  The last two are no agent's work, so they have no member and no model. It is:
 
     * `:running`
-    * `:finished` - it handed in, gave the issue back or answered
-    * `:stopped` - someone took the issue away
+    * `:finished` - it handed in, gave the issue back, answered or asked something
+    * `:stopped` - someone took the issue away, or it moved
     * `:paused` - the money for today is spent
     * `:failed` - something went wrong, see `reason`
     * `:lost` - the runner was gone, so another run goes on from there
@@ -19,6 +27,9 @@ defmodule Agentboard.Runs.Run do
   schema "runs" do
     field :model, :string
     field :runner, :string
+
+    field :kind, Ecto.Enum, values: [:work, :answer, :review, :tests, :merge], default: :work
+    field :turn, :integer
 
     field :state, Ecto.Enum, values: [:running, :finished, :stopped, :paused, :failed, :lost]
 
@@ -56,6 +67,17 @@ defmodule Agentboard.Runs.Run do
   @doc "Ends the run on an issue that its agent doesn't have any more."
   def stop(issue),
     do: finish_all(from(r in __MODULE__, where: r.issue_id == ^issue.id), :stopped, nil)
+
+  @doc "Ends whoever checks, tests or merges an issue, because it moved or someone else was asked."
+  def stop_checks(issue) do
+    finish_all(
+      from(r in __MODULE__,
+        where: r.issue_id == ^issue.id and r.kind in [:review, :tests, :merge]
+      ),
+      :stopped,
+      nil
+    )
+  end
 
   @doc "Ends whatever an agent is doing, because its account is closed."
   def stop_all(member),

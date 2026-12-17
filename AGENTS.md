@@ -14,6 +14,9 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - `Log.write/2` gets the ids of the records an event is about, and `Agentboard.Events.about/4` reads a history from them
 - The runner only talks to `Agentboard.Desk`, with the scope of one run. The Desk isn't in `exports`, so the web can't use it. It trusts its caller to act for any agent
 - Files of a project are touched and commands run only through `AgentboardRunner.Sandbox`, also when a file is only read. Never use `File` or `System.cmd` on a copy: what's in it may be a trap. Give programs outside no secrets in their environment or arguments
+- Only `AgentboardRunner.Project.merge/6` changes the main branch of a project, after the checks. Never give an agent a way to it
+- Tests and merges are runs without a member. Their scope has `member: nil`, `Agentboard.Policy` refuses it everything, and only `Desk.brief_task/1` and `Desk.done/2` take it. What they do is an event without an actor, so pages have to expect `actor: nil`
+- What an agent asks goes through `Desk.ask/2`, and people answer with `Agentboard.Questions`. An answer that allows something has to come from a person. Silence never allows anything
 - Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
 - `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo

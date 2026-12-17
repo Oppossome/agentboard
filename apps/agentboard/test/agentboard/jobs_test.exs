@@ -31,7 +31,7 @@ defmodule Agentboard.JobsTest do
     assert may(c.agent, c.space) == [:work, :files]
 
     # What nobody can give an agent can't come from its job either.
-    for p <- ~w(review manage_roles nonsense),
+    for p <- ~w(manage_roles nonsense),
         do: assert({:error, :not_found} = Jobs.allow(owner, "Engineer", p, true))
 
     assert {:error, :not_found} = Jobs.allow(owner, "Nothing", "work", true)

@@ -25,19 +25,21 @@ defmodule Agentboard.Jobs do
   end
 
   @doc """
-  Allows every agent with a job something, or takes it away. It counts at once: what they
-  can't do any more is given back.
+  Says whether every agent with a job may do something: `true`, `false`, or `:ask` if it has
+  to ask a person first. It counts at once: what they can't do any more is given back.
   """
-  def allow(scope, name, permission, on?) when is_boolean(on?) do
+  def allow(scope, name, permission, how) when how in [true, false, :ask] do
     with {:ok, _} <- Policy.organisation(scope, :change_jobs) do
       Log.write_everywhere(fn ->
         with {:ok, actor} <- Policy.organisation(scope, :change_jobs),
-             [permission] <- Permissions.load([permission], Permissions.job()),
+             [permission] <- Permissions.load([permission], known(how)),
              %Job{} = job <- Repo.get(Job, name) do
-          others = List.delete(job.allows, to_string(permission))
-          allows = if on?, do: others ++ [to_string(permission)], else: others
-          changed = job |> Ecto.Changeset.change(allows: allows) |> Repo.update!()
-          body = %{"job" => name, "permission" => to_string(permission), "on" => on?}
+          name_of = to_string(permission)
+          allows = List.delete(job.allows, name_of) ++ if(how, do: [name_of], else: [])
+          asks = List.delete(job.asks, name_of) ++ if(how == :ask, do: [name_of], else: [])
+          changed = job |> Ecto.Changeset.change(allows: allows, asks: asks) |> Repo.update!()
+          body = %{"job" => name, "permission" => name_of, "on" => how != false}
+          body = if how == :ask, do: Map.put(body, "ask", true), else: body
           events = [{nil, {actor.id, "job.allowed", body}} | Moves.settle_everywhere(actor)]
           {:ok, Job.load(changed), events}
         else
@@ -47,4 +49,8 @@ defmodule Agentboard.Jobs do
       end)
     end
   end
+
+  # Some things aren't worth a question.
+  defp known(:ask), do: Permissions.ask()
+  defp known(_), do: Permissions.job()
 end

@@ -24,7 +24,7 @@ defmodule Agentboard.Spaces.Role do
   @maintainer @member ++
                 [:take_back, :manage_members, :change_workflow, :change_settings, :skip_review]
 
-  @agent [:work, :post]
+  @agent [:work, :post, :review]
 
   @primary_key false
   schema "roles" do

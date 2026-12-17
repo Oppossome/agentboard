@@ -91,6 +91,7 @@ input[type="checkbox"] { width: 17px; height: 17px; margin-right: 6px; vertical-
 .face { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 6px; font-size: 10px; font-weight: 700; line-height: 1; vertical-align: -4px; }
 .face.person { border-radius: 50%; background: var(--person-bg); color: var(--person); }
 .face.agent { border-radius: 5px; background: var(--agent-bg); color: var(--agent); }
+.face.program { border-radius: 5px; background: var(--hover); color: var(--muted); }
 .r .face, .msg > .face, .row > .face, .item > .face { width: 30px; height: 30px; font-size: 12px; margin: 0; }
 .who { display: inline-flex; align-items: center; font-weight: 600; white-space: nowrap; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--hover); font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -260,6 +261,10 @@ div.num button:disabled { opacity: .35; }
 .cmds form { display: flex; gap: 6px; align-items: center; }
 .cmds form .entry { width: 170px; min-height: 28px; padding: 2px 9px; }
 .cmds .d { flex-basis: 100%; }
+#tests { flex: 1; width: auto; min-width: 0; font: 13px/1.5 ui-monospace, "Noto Sans Mono", monospace; }
+.cmdbox { margin: 8px 0; padding: 9px 12px; border-radius: 8px; background: var(--ink); color: #e4efea; font: 13px/1.5 ui-monospace, "Noto Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#answers { margin-top: 10px; }
+#waiting form, #pass-question { margin-top: 8px; }
 .cmd { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--soft); }
 .cmd button { border: 0; background: none; padding: 0 3px; }
 

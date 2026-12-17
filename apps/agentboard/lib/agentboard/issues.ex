@@ -6,13 +6,16 @@ defmodule Agentboard.Issues do
   runs out. Only a result moves it on: whoever works hands it in, and whoever checks
   says that it passed or lists the problems. The workflow decides where that leads.
 
+  A check can be done by an agent whose job it is, or by a person. Work that an agent handed
+  in as a commit has to be in the project before it's done, see `Agentboard.Issues.Moves`.
+
   Nobody checks what they worked on. If nobody else can either, it waits, or someone whose
   role allows it skips the check. That needs a reason and is never shown as an approval.
   """
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Change, Issue, Moves, Notice, Result, Words}
+  alias Agentboard.Issues.{Issue, Moves, Notice, Question, Result, Words}
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
@@ -34,7 +37,8 @@ defmodule Agentboard.Issues do
   the #{@finished} that were finished last. `counts` has how many there are in each stage.
 
   `sent_back` holds the ids of those that failed their last check and are worked on again,
-  and `skipped` those where a check of the newest version was skipped.
+  and `skipped` those where a check of the newest version was skipped. `asking` holds those
+  with a question that waits for an answer.
   """
   def board(scope, space_id) do
     with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
@@ -64,7 +68,8 @@ defmodule Agentboard.Issues do
          issues: Repo.preload(open ++ finished, [:reviewer, :space, claim: :member]),
          counts: Map.new(counts),
          sent_back: sent_back(open, workflow),
-         skipped: skipped(open ++ finished)
+         skipped: skipped(open ++ finished),
+         asking: asking(space)
        }}
     end
   end
@@ -84,6 +89,12 @@ defmodule Agentboard.Issues do
     |> MapSet.new(&elem(&1, 0))
   end
 
+  defp asking(space) do
+    from(q in Question.open(), where: q.space_id == ^space.id, select: q.issue_id)
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
   defp skipped(issues) do
     ids = Enum.map(issues, & &1.id)
 
@@ -98,7 +109,9 @@ defmodule Agentboard.Issues do
 
   @doc """
   One issue by its number, with its claim and results. `stage` is the one it's in, as it
-  was when the issue came in. `reviewers` are the people who may check it. `skipping` says
+  was when the issue came in. `reviewers` are the people who may check it, and `agents`
+  the agents that can. `kinds` is what the workflow takes it for: its kind, and `"touch"`
+  if it changes files that have to do with logins. `skipping` says
   whether whoever asks may skip the check it waits for: `:yes`, `:no`, or `:required` if
   that would take a permission from the owner.
   """
@@ -115,11 +128,21 @@ defmodule Agentboard.Issues do
           :runs,
           claim: :member,
           changes: :member,
-          results: :member
+          results: :member,
+          questions: [:member, :to, :answered_by]
         ])
 
-      found = %{issue: issue, stage: Moves.stage(issue), reviewers: Moves.reviewers(space, issue)}
-      {:ok, Map.put(found, :skipping, skipping(Moves.context(space, actor), issue))}
+      c = Moves.context(space, actor)
+
+      {:ok,
+       %{
+         issue: issue,
+         stage: Moves.stage(issue),
+         reviewers: Moves.reviewers(space, issue),
+         agents: Moves.agents(c, issue),
+         kinds: Moves.kinds(c, issue),
+         skipping: skipping(c, issue)
+       }}
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
@@ -141,7 +164,7 @@ defmodule Agentboard.Issues do
         from [issue: i] in Moves.query(),
           join: s in subquery(Policy.own_spaces(actor)),
           on: s.id == i.space_id,
-          where: not is_nil(i.waiting),
+          where: i.waiting in [:review, :stuck],
           where:
             i.reviewer_id == ^actor.id or
               (is_nil(i.reviewer_id) and
@@ -436,11 +459,11 @@ defmodule Agentboard.Issues do
   end
 
   @doc """
-  Says how an issue did in its stage: `:passed`, or `{:failed, problems}` with a list of
-  texts. That is the only way forward, and the workflow decides where it leads.
+  Says how an issue did in its stage: `:passed` or `{:passed, summary}`, or
+  `{:failed, problems}` with a list of texts. That is the only way forward, and the workflow decides where it leads.
 
   Where someone works, only whoever has it can say so, and it can't fail. Where someone
-  checks, only the person who was asked. `turn` is the one they saw. If the issue moved
+  checks, only the person or agent who was asked. `turn` is the one they saw. If the issue moved
   since, the answer is `{:error, :moved}`.
 
   An agent that hands in files says what `change` it made, see `Agentboard.Issues.Change`.
@@ -453,6 +476,7 @@ defmodule Agentboard.Issues do
       cond do
         needs not in Policy.permissions(c.actor, c.space) -> {:error, :forbidden}
         issue.turn != turn -> {:error, :moved}
+        type == :work and issue.waiting != nil -> {:error, :forbidden}
         type == :work and result == :passed -> hand_in(c, issue, change)
         type == :work -> {:error, :invalid}
         type == :check and issue.waiting == :review -> check(scope, c, issue, result)
@@ -465,28 +489,17 @@ defmodule Agentboard.Issues do
     with {:ok, _} <- own_claim(c, issue) do
       # First, because an issue that is done afterwards stops whoever works on it.
       Run.finish(c.run_id, :finished)
-      {issue, [handed_in | events]} = Moves.hand_in(c, issue)
-      {:ok, issue, [keep(c, issue, change, handed_in) | events]}
+      {issue, events} = Moves.hand_in(c, issue, change)
+      {:ok, issue, events}
     end
-  end
-
-  defp keep(_c, _issue, nil, event), do: event
-
-  defp keep(c, issue, change, {actor_id, kind, body, about}) do
-    Repo.insert!(
-      struct!(
-        Change,
-        Map.merge(change, %{issue_id: issue.id, member_id: c.actor.id, version: issue.version})
-      )
-    )
-
-    {actor_id, kind, Map.put(body, "commit", change.commit), about}
   end
 
   defp check(scope, c, issue, result) do
     with :ok <- asked(scope, c, issue),
-         {:ok, problems} <- problems(result) do
-      {issue, events} = Moves.checked(c, issue, problems)
+         {:ok, problems, summary} <- found(result) do
+      # First too, because whoever checks is stopped when it moves.
+      Run.finish(c.run_id, :finished)
+      {issue, events} = Moves.checked(c, issue, problems, summary)
       {:ok, issue, events}
     end
   end
@@ -494,7 +507,7 @@ defmodule Agentboard.Issues do
   # The one who was asked, who still has to be someone who may check it.
   defp asked(scope, c, issue) do
     with {:ok, _, _} <- Policy.space(scope, :review, c.space.id) do
-      reviewers = Moves.reviewers(c.space, issue)
+      reviewers = Moves.reviewers(c.space, issue) ++ Moves.agents(c, issue)
 
       cond do
         issue.reviewer_id != c.actor.id -> {:error, :forbidden}
@@ -504,15 +517,18 @@ defmodule Agentboard.Issues do
     end
   end
 
-  defp problems(:passed), do: {:ok, []}
+  defp found(:passed), do: {:ok, [], nil}
 
-  defp problems({:failed, [_ | _] = problems}) when length(problems) <= @problems do
+  defp found({:passed, summary}),
+    do: with({:ok, summary} <- Words.tidy(summary, @message_length), do: {:ok, [], summary})
+
+  defp found({:failed, [_ | _] = problems}) when length(problems) <= @problems do
     tidy = for p <- problems, {:ok, text} <- [Words.tidy(p, @problem_length)], do: text
-    if length(tidy) == length(problems), do: {:ok, tidy}, else: {:error, :invalid}
+    if length(tidy) == length(problems), do: {:ok, tidy, nil}, else: {:error, :invalid}
   end
 
-  defp problems({:failed, []}), do: {:error, :no_problems}
-  defp problems(_), do: {:error, :invalid}
+  defp found({:failed, []}), do: {:error, :no_problems}
+  defp found(_), do: {:error, :invalid}
 
   @doc """
   Moves an issue on without the check it waits for. It takes a reason, which its history
@@ -521,6 +537,7 @@ defmodule Agentboard.Issues do
   `{:error, :required}`.
 
   With a check or a stage for work after this one, it goes there and isn't finished yet.
+  There is no way past bringing it into the project.
   """
   def skip_review(scope, issue_id, turn, reason) do
     change(scope, :skip_review, issue_id, fn c, issue ->
@@ -542,7 +559,9 @@ defmodule Agentboard.Issues do
     may = Policy.permissions(c.actor, c.space)
 
     cond do
-      issue.waiting == nil or :skip_review not in may -> :no
+      issue.waiting in [nil, :merge] or :skip_review not in may -> :no
+      # It failed to fit into the project, and no check is left to skip.
+      Moves.stage(issue).type != :check -> :no
       Moves.last_chance?(c, issue) and :skip_required_review not in may -> :required
       true -> :yes
     end
@@ -555,6 +574,9 @@ defmodule Agentboard.Issues do
   def decide(scope, issue_id, turn, answer) when answer in [:once_more, :someone_else] do
     change(scope, :review, issue_id, fn c, issue ->
       cond do
+        c.actor.kind != :person ->
+          {:error, :forbidden}
+
         issue.turn != turn ->
           {:error, :moved}
 
@@ -576,16 +598,20 @@ defmodule Agentboard.Issues do
   end
 
   @doc """
-  Lets another person decide about an issue that waits, or takes that over. Any person in
-  the space whose role allows reviews can, but not someone who worked on it.
+  Lets someone else decide about an issue that waits, or takes that over. Any person in the
+  space whose role allows reviews can do that, but nobody decides who worked on it. Where
+  the stage asks for an agent, it can be one of those too.
   """
   def ask_someone(scope, issue_id, member_id) do
     change(scope, :review, issue_id, fn c, issue ->
-      reviewers = Moves.reviewers(c.space, issue)
-      member = Enum.find(reviewers, &(&1.id == member_id))
+      able = Moves.reviewers(c.space, issue) ++ Moves.agents(c, issue)
+      member = Enum.find(able, &(&1.id == member_id))
 
       cond do
-        issue.waiting == nil ->
+        c.actor.kind != :person ->
+          {:error, :forbidden}
+
+        issue.waiting not in [:review, :stuck] ->
           {:error, :moved}
 
         member == nil ->
@@ -595,8 +621,9 @@ defmodule Agentboard.Issues do
           {:unchanged, issue}
 
         true ->
-          issue = issue |> Ecto.Changeset.change(reviewer_id: member.id) |> Repo.update!()
-          {:ok, issue, Moves.event(c, issue, "issue.review_given", %{"asked" => member.name})}
+          body = %{"asked" => member.name}
+          {issue, events} = Moves.give_review(c, issue, member, body, issue.waiting)
+          {:ok, issue, events}
       end
     end)
   end
@@ -625,7 +652,9 @@ defmodule Agentboard.Issues do
         true ->
           {:ok, new} = issue |> Issue.changeset(%{kind: kind}) |> Repo.update()
           body = %{"field" => "kind", "old" => old, "new" => kind}
-          {:ok, new, Moves.event(c, new, "issue.changed", body)}
+          changed = Moves.event(c, new, "issue.changed", body)
+          {new, events} = Moves.hold(c, new)
+          {:ok, new, [changed | events]}
       end
     end)
   end

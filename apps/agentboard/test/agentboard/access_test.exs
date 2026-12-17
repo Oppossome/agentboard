@@ -14,6 +14,7 @@ defmodule Agentboard.AccessTest do
     Jobs,
     Members,
     Permissions,
+    Questions,
     Runs,
     Spaces,
     Workflow,
@@ -69,6 +70,27 @@ defmodule Agentboard.AccessTest do
       (found || Repo.insert!(issue)).id
     else
       _ -> space.id
+    end
+  end
+
+  # A question about that issue, for the lead.
+  defp question(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      id ->
+        agent = agent()
+
+        Repo.insert!(%Issues.Question{
+          space_id: space.id,
+          issue_id: id,
+          member_id: agent.id,
+          to_id: space.lead_id,
+          kind: :question,
+          text: "Which?",
+          options: ["This"]
+        }).id
     end
   end
 
@@ -141,6 +163,9 @@ defmodule Agentboard.AccessTest do
       {Issues, :change_kind, 3} => &Issues.change_kind(&1, issue(&2), "data"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
       {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
+      {Questions, :people, 2} => &Questions.people(&1, question(&2)),
+      {Questions, :answer, 3} => &Questions.answer(&1, question(&2), {:option, 1}),
+      {Questions, :give, 3} => &Questions.give(&1, question(&2), &2.lead_id),
       {Runs, :readiness, 2} => &Runs.readiness(&1, &2.id),
       {Runs, :stop, 2} => &Runs.stop(&1, run(&2)),
       {Workflows, :get, 2} => &Workflows.get(&1, &2.id),
@@ -196,6 +221,7 @@ defmodule Agentboard.AccessTest do
     %{
       {Issues, :waiting, 1} => &Issues.waiting/1,
       {Issues, :notices, 1} => &Issues.notices/1,
+      {Questions, :waiting, 1} => &Questions.waiting/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
       {Jobs, :list, 1} => &Jobs.list/1,
@@ -218,6 +244,7 @@ defmodule Agentboard.AccessTest do
             Issues,
             Jobs,
             Members,
+            Questions,
             Runs,
             Spaces,
             Workflows
@@ -310,6 +337,7 @@ defmodule Agentboard.AccessTest do
           :result,
           :decide,
           :ask_someone,
+          :answer,
           :change_kind,
           :write,
           :save,
@@ -360,6 +388,7 @@ defmodule Agentboard.AccessTest do
           :bring_back,
           :decide,
           :ask_someone,
+          :answer,
           :save,
           :use_ready_made
         ],
@@ -416,7 +445,7 @@ defmodule Agentboard.AccessTest do
   # What each function needs, for someone who is in the space. Those that aren't here are
   # for everyone in it.
   @needs %{
-    work: ~w(create_issue create_from_message claim give renew change_kind write)a,
+    work: ~w(create_issue create_from_message claim give renew change_kind write answer)a,
     take_back: ~w(stop)a,
     post: ~w(post)a,
     review: ~w(decide ask_someone)a,
@@ -462,6 +491,8 @@ defmodule Agentboard.AccessTest do
 
       for {{module, name, _}, call} <- in_space(), name != :leave do
         name = if {module, name} == {Issues, :create}, do: :create_issue, else: name
+        # Only a person lets someone else answer.
+        name = if {module, name} == {Questions, :give}, do: :answer, else: name
         needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
 
         allowed? =
@@ -475,7 +506,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(stop renew release result decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->
@@ -490,7 +521,7 @@ defmodule Agentboard.AccessTest do
     {:ok, roles} = Spaces.roles(scope(lead), space(lead).id)
     roles = Map.new(roles, &{&1.key, &1.permissions})
     assert Map.keys(roles) == ~w(agent lead maintainer member)
-    assert roles["agent"] == [:work, :post]
+    assert roles["agent"] == [:work, :post, :review]
     assert roles["lead"] == Permissions.space()
     assert roles["lead"] -- roles["maintainer"] == [:manage_roles]
     assert roles["member"] == ~w(work post review arrange_chats)a

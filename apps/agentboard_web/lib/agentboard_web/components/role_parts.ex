@@ -66,7 +66,7 @@ defmodule AgentboardWeb.RoleParts do
           <tr :for={p <- @permissions}>
             <td>{permission(p)}</td>
             <td :for={r <- @roles}>
-              <span :if={p not in Permissions.for(r.kind)} class="d">{missing(p)}</span>
+              <span :if={p not in Permissions.for(r.kind)} class="d">{gettext("Never")}</span>
               <.switch
                 :if={p in Permissions.for(r.kind)}
                 id={"allow-#{r.key}-#{p}"}
@@ -106,10 +106,6 @@ defmodule AgentboardWeb.RoleParts do
 
   defp held(%{kind: :person, held: n}), do: ngettext("1 person", "%{count} people", n)
   defp held(%{kind: :agent, held: n}), do: ngettext("1 agent", "%{count} agents", n)
-
-  # What a role for agents can't have. They will review, once there are agents that do.
-  defp missing(:review), do: gettext("Not yet")
-  defp missing(_), do: gettext("Never")
 
   @doc "What a new role for people or agents starts with, as the fields of its form."
   def new_role(kind),

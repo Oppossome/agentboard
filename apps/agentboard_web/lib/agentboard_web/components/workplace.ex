@@ -3,8 +3,14 @@ defmodule AgentboardWeb.Workplace do
   use Phoenix.Component
   use Gettext, backend: AgentboardWeb.Gettext
 
-  @doc "Round is a person, square is an agent."
-  attr :member, :map, required: true
+  @doc "Round is a person, square is an agent. What nobody did was agentboard itself."
+  attr :member, :any, required: true
+
+  def face(%{member: nil} = assigns) do
+    ~H"""
+    <span class="face program" aria-hidden="true">ab</span>
+    """
+  end
 
   def face(assigns) do
     ~H"""

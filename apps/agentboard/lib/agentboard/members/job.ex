@@ -3,6 +3,9 @@ defmodule Agentboard.Members.Job do
   What an agent is for, and what it may do for that. The same in every space. Its role in
   a space can allow less, and so can the space's rules.
 
+  `asks` are those of `allows` where an agent asks a person first, see
+  `Agentboard.Issues.Question`.
+
   A person's job is only a text and allows nothing by itself.
   """
   use Ecto.Schema
@@ -15,16 +18,17 @@ defmodule Agentboard.Members.Job do
   schema "jobs" do
     field :about, :string, default: ""
     field :allows, {:array, :string}, default: []
+    field :asks, {:array, :string}, default: []
     timestamps(type: :utc_datetime_usec)
   end
 
   @doc "What a job allows. One that doesn't exist allows nothing."
-  def allows(name) do
-    case Repo.get(__MODULE__, name || "") do
-      nil -> []
-      job -> load(job).allows
-    end
-  end
+  def allows(name), do: get(name).allows
+
+  @doc "What a job allows only after a person said yes."
+  def asks(name), do: get(name).asks
+
+  defp get(name), do: load(Repo.get(__MODULE__, name || "") || %__MODULE__{})
 
   @doc "A new one starts with everything. The spaces still decide."
   def new(attrs) do
@@ -38,5 +42,9 @@ defmodule Agentboard.Members.Job do
     |> unique_constraint(:name, name: :jobs_pkey, message: "is already the name of a job")
   end
 
-  def load(job), do: %{job | allows: Permissions.load(job.allows, Permissions.job())}
+  def load(job) do
+    allows = Permissions.load(job.allows, Permissions.job())
+    asks = for p <- Permissions.load(job.asks, Permissions.ask()), p in allows, do: p
+    %{job | allows: allows, asks: asks}
+  end
 end

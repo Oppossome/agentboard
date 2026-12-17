@@ -108,7 +108,7 @@ defmodule Agentboard.Events do
 
   defp in_space(space) do
     from e in Event,
-      join: a in assoc(e, :actor),
+      left_join: a in assoc(e, :actor),
       as: :actor,
       where: e.space_id == ^space.id and e.kind != "message.posted",
       preload: [actor: a]

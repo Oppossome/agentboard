@@ -6,8 +6,12 @@ defmodule Agentboard.Issues.Issue do
   approves something that changed in the meantime. `version` counts how many times
   finished work was handed in.
 
-  While `waiting` is set, the `reviewer` decides: about a `:review`, or what to do
-  with work that is `:stuck` because it failed too often.
+  `waiting` says what has to happen before it can move:
+
+    * `:review` - the `reviewer` checks it, a person or an agent
+    * `:stuck` - it failed too often, and the `reviewer` decides what now
+    * `:tests` - the runner runs the tests of the space
+    * `:merge` - all checks passed, and the runner brings it into the project
   """
   use Agentboard.Schema
   alias Agentboard.Issues.{Claim, Result}
@@ -27,7 +31,7 @@ defmodule Agentboard.Issues.Issue do
     field :settings_version, :integer
     field :turn, :integer, default: 1
     field :version, :integer, default: 0
-    field :waiting, Ecto.Enum, values: [:review, :stuck]
+    field :waiting, Ecto.Enum, values: [:tests, :review, :stuck, :merge]
     field :chat_id, :binary_id
     field :message_number, :integer
     field :finished_at, :utc_datetime_usec
@@ -40,6 +44,7 @@ defmodule Agentboard.Issues.Issue do
     has_many :runs, Agentboard.Runs.Run, preload_order: [asc: :inserted_at]
     has_one :claim, Claim, where: [ended_at: nil]
     has_many :claims, Claim, preload_order: [asc: :number]
+    has_many :questions, Agentboard.Issues.Question, preload_order: [asc: :inserted_at]
     has_many :results, Result, preload_order: [asc: :inserted_at]
     timestamps()
   end

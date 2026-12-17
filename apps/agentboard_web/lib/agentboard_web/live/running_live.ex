@@ -239,14 +239,20 @@ defmodule AgentboardWeb.RunningLive do
             value={@open.run.id}
             yes={gettext("Stop it")}
           >
-            {if @open.run.issue,
-              do:
+            {cond do
+              @open.run.kind == :review ->
+                gettext("A person checks %{ref} instead.", ref: @open.run.issue.ref)
+
+              @open.run.issue ->
                 gettext(
                   "%{ref} is Ready again, with its notes and all changes. %{name} doesn't take it again by itself.",
                   ref: @open.run.issue.ref,
                   name: @open.member.name
-                ),
-              else: gettext("The question stays without an answer.")}
+                )
+
+              true ->
+                gettext("The question stays without an answer.")
+            end}
           </.confirm>
 
           <p :if={@open.run && @open.run.reason && !@open.running?} class="quiet">

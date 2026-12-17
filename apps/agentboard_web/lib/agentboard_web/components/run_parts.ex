@@ -86,6 +86,14 @@ defmodule AgentboardWeb.RunParts do
   def idle(_, _, %{state: state, reason: reason}) when state in [:paused, :failed], do: reason
   def idle(agent, _, _), do: gettext("%{name} starts in a moment.", name: agent.name)
 
+  @doc "Why a test run or a merge doesn't happen right now, or `nil` while it does."
+  def held_up(ready, _) when ready != :ready, do: not_ready(ready)
+
+  def held_up(_, %{state: :failed, reason: reason}),
+    do: gettext("It didn't work, and is tried again soon: %{reason}", reason: reason)
+
+  def held_up(_, _), do: nil
+
   attr :changes, :list, required: true
 
   @doc "What agents handed in, the newest first."
@@ -97,6 +105,9 @@ defmodule AgentboardWeb.RunParts do
         {gettext("Commit")} <code class="commit">{c.commit}</code>
         {gettext("on the branch")} <code>{c.branch}</code>
       </p>
+      <p :if={c.merged} class="m">
+        {gettext("In the project as")} <code class="commit">{c.merged}</code>
+      </p>
       <details :for={f <- c.files} class="diff">
         <summary>
           <code>{f["path"]}</code>
@@ -104,6 +115,9 @@ defmodule AgentboardWeb.RunParts do
         </summary>
         <pre :if={f["patch"] != ""} phx-no-format>{f["patch"]}</pre>
       </details>
+      <p :if={length(c.paths) > length(c.files)} class="m">
+        {ngettext("And 1 more file", "And %{count} more files", length(c.paths) - length(c.files))}
+      </p>
     </section>
     """
   end

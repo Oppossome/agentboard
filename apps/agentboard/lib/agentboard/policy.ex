@@ -45,6 +45,8 @@ defmodule Agentboard.Policy do
     end
   end
 
+  # The program itself, when it tests or merges something. It only does that.
+  def actor(%Scope{}), do: {:error, :forbidden}
   def actor(nil), do: {:error, :forbidden}
 
   @doc "Asks about something in the whole organisation."

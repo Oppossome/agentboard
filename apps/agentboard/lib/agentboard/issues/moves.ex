@@ -7,30 +7,37 @@ defmodule Agentboard.Issues.Moves do
   the only way into a stage.
 
   Between Ready and Done an issue always has a holder.
+
+  Work that was handed in as a commit isn't finished before that is in the project. Only
+  the runner does that, so the issue waits for it in its last stage, see `merged/2`.
   """
   import Ecto.Changeset
   import Ecto.Query
   alias Agentboard.Members.Member
-  alias Agentboard.Issues.{Claim, Expiry, Issue, Notice, Result, WaitAlarm}
+  alias Agentboard.Issues.{Asking, Change, Claim, Expiry, Issue, Notice, Result, WaitAlarm}
   alias Agentboard.{Policy, Repo, Workflow, Workflows}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
 
   @claim_days 7
+  # How often work may fail to fit into the project before a person is asked.
+  @most_merges 3
 
   def claim_days, do: @claim_days
 
   @doc "What moving needs to know. Only valid inside one transaction."
   def context(space, actor) do
     {settings, version} = Settings.newest(space)
-    context(space, actor, settings.workflow, version)
+    context(space, actor, settings, version)
   end
 
-  def context(space, actor, workflow, version) do
+  def context(space, actor, settings, version) do
     %{
       space: space,
-      actor: actor,
-      flow: workflow,
+      # Nobody did it, when it was the program itself.
+      actor: actor || %{id: nil},
+      settings: settings,
+      flow: settings.workflow,
       version: version,
       required: Workflows.required()
     }
@@ -60,6 +67,41 @@ defmodule Agentboard.Issues.Moves do
     {c.actor.id, kind, body, [issue.id]}
   end
 
+  @doc "What was handed in as this version, if that was files."
+  def handed_in(issue) do
+    Repo.one(
+      from c in Change,
+        where: c.issue_id == ^issue.id and c.version == ^issue.version,
+        order_by: [desc: c.inserted_at],
+        limit: 1
+    )
+  end
+
+  defp commit(issue), do: with(%{commit: commit} <- handed_in(issue), do: commit)
+
+  @doc """
+  What kind of work it is, for the workflow: the one that someone chose, and `"touch"` if
+  it changes files that have to do with logins or permissions.
+  """
+  def kinds(c, issue) do
+    paths =
+      Repo.one(
+        from x in Change,
+          where: x.issue_id == ^issue.id,
+          order_by: [desc: x.inserted_at],
+          limit: 1,
+          select: x.paths
+      ) || []
+
+    touches? =
+      Enum.any?(paths, fn path ->
+        path = String.downcase(path)
+        Enum.any?(c.settings.touch, &String.contains?(path, &1))
+      end)
+
+    if touches?, do: [to_string(issue.kind), "touch"], else: [to_string(issue.kind)]
+  end
+
   ## Claims
 
   def holder(issue),
@@ -74,7 +116,14 @@ defmodule Agentboard.Issues.Moves do
   @doc "Gives a free issue to a member, who starts in the first stage where someone works."
   def take(c, issue, member) do
     last = Repo.one(from x in Claim, where: x.issue_id == ^issue.id, select: max(x.number)) || 0
-    Repo.insert!(%Claim{issue_id: issue.id, member_id: member.id, number: last + 1})
+
+    Repo.insert!(%Claim{
+      issue_id: issue.id,
+      member_id: member.id,
+      by_id: c.actor.id,
+      number: last + 1
+    })
+
     enter(c, issue, Workflow.first_work(c.flow))
   end
 
@@ -89,6 +138,9 @@ defmodule Agentboard.Issues.Moves do
   @doc "Puts an issue back in Ready. What was written and found stays with it."
   def release(c, issue), do: enter(c, issue, hd(c.flow.stages))
 
+  @doc "Stops the time of a claim, while someone else has to act. So nobody loses an issue then."
+  def stop_time(issue), do: Repo.update_all(open_claim(issue), set: [until: nil])
+
   # Whoever works on it stops at once, unless their run ended because of what they did.
   defp end_claim(issue) do
     Run.stop(issue)
@@ -99,7 +151,10 @@ defmodule Agentboard.Issues.Moves do
 
   @doc "Puts an issue in a stage, and starts what that stage does."
   def enter(c, issue, stage, automation \\ nil) do
-    checked_before? = stage(issue).type == :check
+    came_from = stage(issue).type
+    # What was about the stage it was in is over.
+    Run.stop_checks(issue)
+    Asking.withdraw(issue)
 
     changes = %{
       stage: stage.id,
@@ -120,12 +175,16 @@ defmodule Agentboard.Issues.Moves do
           {changes, %{}}
 
         :check ->
-          # Nobody loses an issue while someone else has to act.
-          Repo.update_all(open_claim(issue), set: [until: nil])
-          version = if checked_before?, do: issue.version, else: issue.version + 1
-          {reviewer, body} = ask(c, issue, automation)
-          review = %{waiting: :review, reviewer_id: reviewer && reviewer.id, version: version}
-          {Map.merge(changes, review), Map.put(body, "version", version)}
+          stop_time(issue)
+          # Moved there by someone who changed the workflow, it's a version too.
+          new? = came_from != :check and not Map.get(c, :handed_in, false)
+          version = if new?, do: issue.version + 1, else: issue.version
+
+          {check, body} =
+            start_check(c, %{issue | version: version, waiting: nil}, stage, automation)
+
+          check = Map.put(check, :version, version)
+          {Map.merge(changes, check), Map.put(body, "version", version)}
 
         :done ->
           end_claim(issue)
@@ -134,13 +193,31 @@ defmodule Agentboard.Issues.Moves do
 
     issue = issue |> change(changes) |> Repo.update!()
     tell(c, issue, :enter, stage)
-    if fitting(c.flow, :wait, stage, issue, :tell) != [], do: WaitAlarm.plan(issue)
+    if fitting(c, :wait, stage, issue, :tell) != [], do: WaitAlarm.plan(issue)
 
     body =
       Map.merge(body, %{"stage" => stage.id, "name" => stage.name, "type" => "#{stage.type}"})
 
     {issue, [event(c, issue, "stage.entered", body)]}
   end
+
+  # The tests come first, so nobody reads what doesn't work.
+  defp start_check(c, issue, stage, automation) do
+    if tests?(c, issue, stage) do
+      {%{waiting: :tests, reviewer_id: nil}, %{"tests" => true}}
+    else
+      {reviewer, body} = ask(c, issue, stage, automation)
+      {%{waiting: :review, reviewer_id: reviewer && reviewer.id}, body}
+    end
+  end
+
+  # Without a commit there's nothing to test, and then someone has to look.
+  defp tests?(c, issue, stage) do
+    c.settings.tests != "" and stage.who == :agent and commit(issue) != nil and
+      (stage.tests or only_tests?(c, issue, stage))
+  end
+
+  defp only_tests?(c, issue, stage), do: fitting(c, :enter, stage, issue, :tests) != []
 
   ## Who decides
 
@@ -153,9 +230,55 @@ defmodule Agentboard.Issues.Moves do
     Repo.all(from m in Policy.people_who(space, :review), where: m.id not in subquery(had))
   end
 
-  # Agents can't check anything yet, so a person does it, also where the stage asks for an agent.
-  defp ask(c, issue, automation \\ nil) do
-    reviewer = List.first(reviewers(c.space, issue))
+  @doc """
+  The agents that can check an issue where it is: with the job that the stage asks for, a
+  model, and files to look at. Never one that had it. The one that checked it before comes
+  first, then who has the fewest to check.
+  """
+  def agents(c, issue, stage \\ nil) do
+    stage = stage || stage(issue)
+
+    if stage.type == :check and stage.who == :agent and c.settings.files and
+         issue.waiting != :stuck and commit(issue) != nil do
+      had = from x in Claim, where: x.issue_id == ^issue.id, select: x.member_id
+
+      checked =
+        from r in Result,
+          where: r.issue_id == ^issue.id and r.how == :review,
+          distinct: r.member_id,
+          select: %{member_id: r.member_id}
+
+      busy =
+        from i in Issue,
+          where: i.waiting == :review,
+          group_by: i.reviewer_id,
+          select: %{member_id: i.reviewer_id, count: count()}
+
+      Repo.all(
+        from m in subquery(able_agents(c.space, stage.job)),
+          left_join: r in subquery(checked),
+          on: r.member_id == m.id,
+          left_join: b in subquery(busy),
+          on: b.member_id == m.id,
+          where: m.id not in subquery(had),
+          order_by: [asc: is_nil(r.member_id), asc: coalesce(b.count, 0), asc: m.name],
+          select: m
+      )
+    else
+      []
+    end
+  end
+
+  defp able_agents(space, job) do
+    from(m in Policy.members_who(space, :review),
+      where: m.kind == :agent and m.job == ^job and not is_nil(m.model)
+    )
+    |> exclude(:order_by)
+  end
+
+  # A person, where the stage asks for one or no agent can do it.
+  defp ask(c, issue, stage, automation \\ nil) do
+    reviewer = List.first(agents(c, issue, stage) ++ reviewers(c.space, issue))
     why = if reviewer && automation, do: "automation"
     {reviewer, %{"asked" => reviewer && reviewer.name, "why" => why}}
   end
@@ -181,7 +304,7 @@ defmodule Agentboard.Issues.Moves do
     waiting =
       Repo.all(
         from [issue: i] in query(),
-          where: i.space_id == ^space.id and not is_nil(i.waiting),
+          where: i.space_id == ^space.id and i.waiting in [:tests, :review, :stuck],
           order_by: i.number
       )
 
@@ -191,15 +314,26 @@ defmodule Agentboard.Issues.Moves do
       for %{id: id} <- waiting,
           # Read again, because it may be Ready now.
           issue = Repo.one!(from [issue: i] in query(), where: i.id == ^id),
-          issue.waiting != nil,
-          able = reviewers(space, issue),
-          not Enum.any?(able, &(&1.id == issue.reviewer_id)),
-          issue.reviewer_id != nil or able != [],
-          event <- elem(ask_again(c, issue), 1),
+          event <- settle_check(c, issue),
           do: event
 
-    released ++ asked
+    released ++ asked ++ Asking.settle(c)
   end
+
+  # There are no tests to wait for any more.
+  defp settle_check(%{settings: %{tests: ""}} = c, %{waiting: :tests} = issue),
+    do: elem(ask_again(c, issue), 1)
+
+  defp settle_check(c, %{waiting: waiting} = issue) when waiting in [:review, :stuck] do
+    able = reviewers(c.space, issue) ++ agents(c, issue)
+
+    if not Enum.any?(able, &(&1.id == issue.reviewer_id)) and
+         (issue.reviewer_id != nil or able != []),
+       do: elem(ask_again(c, issue), 1),
+       else: []
+  end
+
+  defp settle_check(_c, _issue), do: []
 
   @doc """
   `settle/2` for every space, after agents may do more or less. Runs inside
@@ -211,39 +345,57 @@ defmodule Agentboard.Issues.Moves do
         do: {space.id, event}
   end
 
-  @doc "Asks someone else, because whoever was asked is gone."
+  @doc "Asks someone else, because whoever was asked is gone or there are no tests any more."
   def ask_again(c, issue) do
-    {reviewer, body} = ask(c, issue)
-    issue = issue |> change(reviewer_id: reviewer && reviewer.id) |> Repo.update!()
+    {reviewer, body} = ask(c, issue, stage(issue))
+    waiting = if issue.waiting == :tests, do: :review, else: issue.waiting
+    give_review(c, issue, reviewer, body, waiting)
+  end
+
+  @doc "Asks a person instead of the agent that was asked, and says why."
+  def ask_person(c, issue, reason) do
+    reviewer = List.first(reviewers(c.space, issue))
+    body = %{"asked" => reviewer && reviewer.name, "reason" => reason}
+    give_review(c, issue, reviewer, body, issue.waiting)
+  end
+
+  @doc "Whoever was asked before can't answer any more."
+  def give_review(c, issue, reviewer, body, waiting) do
+    Run.stop_checks(issue)
+
+    issue =
+      issue |> change(reviewer_id: reviewer && reviewer.id, waiting: waiting) |> Repo.update!()
+
     {issue, [event(c, issue, "issue.review_given", body)]}
   end
 
   ## Results
 
-  @doc "Someone handed in their work."
-  def hand_in(c, issue) do
+  @doc """
+  Someone handed in their work, as a new version. What was found about another one doesn't
+  count for it. With files, `change` has the fields of `Agentboard.Issues.Change`.
+  """
+  def hand_in(c, issue, change \\ nil) do
     stage = stage(issue)
+    issue = issue |> change(version: issue.version + 1) |> Repo.update!()
+
+    if change do
+      of = %{issue_id: issue.id, member_id: c.actor.id, version: issue.version}
+      Repo.insert!(struct!(Change, Map.merge(change, of)))
+    end
+
     tell(c, issue, :pass, stage)
-    {moved, events} = follow(c, issue, stage, :pass)
-    {moved, [event(c, issue, "issue.handed_in", %{"stage" => stage.name}) | events]}
+    {moved, events} = follow(Map.put(c, :handed_in, true), issue, stage, :pass)
+    body = %{"stage" => stage.name, "version" => issue.version}
+    body = if change, do: Map.put(body, "commit", change.commit), else: body
+    {moved, [event(c, issue, "issue.handed_in", body) | events]}
   end
 
-  @doc "A check passed, or failed with a list of problems."
-  def checked(c, issue, problems) do
+  @doc "Someone checked it. It passed, maybe with a `summary`, or failed with a list of problems."
+  def checked(c, issue, problems, summary \\ nil) do
     stage = stage(issue)
-    claim = Repo.one!(open_claim(issue))
     passed? = problems == []
-
-    Repo.insert!(%Result{
-      issue_id: issue.id,
-      claim_id: claim.id,
-      member_id: c.actor.id,
-      stage: stage.id,
-      stage_name: stage.name,
-      version: issue.version,
-      passed: passed?,
-      problems: problems
-    })
+    keep(c, issue, stage, member_id: c.actor.id, problems: problems, summary: summary)
 
     event =
       event(c, issue, if(passed?, do: "issue.passed", else: "issue.failed"), %{
@@ -252,16 +404,73 @@ defmodule Agentboard.Issues.Moves do
         "problems" => problems
       })
 
-    tell(c, issue, if(passed?, do: :pass, else: :fail), stage)
+    {issue, events} = after_check(c, issue, stage, passed?)
+    {issue, [event | events]}
+  end
+
+  @doc "The tests of the space ran, without a problem or with what they printed."
+  def tested(c, issue, problems) do
+    stage = stage(issue)
+    passed? = problems == []
+    keep(c, issue, stage, how: :tests, problems: problems)
+
+    body = %{"stage" => stage.name, "version" => issue.version, "passed" => passed?}
+    event = event(c, issue, "issue.tested", body)
 
     {issue, events} =
-      cond do
-        passed? -> follow(c, issue, stage, :pass)
-        too_often?(issue, claim, stage) -> stuck(c, issue, stage)
-        true -> follow(c, issue, stage, :fail)
-      end
+      if passed? and not only_tests?(c, issue, stage),
+        do: ask_again(c, issue),
+        else: after_check(c, issue, stage, passed?)
 
     {issue, [event | events]}
+  end
+
+  defp after_check(c, issue, stage, passed?) do
+    tell(c, issue, if(passed?, do: :pass, else: :fail), stage)
+
+    cond do
+      passed? -> follow(c, issue, stage, :pass)
+      too_often?(issue, stage, stage.limit, [:review, :tests]) -> stuck(c, issue, stage)
+      true -> back(c, issue, stage)
+    end
+  end
+
+  defp keep(_c, issue, stage, fields) do
+    result = %Result{
+      issue_id: issue.id,
+      claim_id: Repo.one!(open_claim(issue)).id,
+      stage: stage.id,
+      stage_name: stage.name,
+      version: issue.version,
+      commit: commit(issue)
+    }
+
+    Repo.insert!(struct!(result, [passed: fields[:problems] == []] ++ fields))
+  end
+
+  @doc "The runner brought it into the project, as the commit `sha`. Now it's finished."
+  def merged(c, issue, sha) do
+    change = issue |> handed_in() |> change(merged: sha) |> Repo.update!()
+    {moved, events} = enter(c, issue, List.last(c.flow.stages))
+    body = %{"commit" => change.commit, "merged" => sha, "version" => issue.version}
+    {moved, [event(c, issue, "issue.merged", body) | events]}
+  end
+
+  @doc """
+  It didn't fit what the project is by now, so its holder has to change it. That is a new
+  version, which is checked again from the start.
+  """
+  def not_merged(c, issue, problems) do
+    stage = stage(issue)
+    keep(c, issue, stage, how: :merge, problems: problems)
+    body = %{"stage" => stage.name, "version" => issue.version, "problems" => problems}
+
+    {issue, events} =
+      if too_often?(issue, stage, @most_merges, [:merge]),
+        do: stuck(c, issue, stage),
+        else: back(c, issue, stage)
+
+    {issue, [event(c, issue, "issue.not_merged", body) | events]}
   end
 
   @doc """
@@ -271,17 +480,7 @@ defmodule Agentboard.Issues.Moves do
   def skip(c, issue, reason) do
     stage = stage(issue)
 
-    Repo.insert!(%Result{
-      issue_id: issue.id,
-      claim_id: Repo.one!(open_claim(issue)).id,
-      member_id: c.actor.id,
-      stage: stage.id,
-      stage_name: stage.name,
-      version: issue.version,
-      passed: false,
-      skipped: true,
-      reason: reason
-    })
+    keep(c, issue, stage, member_id: c.actor.id, passed: false, skipped: true, reason: reason)
 
     body = %{
       "stage" => stage.name,
@@ -291,7 +490,7 @@ defmodule Agentboard.Issues.Moves do
     }
 
     {next, automation} = onward(c, issue, stage, :pass)
-    {moved, events} = enter(c, issue, next, automation)
+    {moved, events} = finish(c, issue, next, automation)
     {moved, [event(c, issue, "issue.review_skipped", body) | events]}
   end
 
@@ -304,7 +503,7 @@ defmodule Agentboard.Issues.Moves do
     {next, _} = onward(c, issue, stage(issue), :pass)
 
     kind in c.required and not seen_by_person?(issue) and
-      Workflow.unseen_to_end?(c.flow, next, kind)
+      Workflow.unseen_to_end?(c.flow, next, kinds(c, issue))
   end
 
   @doc "A person lets someone try once more after too many failures."
@@ -313,8 +512,12 @@ defmodule Agentboard.Issues.Moves do
     claim = Repo.one!(open_claim(issue))
     more = Map.update(claim.more_tries, stage.id, 1, &(&1 + 1))
     claim |> change(more_tries: more) |> Repo.update!()
-    follow(c, issue, stage, :fail)
+    back(c, issue, stage)
   end
+
+  # Where it failed someone worked, if there is no check after that.
+  defp back(c, issue, %{type: :work} = stage), do: enter(c, issue, stage)
+  defp back(c, issue, stage), do: follow(c, issue, stage, :fail)
 
   # Where it goes is in the newest workflow. A stage with issues can't be removed from
   # it, so the stage is still there.
@@ -325,11 +528,41 @@ defmodule Agentboard.Issues.Moves do
     # already past that check, or the owner can decide it then.
     if next.type == :done and to_string(issue.kind) in c.required and not seen_by_person?(issue),
       do: enter(c, issue, Workflow.person_check(c.flow, to_string(issue.kind))),
-      else: enter(c, issue, next, automation)
+      else: finish(c, issue, next, automation)
   end
 
+  # What was handed in goes into the project before it's done.
+  defp finish(c, issue, %{type: :done} = next, automation) do
+    case handed_in(issue) do
+      %{merged: nil} ->
+        Run.stop_checks(issue)
+        stop_time(issue)
+        changes = [waiting: :merge, reviewer_id: nil, turn: issue.turn + 1]
+        {issue |> change(changes) |> Repo.update!(), []}
+
+      _ ->
+        enter(c, issue, next, automation)
+    end
+  end
+
+  defp finish(c, issue, next, automation), do: enter(c, issue, next, automation)
+
+  @doc """
+  It waits to be merged, but by now a person has to see work like this. Puts it where one
+  does, if nobody has.
+  """
+  def hold(c, %{waiting: :merge} = issue) do
+    kind = to_string(issue.kind)
+
+    if kind in c.required and not seen_by_person?(issue),
+      do: enter(c, issue, Workflow.person_check(c.flow, kind)),
+      else: {issue, []}
+  end
+
+  def hold(_c, issue), do: {issue, []}
+
   defp onward(c, issue, stage, result),
-    do: Workflow.onward(c.flow, Workflow.stage(c.flow, stage.id), to_string(issue.kind), result)
+    do: Workflow.onward(c.flow, Workflow.stage(c.flow, stage.id), kinds(c, issue), result)
 
   defp seen_by_person?(issue) do
     Repo.exists?(
@@ -341,23 +574,27 @@ defmodule Agentboard.Issues.Moves do
   end
 
   # Counted for each holder, so someone new starts afresh.
-  defp too_often?(_issue, _claim, %{limit: nil}), do: false
+  defp too_often?(_issue, _stage, nil, _how), do: false
 
-  defp too_often?(issue, claim, stage) do
+  defp too_often?(issue, stage, limit, how) do
+    claim = Repo.one!(open_claim(issue))
+
     failures =
       Repo.aggregate(
         from(r in Result,
-          where: r.issue_id == ^issue.id and r.claim_id == ^claim.id,
+          where: r.issue_id == ^issue.id and r.claim_id == ^claim.id and r.how in ^how,
           where: r.stage == ^stage.id and not r.passed and not r.skipped
         ),
         :count
       )
 
-    failures >= stage.limit + Map.get(claim.more_tries, stage.id, 0)
+    failures >= limit + Map.get(claim.more_tries, stage.id, 0)
   end
 
   defp stuck(c, issue, stage) do
-    {reviewer, body} = ask(c, issue)
+    Run.stop_checks(issue)
+    reviewer = List.first(reviewers(c.space, issue))
+    body = %{"asked" => reviewer && reviewer.name}
     changes = [waiting: :stuck, turn: issue.turn + 1, reviewer_id: reviewer && reviewer.id]
     issue = issue |> change(changes) |> Repo.update!()
     {issue, [event(c, issue, "issue.stuck", Map.put(body, "stage", stage.name))]}
@@ -365,15 +602,15 @@ defmodule Agentboard.Issues.Moves do
 
   ## Telling
 
-  defp fitting(flow, on, stage, issue, action) do
-    flow
-    |> Workflow.automations(on, stage.id, to_string(issue.kind))
+  defp fitting(c, on, stage, issue, action) do
+    c.flow
+    |> Workflow.automations(on, stage.id, kinds(c, issue))
     |> Enum.filter(&(&1.action == action))
   end
 
   @doc "Tells the lead, if an automation says so."
   def tell(c, issue, on, stage) do
-    if fitting(c.flow, on, stage, issue, :tell) != [] and c.actor.id != c.space.lead_id,
+    if fitting(c, on, stage, issue, :tell) != [] and c.actor.id != c.space.lead_id,
       do: notify(c.space.lead_id, issue, "told", %{"on" => "#{on}", "stage" => stage.name})
   end
 
@@ -394,11 +631,11 @@ defmodule Agentboard.Issues.Moves do
       Repo.all(
         from [issue: i] in query(),
           where: i.space_id == ^space.id and i.reviewer_id == ^member.id,
-          where: not is_nil(i.waiting),
+          where: i.waiting in [:review, :stuck],
           order_by: i.number
       )
 
-    released ++ Enum.flat_map(asked, &elem(ask_again(c, &1), 1))
+    released ++ Enum.flat_map(asked, &elem(ask_again(c, &1), 1)) ++ Asking.settle(c)
   end
 
   defp release_all(c, member) do

@@ -133,7 +133,12 @@ defmodule Agentboard.DeskTest do
       commit = String.duplicate("a", 40)
 
       assert {:ok, _} =
-               Desk.hand_in(c.scope, %{commit: commit, branch: "agentboard/as-1", files: files})
+               Desk.hand_in(c.scope, %{
+                 commit: commit,
+                 branch: "agentboard/as-1",
+                 files: files,
+                 paths: ["a"]
+               })
 
       assert Repo.reload!(c.run).state == :finished
       assert {:ok, %{issue: issue, stage: stage}} = Issues.get(c.sam, c.space.id, 1)
@@ -241,7 +246,7 @@ defmodule Agentboard.DeskTest do
     test "is asked again each time", c do
       issue(c.space)
       {_, scope} = next(c.space)
-      assert {:ok, %{files: true, commands: :any}} = Desk.tools(scope)
+      assert {:ok, %{files: :change, commands: :any}} = Desk.tools(scope)
       list = ["mix  test", " ls "]
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{commands: :list, command_list: list})
       assert {:ok, %{commands: ["mix test", "ls"] = list}} = Desk.tools(scope)
@@ -250,10 +255,10 @@ defmodule Agentboard.DeskTest do
       refute Desk.allowed?(list, ["mix", "test", "x"])
       assert Desk.allowed?(:any, ["x"])
       {:ok, _} = Agentboard.Jobs.allow(c.sam, "Engineer", "commands", false)
-      assert {:ok, %{files: true, commands: :none}} = Desk.tools(scope)
+      assert {:ok, %{files: :change, commands: :none}} = Desk.tools(scope)
       refute Desk.allowed?(:none, ["ls"])
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{files: false})
-      assert {:ok, %{files: false}} = Desk.tools(scope)
+      assert {:ok, %{files: :none}} = Desk.tools(scope)
     end
   end
 

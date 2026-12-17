@@ -86,7 +86,9 @@ defmodule Agentboard.Members do
             end
 
           body = %{"member" => new.name, "changes" => changes}
-          settled = if new.job != member.job, do: Moves.settle_everywhere(actor), else: []
+          # One without a model does nothing, so others have to check what it was asked to.
+          other? = new.job != member.job or is_nil(new.model) != is_nil(member.model)
+          settled = if other?, do: Moves.settle_everywhere(actor), else: []
           event = if changes != [], do: [{nil, {actor.id, "agent.changed", body}}], else: []
           {:ok, new, event ++ settled}
         else

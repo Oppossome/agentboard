@@ -163,10 +163,15 @@ defmodule Agentboard.Workflow do
   @doc "Where an issue goes when someone takes it."
   def first_work(flow), do: Enum.find(flow.stages, &(&1.type == :work))
 
-  @doc "The automations that fit an issue of this kind, in order."
-  def automations(flow, on, stage_id, kind) do
+  @doc """
+  The automations that fit an issue of this kind, in order. Here and below it can have more
+  than one, because one that touches logins is also of the kind that someone chose.
+  """
+  def automations(flow, on, stage_id, kinds) do
+    fit = ["" | List.wrap(kinds)]
+
     Enum.filter(flow.automations, fn a ->
-      a.on == on and a.at == stage_id and not a.off and a.kind in ["", kind]
+      a.on == on and a.at == stage_id and not a.off and a.kind in fit
     end)
   end
 
@@ -421,7 +426,7 @@ defmodule Agentboard.Workflow do
 
   @doc "Changes the name, the text, who does it, where it leads or the limit of a stage."
   def change_stage(flow, id, changes) do
-    changes = Map.take(changes, [:name, :text, :who, :job, :pass, :fail, :limit])
+    changes = Map.take(changes, [:name, :text, :who, :job, :pass, :fail, :limit, :tests])
 
     stages =
       Enum.map(flow.stages, &if(&1.id == id, do: tidy(Map.merge(&1, changes)), else: &1))
@@ -476,7 +481,7 @@ defmodule Agentboard.Workflow do
   end
 
   defp check_by_agent(stage),
-    do: %{stage | type: :check, who: :agent, job: "Reviewer", limit: 3}
+    do: %{stage | type: :check, who: :agent, job: "Reviewer", limit: 3, tests: true}
 
   @doc "Moves a stage one place to the left (-1) or to the right (1)."
   def move_stage(flow, id, by) when by in [-1, 1] do

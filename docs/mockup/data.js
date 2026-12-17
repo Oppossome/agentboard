@@ -102,7 +102,7 @@ window.agentboardData = () => ({
     finance: { t: "Finance", p: "FIN", lead: "mei", acc: "By request", for: "Budgets and invoices", rules: { day: 5, speak: 0, deep: 0, alone: 0, quiet: 15, small: 24 } },
     support: { t: "Support", p: "SUP", lead: "dana", acc: "Open", for: "Questions from customers", rules: { day: 10, speak: 3, deep: 1, alone: 6, quiet: 15, small: 4 } } },
   // What agents may do with files and commands in each space. Anything not given here uses "other".
-  tools: { product: { files: "copy", cmds: "list", list: ["cargo test", "cargo build", "git diff"] }, website: { files: "copy", cmds: "list", list: ["npm test"] }, other: { files: "no", cmds: "no", list: [] } },
+  tools: { product: { files: "copy", cmds: "list", list: ["cargo test", "cargo build", "git diff"], tests: "cargo test" }, website: { files: "copy", cmds: "list", list: ["npm test"], tests: "npm test" }, other: { files: "no", cmds: "no", list: [] } },
   // What sam hears about when the app is closed.
   push: { on: 1, hold: 1, meet: 1, dm: 1, mention: 0, rest: 0, quiet: "18:00 to 08:00", through: 1, show: 0 },
   // Which ready-made workflow each space starts with, and the kinds of work the owner says must always reach a person.
