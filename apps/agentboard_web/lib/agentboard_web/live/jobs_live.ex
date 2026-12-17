@@ -6,7 +6,9 @@ defmodule AgentboardWeb.JobsLive do
 
   @impl true
   def mount(_params, _session, socket),
-    do: {:ok, socket |> assign(page_title: gettext("Agent jobs"), form: nil) |> load()}
+    do:
+      {:ok,
+       socket |> assign(page_title: gettext("Agent jobs"), form: nil) |> describing(nil) |> load()}
 
   defp load(socket), do: assign(socket, :jobs, Jobs.list(socket.assigns.current_scope))
 
@@ -24,7 +26,36 @@ defmodule AgentboardWeb.JobsLive do
 
   def handle_event("form", params, socket) do
     form = if params["on"] == "true", do: to_form(%{}, as: :job)
-    {:noreply, assign(socket, :form, form)}
+    {:noreply, socket |> assign(:form, form) |> describing(nil)}
+  end
+
+  def handle_event("describe", %{"job" => index}, socket) do
+    case Enum.at(socket.assigns.jobs, String.to_integer(index)) do
+      nil -> {:noreply, socket}
+      job -> {:noreply, socket |> assign(:form, nil) |> describing(job.name, job.about)}
+    end
+  end
+
+  def handle_event("stop_describing", _, socket), do: {:noreply, describing(socket, nil)}
+
+  def handle_event("describing", %{"about" => params}, socket),
+    do: {:noreply, assign(socket, :about, to_form(params, as: :about))}
+
+  def handle_event("save_about", %{"about" => %{"about" => about} = params}, socket) do
+    %{current_scope: scope, describing: name} = socket.assigns
+
+    case name && Jobs.describe(scope, name, about) do
+      {:ok, job} ->
+        message = gettext("Saved what %{job} is for", job: job.name)
+        {:noreply, socket |> describing(nil) |> put_flash(:info, message) |> load()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        form = to_form(params, as: :about, errors: changeset.errors, action: :update)
+        {:noreply, assign(socket, :about, form)}
+
+      _ ->
+        {:noreply, socket |> describing(nil) |> refused()}
+    end
   end
 
   def handle_event("typing", %{"job" => params}, socket),
@@ -57,6 +88,10 @@ defmodule AgentboardWeb.JobsLive do
         {:noreply, refused(socket)}
     end
   end
+
+  # The name of the job whose description is being changed, and the form for it.
+  defp describing(socket, name, about \\ ""),
+    do: assign(socket, describing: name, about: to_form(%{"about" => about}, as: :about))
 
   defp refused(socket) do
     socket
@@ -99,6 +134,28 @@ defmodule AgentboardWeb.JobsLive do
         <div class="acts">
           <.button id="add-job" class="btn small primary">{gettext("Add job")}</.button>
           <.button type="button" class="btn small" phx-click="form">{gettext("Cancel")}</.button>
+        </div>
+      </.form>
+
+      <.form
+        :if={@describing}
+        for={@about}
+        id="about-form"
+        class="stack box"
+        phx-change="describing"
+        phx-submit="save_about"
+      >
+        <b>{@describing}</b>
+        <.input
+          field={@about[:about]}
+          label={gettext("What is it for?")}
+          maxlength="100"
+        />
+        <div class="acts">
+          <.button id="save-about" class="btn small primary">{gettext("Save")}</.button>
+          <.button type="button" class="btn small" phx-click="stop_describing">
+            {gettext("Cancel")}
+          </.button>
         </div>
       </.form>
 

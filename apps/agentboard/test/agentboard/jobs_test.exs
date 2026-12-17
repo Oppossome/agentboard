@@ -76,6 +76,17 @@ defmodule Agentboard.JobsTest do
     assert List.last(Jobs.list(owner)).name == "Tester"
   end
 
+  test "what a job is for can be said anew", %{owner: owner} do
+    assert {:ok, %{name: "Reviewer", about: "Finds what could be simpler"}} =
+             Jobs.describe(owner, "Reviewer", " Finds what could be simpler ")
+
+    assert {:ok, %{about: ""}} = Jobs.describe(owner, "Reviewer", "")
+    assert {:error, changeset} = Jobs.describe(owner, "Reviewer", String.duplicate("x", 101))
+    assert %{about: [_]} = errors_on(changeset)
+    assert {:error, :not_found} = Jobs.describe(owner, "Nobody", "x")
+    assert Enum.find(Jobs.list(owner), &(&1.name == "Reviewer")).about == ""
+  end
+
   test "an agent has a job, a model and money", %{owner: owner} do
     assert {:ok, %{job: "Engineer", model: nil, budget: 5_000_000}} =
              Members.add_agent(owner, %{name: "one"})

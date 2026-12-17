@@ -42,6 +42,14 @@ defmodule Agentboard.Members.Job do
     |> unique_constraint(:name, name: :jobs_pkey, message: "is already the name of a job")
   end
 
+  @doc "Says anew what it's for."
+  def describe(job, about) do
+    job
+    |> cast(%{about: about}, [:about], empty_values: [])
+    |> update_change(:about, &String.trim/1)
+    |> validate_length(:about, max: 100)
+  end
+
   def load(job) do
     allows = Permissions.load(job.allows, Permissions.job())
     asks = for p <- Permissions.load(job.asks, Permissions.ask()), p in allows, do: p

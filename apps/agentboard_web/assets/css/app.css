@@ -103,6 +103,7 @@ input[type="checkbox"] { width: 17px; height: 17px; margin-right: 6px; vertical-
 .ab .under { display: block; margin-top: 12px; }
 .ab .grid th:not(:first-child), .ab .grid td:not(:first-child) { text-align: center; }
 .ab .grid .d { font-weight: 400; }
+.ab .grid button.about { margin: 0 auto; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline dotted; }
 .ab .grid .acts { justify-content: center; }
 .acts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 td .acts, .stack .acts { margin: 0; }

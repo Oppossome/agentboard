@@ -24,6 +24,20 @@ defmodule Agentboard.Jobs do
     end
   end
 
+  @doc "Changes what a job is for. The same in every space."
+  def describe(scope, name, about) when is_binary(about) do
+    with {:ok, _} <- Policy.organisation(scope, :change_jobs) do
+      Log.write(nil, fn ->
+        with {:ok, actor} <- Policy.organisation(scope, :change_jobs),
+             %Job{} = job <- Repo.get(Job, name) || {:error, :not_found},
+             {:ok, job} <- Repo.update(Job.describe(job, about)) do
+          body = %{"job" => job.name, "about" => job.about}
+          {:ok, Job.load(job), {actor.id, "job.described", body}}
+        end
+      end)
+    end
+  end
+
   @doc """
   Says whether every agent with a job may do something: `true`, `false`, or `:ask` if it has
   to ask a person first. It counts at once: what they can't do any more is given back.

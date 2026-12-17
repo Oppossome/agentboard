@@ -681,7 +681,14 @@ defmodule Agentboard.Desk do
     run = run(scope)
 
     with {:ok, agent, space} <- Policy.space(scope, :read, run.space_id) do
-      brief = %{agent: agent.name, job: agent.job, space: space.name, prefix: space.prefix}
+      brief = %{
+        agent: agent.name,
+        job: agent.job,
+        # What the owner says the job is for.
+        job_about: Repo.one(from j in Job, where: j.name == ^agent.job, select: j.about) || "",
+        space: space.name,
+        prefix: space.prefix
+      }
 
       if run.issue_id,
         do: about_issue(scope, run, brief),

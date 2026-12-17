@@ -139,7 +139,7 @@ defmodule Agentboard.Workflow do
       limit: 3,
       tests: true,
       text:
-        "Compare the change with the brief and the checklist. List every problem, not only the first one."
+        "Compare the change with the brief and the checklist. List every problem, not only the first one. Then look past the lines that changed for simplifications across the code: the same thing done in several places, something that exists already, or a different shape that makes several parts shorter. List those too, and say what each one would remove."
     }
   end
 

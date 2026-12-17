@@ -64,6 +64,10 @@ defmodule AgentboardRunner.RunnerTest do
       fn request ->
         [system, user] = request["messages"]
         assert system["content"] =~ "You are ada"
+
+        assert system["content"] =~
+                 "Your job is Engineer. The owner says it's for this: Builds what's planned"
+
         assert user["content"] =~ "Add, don"
         assert user["content"] =~ "2 3 is 5"
 

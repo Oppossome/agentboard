@@ -80,8 +80,19 @@ defmodule AgentboardWeb.PeopleParts do
         <thead>
           <tr>
             <th>{gettext("What they may do")}</th>
-            <th :for={j <- @jobs}>
-              {j.name}<span class="d">{j.about}</span>
+            <th :for={{j, i} <- Enum.with_index(@jobs)}>
+              {j.name}<span :if={!@change?} class="d">{j.about}</span>
+              <button
+                :if={@change?}
+                id={"describe-#{i}"}
+                type="button"
+                class="d link about"
+                phx-click="describe"
+                phx-value-job={i}
+                aria-label={gettext("Change what %{job} is for", job: j.name)}
+              >
+                {if j.about == "", do: gettext("Say what it's for"), else: j.about}
+              </button>
             </th>
           </tr>
         </thead>

@@ -272,6 +272,7 @@ defmodule Agentboard.AccessTest do
       {Members, :change_agent, 3} => &Members.change_agent(&1, member.id, %{dollars: "1"}),
       {Jobs, :add, 2} => &Jobs.add(&1, %{name: "New"}),
       {Jobs, :allow, 4} => &Jobs.allow(&1, "Engineer", "files", true),
+      {Jobs, :describe, 3} => &Jobs.describe(&1, "Engineer", "Mine"),
       {Accounts, :make_link, 2} => &Accounts.make_link(&1, member.id),
       {Accounts, :close, 2} => &Accounts.close(&1, member.id),
       {Accounts, :change_password, 3} =>
@@ -496,6 +497,7 @@ defmodule Agentboard.AccessTest do
           {Members, :change_agent, 3},
           {Jobs, :add, 2},
           {Jobs, :allow, 4},
+          {Jobs, :describe, 3},
           {Accounts, :make_link, 2},
           {Accounts, :close, 2},
           {Workflows, :require_person, 3}

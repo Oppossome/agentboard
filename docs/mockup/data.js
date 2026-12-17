@@ -6,7 +6,7 @@
 window.agentboardFlows = () => {
   const ready = { id: "ready", t: "Ready", y: "wait" }, done = { id: "done", t: "Done", y: "done" };
   const work = (id, t, ok, who = "", ins = "") => ({ id, t, y: "work", who, ok, ins }), person = (id, t, ok, no, ins) => ({ id, t, y: "check", who: "lead", ok, no, ins });
-  const review = (ok, no = "build") => ({ id: "review", t: "Review", y: "check", who: "Reviewer", ok, no, max: 3, tests: 1, ins: "Compare the change with the brief and the checklist. List every problem, not only the first one." });
+  const review = (ok, no = "build") => ({ id: "review", t: "Review", y: "check", who: "Reviewer", ok, no, max: 3, tests: 1, ins: "Compare the change with the brief and the checklist. List every problem, not only the first one. Then look past the lines that changed for simplifications across the code: the same thing done in several places, something that exists already, or a different shape that makes several parts shorter. List those too, and say what each one would remove." });
   const build = work("build", "Building", "review", "", "Follow the brief. Run the tests before you hand it in."), final = (no = "build") => person("final", "Final review", "done", no, "Read the changes and what the agent's review found.");
   const auto = (on, at, k, what, to = "") => ({ on, at, k, do: what, to }), safe = ["security", "data", "touch"].map((k) => auto("pass", "review", k, "send", "final"));
   return {

@@ -118,6 +118,13 @@ defmodule Agentboard.DeskTest do
       assert {:error, {:taken, "sam"}} = Issues.give(c.sam, issue.id, c.agent.id)
     end
 
+    test "it's told what the owner says its job is for", c do
+      issue(c.space)
+      {:ok, _} = Agentboard.Jobs.describe(c.sam, "Engineer", "Builds it simply")
+      assert {_, scope} = next(c.space)
+      assert {:ok, %{job: "Engineer", job_about: "Builds it simply"}} = Desk.brief(scope)
+    end
+
     test "a person who mentions it gets one answer, also while it works", c do
       issue(c.space)
       assert {_, _} = next(c.space)
