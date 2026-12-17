@@ -784,9 +784,12 @@ defmodule Agentboard.Desk do
   defp about_chat(scope, run, brief) do
     with {:ok, chat} <- Chats.get(scope, run.chat_id),
          {:ok, messages, _} <- Chats.recent(scope, run.chat_id, before: run.message_number + 1) do
+      # When it was mentioned in a thread, what was said there, up to the mention.
       messages =
-        for m <- Enum.take(messages, -30),
-            do: %{from: m.actor.name, kind: m.actor.kind, text: m.body["text"]}
+        (messages ++ thread_before(scope, run))
+        |> Enum.sort_by(& &1.number)
+        |> Enum.take(-30)
+        |> Enum.map(&%{from: &1.actor.name, kind: &1.actor.kind, text: &1.body["text"]})
 
       {:ok,
        Map.merge(brief, %{
@@ -796,6 +799,15 @@ defmodule Agentboard.Desk do
          has: its_issues(run)
        })
        |> Map.merge(to_propose(scope, run))}
+    end
+  end
+
+  # The replies of the thread the mention is in, up to and including it. Nothing for
+  # a mention that is a top message: its replies came after it.
+  defp thread_before(scope, run) do
+    case Chats.thread(scope, run.chat_id, run.message_number) do
+      {:ok, %{replies: replies}} -> Enum.take_while(replies, &(&1.number <= run.message_number))
+      _ -> []
     end
   end
 
@@ -1169,17 +1181,27 @@ defmodule Agentboard.Desk do
   end
 
   @doc """
-  Answers in the chat where the agent was mentioned. That ends the run. With `draft`, as
-  `{why, parts}`, it proposes these issues, for a person to approve.
+  Answers in the chat where the agent was mentioned, in the thread when it was
+  mentioned in one. That ends the run. With `draft`, as `{why, parts}`, it proposes
+  these issues, for a person to approve.
   """
   def answer(scope, text, draft \\ nil) when is_binary(text) do
     run = run(scope)
 
-    with {:ok, _} <- Chats.post(scope, run.chat_id, run.id, Secrets.clean(text)),
+    with {:ok, _} <-
+           Chats.post(scope, run.chat_id, run.id, Secrets.clean(text), thread_of(scope, run)),
          {:ok, _} <- draft(scope, run, draft) do
       Run.finish(run.id, :finished)
       Log.announce_runs()
       :ok
+    end
+  end
+
+  # The top message of the thread the mention is in, or nothing for a top message.
+  defp thread_of(scope, run) do
+    case Chats.thread(scope, run.chat_id, run.message_number) do
+      {:ok, %{top: top}} when top.number != run.message_number -> top.number
+      _ -> nil
     end
   end
 

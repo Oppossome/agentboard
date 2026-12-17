@@ -135,6 +135,27 @@ defmodule Agentboard.DeskTest do
       refute next(c.space)
     end
 
+    test "an agent asked in a thread sees the thread and answers there", c do
+      issue(c.space)
+      assert {_, _} = next(c.space)
+      post(c.sam, c.space, "How is it going?")
+      chat = general(c.space)
+      {:ok, [one], false} = Chats.recent(c.sam, chat.id)
+
+      {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "@ada really?", one.number)
+
+      assert {%{chat_id: id}, scope} = next(c.space)
+      assert id == chat.id
+      assert {:ok, %{messages: messages}} = Desk.brief(scope)
+      assert Enum.map(messages, & &1.text) == ["How is it going?", "@ada really?"]
+
+      assert :ok = Desk.answer(scope, "Fine.")
+      assert {:ok, %{replies: [_, reply]}} = Chats.thread(c.sam, chat.id, one.number)
+      assert {reply.body["text"], reply.actor_id} == {"Fine.", c.agent.id}
+      assert {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+      assert {top.number, top.replies} == {one.number, 2}
+    end
+
     test "agents don't answer each other, nor what was written long ago", c do
       other = agent(name: "bob")
       {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)

@@ -225,4 +225,156 @@ defmodule Agentboard.ChatsTest do
       assert mentions(dana) == []
     end
   end
+
+  describe "replies in threads" do
+    defp reply(member, chat, text, reply_to),
+      do: Chats.post(scope(member), chat.id, Ecto.UUID.generate(), text, reply_to)
+
+    test "a reply names the top message, and a reply to a reply the same one", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      refute Map.has_key?(one.body, "reply_to")
+
+      assert {:ok, _} = reply(member, chat, "Two", one.number)
+      assert {:ok, %{top: top, replies: [two]}} = Chats.thread(scope(member), chat.id, one.number)
+      assert top.number == one.number
+      assert two.body["reply_to"] == one.number
+
+      assert {:ok, _} = reply(lead, chat, "Three", two.number)
+
+      assert {:ok, %{top: top, replies: replies}} =
+               Chats.thread(scope(member), chat.id, one.number)
+
+      assert {top.number, top.replies, top.last_reply_at} ==
+               {one.number, 2, List.last(replies).at}
+
+      assert texts(replies) == ["Two", "Three"]
+      assert Enum.map(replies, & &1.body["reply_to"]) == [one.number, one.number]
+      assert Enum.map(replies, & &1.actor.id) == [member.id, lead.id]
+    end
+
+    test "a number that isn't a message of this chat is refused", %{lead: lead, space: space} do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+
+      {:ok, beta} = Chats.create(scope(lead), space.id, %{name: "Beta"})
+      {:ok, _} = say(lead, beta, "Elsewhere")
+      {:ok, [elsewhere], false} = Chats.recent(scope(lead), beta.id)
+
+      other = space(lead)
+      for text <- ["Other space", "Another", "A third"], do: {:ok, _} = say(lead, other, text)
+      {:ok, [_, _, other_space], false} = Chats.recent(scope(lead), general(other).id)
+
+      for number <- [elsewhere.number, other_space.number, 1_000_000, 0, "1", %{}],
+          do: assert({:error, :not_found} = reply(lead, chat, "No", number))
+
+      assert {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+    end
+
+    test "recent and since leave replies out, and say how many there are", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(member, chat, "Two", one.number)
+      {:ok, _} = reply(lead, chat, "Three", one.number)
+      {:ok, _} = say(member, space, "Four")
+
+      {:ok, newest, false} = Chats.recent(scope(member), chat.id)
+      {:ok, missed, false} = Chats.since(scope(member), chat.id, 0)
+      assert {:ok, %{replies: [_, three]}} = Chats.thread(scope(member), chat.id, one.number)
+
+      for [first, last] <- [newest, missed] do
+        assert texts([first, last]) == ["One", "Four"]
+        assert first.number == one.number
+        assert {first.replies, last.replies} == {2, 0}
+        assert {first.last_reply_at, last.last_reply_at} == {three.at, nil}
+      end
+    end
+
+    test "a thread is found by its top message or by a reply in it, and nothing else", %{
+      lead: lead,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(lead, chat, "Two", one.number)
+      {:ok, %{replies: [two]}} = Chats.thread(scope(lead), chat.id, one.number)
+
+      assert {:ok, %{top: top}} = Chats.thread(scope(lead), chat.id, two.number)
+      assert top.number == one.number
+
+      for number <- [0, 1_000_000, "1", nil],
+          do: assert({:error, :not_found} = Chats.thread(scope(lead), chat.id, number))
+
+      {:ok, beta} = Chats.create(scope(lead), space.id, %{name: "Beta"})
+      assert {:error, :not_found} = Chats.thread(scope(lead), beta.id, one.number)
+    end
+
+    test "a thread is for those who can read the chat", %{lead: lead} do
+      closed = space(lead, :private)
+      chat = general(closed)
+      {:ok, _} = say(lead, closed, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(lead, chat, "Two", one.number)
+
+      stranger = person()
+      assert {:error, :not_found} = Chats.thread(scope(stranger), chat.id, one.number)
+      assert {:error, :forbidden} = Chats.thread(nil, chat.id, one.number)
+      assert {:ok, %{replies: [_]}} = Chats.thread(scope(lead), chat.id, one.number)
+    end
+
+    test "replies don't count as unread in the chat", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(member), chat.id)
+      :ok = Chats.seen(scope(member), chat.id, one.number)
+
+      {:ok, _} = reply(lead, chat, "Two", one.number)
+      assert Chats.unread(scope(member)) == []
+
+      # A top message after that is one new message, not two.
+      {:ok, _} = say(lead, space, "Three")
+      assert [%{chat_id: id, count: 1}] = Chats.unread(scope(member))
+      assert id == chat.id
+    end
+
+    test "a mention in a reply reaches the inbox with its thread", %{
+      lead: lead,
+      space: space
+    } do
+      dana = person(name: "dana")
+      {:ok, _} = Spaces.bring_in(scope(lead), space.id, dana.id)
+      chat = general(space)
+
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      assert {:ok, %{told: [told]}} = reply(lead, chat, "@dana, what?", one.number)
+      assert told.id == dana.id
+
+      assert [%{message: message, chat: %{id: id}}] = Chats.mentions(scope(dana))
+
+      assert {id, message.body["text"], message.body["reply_to"]} ==
+               {chat.id, "@dana, what?", one.number}
+
+      assert {:ok, %{replies: [reply]}} = Chats.thread(scope(dana), chat.id, one.number)
+      assert reply.number == message.number
+      :ok = Chats.seen(scope(dana), chat.id, reply.number, [reply.number])
+      assert [] = Chats.mentions(scope(dana))
+    end
+  end
 end

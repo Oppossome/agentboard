@@ -16,5 +16,9 @@ defmodule Agentboard.Events.Event do
     field :at, :utc_datetime_usec
     belongs_to :space, Agentboard.Spaces.Space
     belongs_to :actor, Agentboard.Members.Member
+    # How many replies a message has in its thread, and when the last one came. Only
+    # `Chats.recent/3` and `Chats.since/3` fill them in, for the top messages of threads.
+    field :replies, :integer, virtual: true
+    field :last_reply_at, :utc_datetime_usec, virtual: true
   end
 end
