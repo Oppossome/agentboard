@@ -20,7 +20,20 @@ defmodule Agentboard.Desk do
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.{Chats, Issues, Policy, Repo, Scope, Workflow}
-  alias Agentboard.Issues.{Asking, Claim, Issue, Moves, Order, Plan, Planning, Question, Words}
+
+  alias Agentboard.Issues.{
+    Asking,
+    Change,
+    Claim,
+    Issue,
+    Moves,
+    Order,
+    Plan,
+    Planning,
+    Question,
+    Words
+  }
+
   alias Agentboard.Members.{Job, Member}
   alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Step}
   alias Agentboard.Spaces.{Settings, Space}
@@ -757,6 +770,19 @@ defmodule Agentboard.Desk do
 
   defp member_name(id), do: Repo.one!(from m in Member, where: m.id == ^id, select: m.name)
 
+  # Everyone else who handed in work for the issue, in the order they first did.
+  defp helped(issue, but) do
+    Repo.all(
+      from c in Change,
+        join: m in Member,
+        on: m.id == c.member_id,
+        where: c.issue_id == ^issue.id and c.member_id != ^but,
+        group_by: [m.id, m.name],
+        order_by: min(c.inserted_at),
+        select: m.name
+    )
+  end
+
   defp answers(issue, run) do
     for %{state: :answered, member_id: id} = q when id == run.member_id <- issue.questions,
         do: %{
@@ -1112,7 +1138,8 @@ defmodule Agentboard.Desk do
 
   @doc """
   What a run for `:tests` or a `:merge` is about: the `issue`, its `commit`, who made it,
-  the `prefix` of the project, and the command that runs the `tests`, or `nil`.
+  the others who handed in work for it as `helped`, the `prefix` of the project, and the
+  command that runs the `tests`, or `nil`.
   """
   def brief_task(scope) do
     run = run(scope)
@@ -1129,6 +1156,7 @@ defmodule Agentboard.Desk do
          issue: %{id: issue.id, ref: issue.ref, title: issue.title},
          commit: change.commit,
          by: member_name(change.member_id),
+         helped: helped(issue, change.member_id),
          tests: if(settings.tests != "", do: settings.tests)
        }}
     else

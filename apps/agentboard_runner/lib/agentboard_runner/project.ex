@@ -364,8 +364,9 @@ defmodule AgentboardRunner.Project do
   ## The main branch
 
   @doc """
-  Brings a commit into the main branch. If others finished something in the meantime, both
-  are merged and the tests run on what comes out. Returns:
+  Brings what was handed in into the main branch, as one commit on top of it, by the agent
+  who handed it in. If others finished something in the meantime, both are merged and the
+  tests run on what comes out. Returns:
 
     * `{:ok, commit}` - the main branch is there now
     * `{:conflict, files}` - both changed the same lines there
@@ -397,28 +398,16 @@ defmodule AgentboardRunner.Project do
     end
   end
 
-  # One commit with everything, without touching any files.
+  # Everything the issue changed as one commit on top of the main branch, however many it
+  # handed in, without touching any files. Those stay in the project, by their own name.
   defp together(project, old, commit, task) do
-    cond do
-      within?(project, commit, old) -> {:ok, old}
-      within?(project, old, commit) -> {:ok, commit}
-      true -> merge_commit(project, old, commit, task)
-    end
-  end
-
-  defp merge_commit(project, old, commit, task) do
     args = ~w(merge-tree --write-tree --name-only --no-messages -z) ++ [old, commit]
 
     case git(project, args) do
       {tree, 0} ->
-        message = "Merge #{task.issue.ref}: #{task.issue.title}"
         tree = String.trim_trailing(tree, <<0>>)
-        args = ["commit-tree", tree, "-p", old, "-p", commit, "-m", message]
-
-        with {new, 0} <- git(project, args, by("agentboard")),
-             new = String.trim(new),
-             {_, 0} <- git(project, ["update-ref", "refs/agentboard/commits/" <> new, new]),
-             do: {:ok, new}
+        # The main branch has it all already, also when an earlier merge wasn't reported.
+        if tree == tree(project, old), do: {:ok, old}, else: one_commit(project, old, tree, task)
 
       {found, 1} ->
         [_tree | files] = String.split(found, <<0>>, trim: true)
@@ -429,11 +418,41 @@ defmodule AgentboardRunner.Project do
     end
   end
 
-  # What was handed in was tested already, if the workflow says so.
+  defp one_commit(project, old, tree, task) do
+    title = String.replace(task.issue.title, ~r/\s+/, " ")
+    helped = for name <- task.helped, do: "Co-authored-by: #{name} <#{@email}>\n"
+    # Each -m is a paragraph.
+    message = [
+      "-m",
+      "#{task.issue.ref}: #{title}" | if(helped == [], do: [], else: ["-m", Enum.join(helped)])
+    ]
+
+    who = [
+      {"GIT_AUTHOR_NAME", task.by},
+      {"GIT_AUTHOR_EMAIL", @email},
+      {"GIT_COMMITTER_NAME", "agentboard"},
+      {"GIT_COMMITTER_EMAIL", @email}
+    ]
+
+    with {new, 0} <- git(project, ["commit-tree", tree, "-p", old | message], who),
+         new = String.trim(new),
+         {_, 0} <- git(project, ["update-ref", "refs/agentboard/commits/" <> new, new]),
+         do: {:ok, new}
+  end
+
+  defp tree(project, commit) do
+    {tree, 0} = git(project, ["rev-parse", "--verify", commit <> "^{tree}"])
+    String.trim(tree)
+  end
+
+  # What was handed in was tested already, if the workflow says so, and it's the same files
+  # when nobody finished anything in the meantime.
   defp test_merge(_box, _home, %{tests: nil}, _new, _old, _run_id), do: :ok
 
-  defp test_merge(box, home, task, new, old, run_id) do
-    if new in old do
+  defp test_merge(box, home, task, new, [old, commit], run_id) do
+    project = project(home, task.prefix)
+
+    if new == old or tree(project, new) == tree(project, commit) do
       :ok
     else
       with {:ok, _} <- test(box, home, task.prefix, new, task.tests, run_id), do: :ok

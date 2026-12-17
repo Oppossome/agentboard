@@ -88,7 +88,7 @@ defmodule Agentboard.ReviewTest do
       assert {%{kind: :merge, member_id: nil} = run, scope} = next(c.space)
       refute next(c.space)
       assert {:ok, task} = Desk.brief_task(scope)
-      assert %{commit: commit, by: "ada", tests: nil} = task
+      assert %{commit: commit, by: "ada", helped: [], tests: nil} = task
       assert commit == String.duplicate("b", 40)
 
       assert {:ok, _} = Desk.done(scope, {:merged, String.duplicate("c", 40)})

@@ -127,11 +127,19 @@ defmodule AgentboardRunner.ProjectTest do
     assert Project.prefixes(c.home) == ["AB"]
   end
 
-  defp task(change),
-    do: %{prefix: "AB", commit: change.commit, tests: nil, issue: %{ref: "AB-12", title: "Work"}}
+  defp task(change, helped) do
+    %{
+      prefix: "AB",
+      commit: change.commit,
+      by: "ada",
+      helped: helped,
+      tests: nil,
+      issue: %{ref: "AB-12", title: "Work\non it"}
+    }
+  end
 
-  defp merge(c, change, go? \\ fn -> true end),
-    do: Project.merge(c.box, c.home, task(change), Ecto.UUID.generate(), go?)
+  defp merge(c, change, go? \\ fn -> true end, helped \\ []),
+    do: Project.merge(c.box, c.home, task(change, helped), Ecto.UUID.generate(), go?)
 
   test "only a merge changes the main branch, and not once it was stopped", c do
     sh(c, "echo three >> a.txt")
@@ -141,12 +149,40 @@ defmodule AgentboardRunner.ProjectTest do
     assert git(c.project, ~w(rev-parse main)) == main
 
     assert {:ok, commit} = merge(c, change)
-    assert commit == change.commit
     assert git(c.project, ~w(rev-parse main)) == commit
+
+    assert git(c.project, ["rev-parse", commit <> "^{tree}"]) ==
+             git(c.project, ["rev-parse", change.commit <> "^{tree}"])
+
     # Doing it again changes nothing.
     assert {:ok, ^commit} = merge(c, change)
     assert {:error, _} = merge(c, %{commit: String.duplicate("a", 40)})
     assert {:error, _} = merge(c, %{commit: "main"})
+  end
+
+  test "however often it was handed in, it's one commit on the main branch", c do
+    main = git(c.project, ~w(rev-parse main))
+    sh(c, "echo three >> a.txt")
+    {:ok, first} = hand_in(c)
+    sh(c, "echo four >> a.txt")
+    {:ok, last} = hand_in(c)
+
+    assert {:ok, commit} = merge(c, last, fn -> true end, ["bob", "eve"])
+    assert git(c.project, ["rev-list", "--parents", "-1", commit]) == commit <> " " <> main
+    assert git(c.project, ~w(show main:a.txt)) == "one\ntwo\nthree\nfour"
+
+    assert git(c.project, ["log", "-1", "--format=%an|%cn|%B", commit]) ==
+             "ada|agentboard|AB-12: Work on it\n\n" <>
+               "Co-authored-by: bob <agents@agentboard.invalid>\n" <>
+               "Co-authored-by: eve <agents@agentboard.invalid>"
+
+    # What was handed in can still be found by its name, but isn't in the main branch.
+    for %{commit: handed_in} <- [first, last] do
+      assert git(c.project, ["rev-parse", "refs/agentboard/commits/" <> handed_in]) == handed_in
+
+      assert {_, 1} =
+               System.cmd("git", ~w(merge-base --is-ancestor #{handed_in} main), cd: c.project)
+    end
   end
 
   test "work of agents stays when the project is brought up to date", c do

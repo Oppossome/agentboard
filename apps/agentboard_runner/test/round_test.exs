@@ -140,6 +140,8 @@ defmodule AgentboardRunner.RoundTest do
 
     assert %{stage: "done", changes: changes, results: results} = now(c)
     assert List.last(changes).merged == git(c, ~w(rev-parse main))
+    # Handed in three times, and one commit on the main branch.
+    assert git(c, ["rev-list", "--count", start <> "..main"]) == "1"
     assert git(c, ~w(show main:add.sh)) == "echo $(($1 + $2))"
     assert git(c, ~w(ls-tree --name-only main)) == "add.sh\ntest.sh"
 
@@ -187,7 +189,9 @@ defmodule AgentboardRunner.RoundTest do
       assert change.merged == git(c, ~w(rev-parse main))
       assert change.merged != change.commit
       assert git(c, ~w(ls-tree --name-only main)) == "add.sh\none\ntest.sh\ntwo"
-      assert git(c, ~w(log -1 --format=%an:%s main)) == "agentboard:Merge ASP-2: Work"
+      assert git(c, ~w(log -1 --format=%cn:%s main)) == "agentboard:ASP-2: Work"
+      # One commit on top of the first one, without a merge.
+      assert git(c, ~w(rev-list --count --merges main)) == "0"
     end
 
     test "come back with both, if they changed the same lines", c do
