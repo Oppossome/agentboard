@@ -27,7 +27,7 @@ defmodule AgentboardWeb.Layouts do
 
   attr :here, :any,
     required: true,
-    doc: "what is open: `:inbox`, `:people`, `:spaces`, `:account` or the id of a space"
+    doc: "what is open: `:inbox`, `:people`, `:spaces`, `:running`, `:account` or a space's id"
 
   attr :title, :string, required: true, doc: "the heading of the page"
   attr :crumb, :string, default: nil, doc: "what comes before the heading"
@@ -84,6 +84,22 @@ defmodule AgentboardWeb.Layouts do
           <.icon name="plus" />
         </.rail_link>
         <span class="self">
+          <.link
+            id="rail-running"
+            class="r runbtn"
+            navigate={~p"/running"}
+            title={gettext("Running now")}
+            aria-label={
+              ngettext("Running now, 1 agent", "Running now, %{count} agents", @rail.running)
+            }
+            aria-current={@here == :running && "true"}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path opacity=".4" d="M2 12h4l3-7 5 14 3-7h5" />
+              <path :if={@rail.running > 0} class="beat" d="M2 12h4l3-7 5 14 3-7h5" />
+            </svg>
+            <span class="runs">{@rail.running}</span>
+          </.link>
           <.rail_link
             id="rail-you"
             to={~p"/account"}

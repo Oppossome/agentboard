@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. There is no working agent yet. The next step is milestone 5.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. <b>Agents</b> take issues there, change files in a copy of the project, run the tests and hand in a commit. People still do every review, and merge by hand. The next step is milestone 6.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
 <tr><td><a href="index.html">Guide</a></td><td>What each screen does and why. It ends with what's decided and what's left out on purpose. <b>It decides how the product behaves.</b></td></tr>
@@ -44,17 +44,17 @@
 
 <section class="doc-section" id="stack">
 <h2>Technology, in short</h2>
-<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto, Oban, <code>boundary</code> and <code>argon2_elixir</code> have been tried.</p>
+<p>Elixir with Phoenix LiveView is decided. Postgres through Ecto, Oban for background jobs and an umbrella project are proposed. The reasons are in the <a href="building.html">notes</a>. These versions were current in December 2026, and only the first three parts, Ecto, Oban, <code>req</code>, <code>boundary</code> and <code>argon2_elixir</code> have been tried.</p>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>Package</th></tr>
 <tr><td>Language</td><td>Elixir 1.18.6 on Erlang/OTP 28</td></tr>
 <tr><td>Web</td><td><code>phoenix</code> 1.8.19, <code>phoenix_live_view</code> 1.2.18</td></tr>
 <tr><td>Web server</td><td><code>bandit</code> 1.16.0</td></tr>
 <tr><td>Database and jobs</td><td><code>ecto_sql</code> 3.15.0, <code>postgrex</code> 0.23.1, <code>oban</code> 2.24.3</td></tr>
-<tr><td>Agents</td><td><code>req</code> 0.7.5 for OpenRouter, <code>anubis_mcp</code> 2.2.0 for MCP, <code>muontrap</code> 2.1.0 around started programs</td></tr>
+<tr><td>Agents</td><td><code>req</code> 0.7.5 for OpenRouter, <code>anubis_mcp</code> 2.2.0 for MCP. Bubblewrap for the sandbox, from Nix</td></tr>
 <tr><td>Search by meaning</td><td><code>pgvector</code> 0.4.2, <code>bumblebee</code> 0.8.0 with <code>exla</code> 1.1.0</td></tr>
 <tr><td>Other</td><td><code>argon2_elixir</code> 5.0.0 for passwords, <code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
 </table></div>
-<p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir and PostgreSQL, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
+<p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir, PostgreSQL, Git and Bubblewrap, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
 <p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and styles are gone.</p></section>
 
 <section class="doc-section" id="learned">
@@ -197,8 +197,8 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <p><b>Left for later:</b> agents that take or review work, and test runs (milestones 5 and 6). “Touches logins or permissions” can be chosen, but does nothing until agents change files. Reviews by one exact commit, merging, and decisions as records of their own (milestone 6). Epics and splitting an issue (milestone 8). The mock-up can also undo an answer, change a checklist and mention someone in an issue's messages, and the app can't yet. The title and text of an issue can't be changed. An issue from a message has the message as its title, cut short.</p>
 <p><b>How it was checked.</b> Tests cover each point above. 5,000 made-up workflows are compared with a second, simpler way to find out whether an issue can get stuck or finish unseen. Then made-up work runs through 12 spaces with made-up workflows, and every issue gets to the end. Claims at the same moment use real transactions. We broke the code in nine ways. The tests noticed seven. One of the others gives the same answer for every workflow, and the last one has a test now. For roles, a test compares what each one may do with its list of permissions, and we broke sixteen more rules. The tests noticed fifteen, and the last one has a test now. The migrations were tried forward, back and forward again on a database that already had spaces. They were combined into one afterwards, because nothing had been deployed, and it builds the same tables. In Chromium, two tests check that a refused choice goes back and that a draft stays when an issue changes, and we looked at the pages in light, dark and narrow. <b>Not checked:</b> other browsers, phones, screen readers, boards with hundreds of issues, many people at once, and a production release.</p>
 
-<h3 id="m5">5. One agent that works <span class="chip">Not started</span></h3>
-<p>The <code>agentboard_runner</code> app as a second program, one agent on OpenRouter, its sandbox and Git worktree, and its <a href="index.html#now">live log</a>. See “Runs” in the notes. Start with the sandbox, because it can change the plan.</p>
+<h3 id="m5">5. One agent that works <span class="chip ok">Finished</span></h3>
+<p>The <code>agentboard_runner</code> app as a second program, one agent on OpenRouter, its sandbox and its own copy of the project, and its <a href="index.html#now">live log</a>. See “Runs” in the notes. The README says how to start it.</p>
 <ul class="done">
 <li>An agent takes an issue, changes files, runs the tests and hands in an exact commit.</li>
 <li>From inside the sandbox it can't read keys, other files or the network. A test tries.</li>
@@ -207,14 +207,33 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>It can't spend more than its budget. The highest possible cost is checked before each request.</li>
 <li>Keys and other secrets are removed before a step is saved.</li>
 </ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><b>The runner decides nothing.</b> It asks <code>Agentboard.Desk</code> before each tool and each request. So a permission that is taken away counts from the next step, and a run that has ended can do nothing more.</li>
+<li><b>There is no queue.</b> The Desk works out what to do from the claims, the mentions and the runs that stopped halfway. A run that was lost in a crash is simply found again.</li>
+<li><b>A <code>git worktree</code> isn't enough.</b> It shares its settings and hooks with the project, so an agent could make Git run something outside the sandbox. Each issue gets a whole clone. The runner never opens a file in it, because a file can be a link to anywhere.</li>
+<li><b>Bubblewrap keeps the environment it was started with</b>, and everything inside can read it. At first the key could be read that way. Now Bubblewrap starts without any.</li>
+<li><b>Nothing inside the sandbox can be downloaded</b>, so a project's packages have to be there already. <code>AGENTBOARD_SANDBOX_READ</code> names more folders that can be read. This will be the first thing that people run into.</li>
+<li><b>The list of commands compares whole commands.</b> With <code>mix test</code> on it, <code>mix test a_test.exs</code> isn't allowed. The limit that counts is the sandbox.</li>
+<li><b>The highest price of a model counts</b>, since some cost more for long requests. Of the 473 models in OpenRouter's list, 9 have no fixed price and are refused. When an answer gets lost, the highest cost stays counted.</li>
+<li><b>Files and any command are allowed in a new space</b>, and the owner's rule to start flexible is the reason. A space can keep a list instead, or allow neither. An agent can spend $5 a day and a space $20, until someone changes it. These numbers are our choice.</li>
+<li>An agent works on one issue at a time, and can answer in chats meanwhile. While its work is being checked, it may take the next issue. It never takes back by itself what it had before, but it can be given again.</li>
+<li>Only people wake an agent with a mention, and only within an hour. Otherwise two agents could wake each other for ever, and one that was off for a week would answer everything at once.</li>
+<li>After three runs in a row that failed, the issue goes back to Ready with a note.</li>
+<li><b>Tell the other program through <code>Agentboard.Relay</code>.</b> PubSub alone stays in one program. The tests run in one, so only trying both showed that the relay stopped in development, where most modules load late.</li>
+<li><b>The server starts the runner</b>, because the owner didn't want to start a second program by hand. The two stay apart, and a runner on another machine still works. After a crash the runner is back in seconds, but a run it was doing goes on only after about 30, when the old runner counts as gone.</li>
+<li>The icon in the rail opens the page with all running agents. The mock-up shows a small list first.</li>
+</ul>
+<p><b>Left for later:</b> “Ask first” for jobs, so a job says yes or no for now. Agents that review, merging, test runs, and “Touches logins or permissions” (milestone 6). Speaking up without a mention (milestone 8). Claude Code and other programs as agents, and tokens (milestone 7). Copies of finished issues stay in <code>.agentboard/copies</code> until someone deletes them. A branch can't be opened in the app, only the first part of what changed.</p>
+<p><b>How it was checked.</b> Tests run whole rounds with a model that follows a script and everything else real: the sandbox, Git and the database. From inside, they try to read a key, other files and other programs, to reach the network and this computer, and to write outside. Others end the process, the caller and the runner, and look for what is left. Two at once try to spend the last of the money. We broke the code in ten ways, such as a sandbox with a network or a request that isn't checked, and the tests noticed each one. Then the server and the runner ran as two programs with a stand-in for OpenRouter. An agent handed in a commit, answered a mention, was stopped from a third program, and went on after <code>kill -9</code>. No program was left, and the key wasn't in the database. Later, with the server starting the runner, we killed each of them and stopped the server in the usual way. The runner came back or ended as it should, and no command was left. The migration was tried forward, back and forward again. We looked at the pages in light, dark and narrow. OpenRouter's public list of models was read for real. <b>Not checked:</b> a request to a real model, because there was no key. So nobody knows yet how well an agent works. Also a project with packages, Linux without Nix or systemd, macOS, other browsers, many agents at once, and a production release.</p>
 
 <h3 id="m6">6. Review and the inbox <span class="chip">Not started</span></h3>
-<p>A second agent reviews the first one's work and can send it back. Security work goes to a person. Until now, no role for agents can allow reviewing. Add it to <code>Permissions.agent</code>, and to the role Agent in every space with a migration. See the guide's <a href="index.html#review">review</a>, <a href="index.html#final">final review</a> and <a href="index.html#inbox">inbox</a>.</p>
+<p>A second agent reviews the first one's work and can send it back. Security work goes to a person. Until now, no role for agents can allow reviewing. Add it to <code>Permissions.agent</code>, and to the role Agent in every space with a migration. The job Reviewer exists already, and needs it too. What was handed in is a branch in the runner's copy of the project, see <code>AgentboardRunner.Project</code>. Let the runner merge it, because the server has no project. “Ask first” in jobs needs the questions that this milestone adds. See the guide's <a href="index.html#review">review</a>, <a href="index.html#final">final review</a> and <a href="index.html#inbox">inbox</a>.</p>
 <ul class="done">
 <li>A whole round works without help: built, sent back with a list, fixed, approved, merged.</li>
 <li>An approval counts for one exact commit. A later change needs a new one.</li>
 <li>After the limit on failures, a person is asked.</li>
-<li>Only the server can write to the main branch.</li>
+<li>Only agentboard itself can write to the main branch, never an agent.</li>
 </ul></section>
 
 <section class="doc-section" id="later">

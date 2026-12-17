@@ -17,10 +17,18 @@ defmodule Agentboard.Spaces.Settings do
     field :access, Ecto.Enum, values: [:open, :by_request, :private], default: :open
     # Whether the ones whose role allows it can skip a review here.
     field :skip_review, :boolean, default: true
+    # What agents may do in their copy of the project, if their job allows it.
+    field :files, :boolean, default: true
+    field :commands, Ecto.Enum, values: [:any, :list, :none], default: :any
+    # Each is a program and its arguments, with one space between them.
+    field :command_list, {:array, :string}, default: []
+    # How many dollars all agents here can spend together in a day.
+    field :money, :integer, default: 20
     field :workflow, :any, virtual: true
   end
 
-  @rules [:access, :skip_review]
+  @rules [:access, :skip_review, :files, :commands, :command_list, :money]
+  @most_commands 100
 
   @doc "Changes rules, or explains what is wrong with the new ones."
   def update(%__MODULE__{} = settings, attrs) when is_map(attrs) do
@@ -30,12 +38,24 @@ defmodule Agentboard.Spaces.Settings do
     changeset =
       settings
       |> cast(attrs, @rules, empty_values: [])
-      |> validate_required(@rules)
+      |> validate_required(@rules -- [:command_list])
+      |> validate_number(:money, greater_than_or_equal_to: 0, less_than_or_equal_to: 100_000)
+      |> update_change(:command_list, &tidy/1)
+      |> validate_length(:command_list, max: @most_commands)
 
     unknown
     |> Enum.reduce(changeset, &add_error(&2, :base, "unknown setting: #{&1}"))
     |> apply_action(:update)
   end
+
+  # So that a command is found however many spaces someone typed.
+  defp tidy(commands) do
+    for(c <- commands || [], c = String.slice(command(String.split(c)), 0, 200), c != "", do: c)
+    |> Enum.uniq()
+  end
+
+  @doc "A program and its arguments, the way the list has them."
+  def command(words), do: Enum.join(words, " ")
 
   @doc "Reads stored settings. Raises if they aren't valid."
   def load!(stored) do
@@ -51,7 +71,10 @@ defmodule Agentboard.Spaces.Settings do
     do: Map.put(rules(settings), "workflow", Workflow.dump(settings.workflow))
 
   defp rules(settings),
-    do: Map.new(@rules, &{to_string(&1), to_string(Map.fetch!(settings, &1))})
+    do: Map.new(@rules, &{to_string(&1), stored(Map.fetch!(settings, &1))})
+
+  defp stored(list) when is_list(list), do: list
+  defp stored(value), do: to_string(value)
 
   @doc "Each rule that differs, with its old and new value, for the event."
   def differences(old, new) do

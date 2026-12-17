@@ -35,7 +35,11 @@ defmodule AgentboardWeb.Happened do
 
   defp said(%{kind: "issue.message", body: %{"text" => text}}), do: text
   defp said(%{kind: "issue.failed", body: %{"problems" => list}}), do: Enum.join(list, "\n")
-  defp said(%{kind: "issue.review_skipped", body: %{"reason" => reason}}), do: reason
+
+  defp said(%{kind: kind, body: %{"reason" => reason}})
+       when kind in ["issue.review_skipped", "run.paused", "run.failed"],
+       do: reason
+
   defp said(_), do: nil
 
   def event_text(%{kind: kind, body: body} = event) do
@@ -69,7 +73,11 @@ defmodule AgentboardWeb.Happened do
       "issue.released" -> released_text(ref, body["member"], event.actor)
       "claim.renewed" -> gettext("Is still working on %{ref}", ref: ref)
       "claim.expired" -> gettext("Ran out of time with %{ref}", ref: ref)
-      "issue.handed_in" -> gettext("Handed in %{ref}", ref: ref)
+      "issue.handed_in" -> handed_in_text(ref, body["commit"])
+      "run.started" -> started_text(ref, body)
+      "run.stopped" -> gettext("Stopped what %{name} was doing", name: body["member"])
+      "run.paused" -> paused_text(ref)
+      "run.failed" -> failed_text(ref)
       "issue.passed" -> checked(gettext("Approved %{ref}", ref: ref), body)
       "issue.review_skipped" -> skipped_text(ref, body)
       "issue.failed" -> checked(gettext("Found problems in %{ref}", ref: ref), body)
@@ -85,6 +93,26 @@ defmodule AgentboardWeb.Happened do
 
   defp created_text(ref, %{"message" => nil}), do: gettext("Added %{ref}", ref: ref)
   defp created_text(ref, _), do: gettext("Made %{ref} from a message", ref: ref)
+
+  defp handed_in_text(ref, nil), do: gettext("Handed in %{ref}", ref: ref)
+
+  defp handed_in_text(ref, commit) do
+    gettext("Handed in %{ref}, as commit %{commit}",
+      ref: ref,
+      commit: String.slice(commit, 0, 10)
+    )
+  end
+
+  defp started_text(nil, body),
+    do: gettext("Started to answer in %{chat}", chat: body["chat"])
+
+  defp started_text(ref, _), do: gettext("Started to work on %{ref}", ref: ref)
+
+  defp paused_text(nil), do: gettext("Couldn't answer")
+  defp paused_text(ref), do: gettext("Paused %{ref}", ref: ref)
+
+  defp failed_text(nil), do: gettext("Couldn't answer")
+  defp failed_text(ref), do: gettext("Couldn't go on with %{ref}", ref: ref)
 
   defp released_text(ref, name, %{name: actor}) when name not in [nil, actor],
     do: gettext("Took %{ref} back from %{name}", ref: ref, name: name)
@@ -213,6 +241,29 @@ defmodule AgentboardWeb.Happened do
     do: gettext("Reviews can be skipped here, by those whose role allows it")
 
   defp change_text(%{"field" => "skip_review"}), do: gettext("Nobody can skip a review here now")
+
+  defp change_text(%{"field" => "files", "new" => "true"}),
+    do: gettext("Agents can change files here, in a copy of the project")
+
+  defp change_text(%{"field" => "files"}), do: gettext("Agents can't change files here now")
+
+  defp change_text(%{"field" => "commands", "new" => new}) do
+    case new do
+      "any" -> gettext("Agents can run any command here")
+      "list" -> gettext("Agents can only run the commands on the list")
+      _ -> gettext("Agents can't run commands here now")
+    end
+  end
+
+  defp change_text(%{"field" => "command_list", "old" => old, "new" => new}) do
+    added = for c <- new -- old, do: gettext("Added the command %{command}", command: c)
+    gone = for c <- old -- new, do: gettext("Removed the command %{command}", command: c)
+    Enum.join(added ++ gone, ". ")
+  end
+
+  defp change_text(%{"field" => "money", "old" => old, "new" => new}) do
+    gettext("Agents here can spend $%{new} a day together, and not $%{old}", old: old, new: new)
+  end
 
   defp change_text(%{"field" => field}), do: gettext("Changed %{setting}", setting: field)
 

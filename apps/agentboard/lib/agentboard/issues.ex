@@ -12,8 +12,9 @@ defmodule Agentboard.Issues do
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Issue, Moves, Notice, Result, Words}
+  alias Agentboard.Issues.{Change, Issue, Moves, Notice, Result, Words}
   alias Agentboard.{Policy, Repo, Workflow}
+  alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
 
   @finished 30
@@ -106,7 +107,17 @@ defmodule Agentboard.Issues do
          true <- is_integer(number) and number in 1..0x7FFFFFFF,
          %Issue{} = issue <-
            find(from i in Issue, where: i.space_id == ^space.id, where: i.number == ^number) do
-      issue = Repo.preload(issue, [:by, :reviewer, :space, claim: :member, results: :member])
+      issue =
+        Repo.preload(issue, [
+          :by,
+          :reviewer,
+          :space,
+          :runs,
+          claim: :member,
+          changes: :member,
+          results: :member
+        ])
+
       found = %{issue: issue, stage: Moves.stage(issue), reviewers: Moves.reviewers(space, issue)}
       {:ok, Map.put(found, :skipping, skipping(Moves.context(space, actor), issue))}
     else
@@ -199,7 +210,8 @@ defmodule Agentboard.Issues do
 
   @doc """
   Adds an issue, with a `title`, a `text` and a `kind`. With a `member`, the id of a
-  person in the space, that person has it at once. Otherwise it's Ready for anyone.
+  person or agent who works in the space, they have it at once. Otherwise it's Ready for
+  anyone.
   """
   def create(scope, space_id, attrs) do
     attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
@@ -213,11 +225,10 @@ defmodule Agentboard.Issues do
     end
   end
 
-  # Agents can't work yet, so for now an issue is only given to a person.
   defp worker(_space, none) when none in [nil, ""], do: {:ok, nil}
 
   defp worker(space, id) do
-    case person_in(space, id) do
+    case worker_in(space, id) do
       nil ->
         changeset = Ecto.Changeset.change(%Issue{})
         error = Ecto.Changeset.add_error(changeset, :member, "isn't in this space")
@@ -228,9 +239,9 @@ defmodule Agentboard.Issues do
     end
   end
 
-  defp person_in(space, id) do
+  defp worker_in(space, id) do
     with {:ok, id} <- Ecto.UUID.cast(id) do
-      Repo.one(from m in Policy.people_who(space, :work), where: m.id == ^id)
+      Repo.one(from m in Policy.members_who(space, :work), where: m.id == ^id)
     else
       :error -> nil
     end
@@ -302,14 +313,14 @@ defmodule Agentboard.Issues do
       issue = %{issue | ref: "#{space.prefix}-#{issue.number}"}
       body = %{"kind" => to_string(issue.kind), "message" => issue.message_number}
       {issue, entered} = Moves.enter(c, issue, ready)
-      {issue, taken} = give(c, issue, member)
+      {issue, taken} = give_to(c, issue, member)
       {:ok, issue, [Moves.event(c, issue, "issue.created", body) | entered ++ taken]}
     end
   end
 
-  defp give(_c, issue, nil), do: {issue, []}
+  defp give_to(_c, issue, nil), do: {issue, []}
 
-  defp give(%{actor: actor} = c, issue, member) do
+  defp give_to(%{actor: actor} = c, issue, member) do
     {issue, entered} = Moves.take(c, issue, member)
 
     if member.id == actor.id do
@@ -358,6 +369,32 @@ defmodule Agentboard.Issues do
     end)
   end
 
+  @doc "The people and agents who can be given an issue in a space, the lead first."
+  def workers(scope, space_id) do
+    with {:ok, _, space} <- Policy.space(scope, :read, space_id),
+         do: {:ok, Repo.all(Policy.members_who(space, :work))}
+  end
+
+  @doc "Gives an issue that is Ready to a person or agent who works in the space."
+  def give(scope, issue_id, member_id) do
+    change(scope, :work, issue_id, fn c, issue ->
+      case {Moves.stage(issue).type, Moves.holder(issue), worker_in(c.space, member_id)} do
+        {:done, _, _} ->
+          {:error, :finished}
+
+        {:wait, _, nil} ->
+          {:error, :not_found}
+
+        {:wait, _, member} ->
+          {issue, events} = give_to(c, issue, member)
+          {:ok, issue, events}
+
+        {_, %{member: member}, _} ->
+          {:error, {:taken, member.name}}
+      end
+    end)
+  end
+
   @doc "Says that someone is still working on what they have, so the time starts again."
   def renew(scope, issue_id) do
     change(scope, :work, issue_id, fn c, issue ->
@@ -379,6 +416,7 @@ defmodule Agentboard.Issues do
 
       case Moves.holder(issue) do
         %{member: member} when member.id == c.actor.id or others? ->
+          if member.id == c.actor.id, do: Run.finish(c.run_id, :finished)
           {moved, entered} = Moves.release(c, issue)
           body = if member.id == c.actor.id, do: %{}, else: %{"member" => member.name}
           if body != %{}, do: Moves.notify(member.id, issue, "released", %{"by" => c.actor.name})
@@ -404,8 +442,10 @@ defmodule Agentboard.Issues do
   Where someone works, only whoever has it can say so, and it can't fail. Where someone
   checks, only the person who was asked. `turn` is the one they saw. If the issue moved
   since, the answer is `{:error, :moved}`.
+
+  An agent that hands in files says what `change` it made, see `Agentboard.Issues.Change`.
   """
-  def result(scope, issue_id, turn, result) do
+  def result(scope, issue_id, turn, result, change \\ nil) do
     change(scope, :keep_up, issue_id, fn c, issue ->
       type = Moves.stage(issue).type
       needs = if type == :check, do: :review, else: :work
@@ -413,7 +453,7 @@ defmodule Agentboard.Issues do
       cond do
         needs not in Policy.permissions(c.actor, c.space) -> {:error, :forbidden}
         issue.turn != turn -> {:error, :moved}
-        type == :work and result == :passed -> hand_in(c, issue)
+        type == :work and result == :passed -> hand_in(c, issue, change)
         type == :work -> {:error, :invalid}
         type == :check and issue.waiting == :review -> check(scope, c, issue, result)
         true -> {:error, :forbidden}
@@ -421,11 +461,26 @@ defmodule Agentboard.Issues do
     end)
   end
 
-  defp hand_in(c, issue) do
+  defp hand_in(c, issue, change) do
     with {:ok, _} <- own_claim(c, issue) do
-      {issue, events} = Moves.hand_in(c, issue)
-      {:ok, issue, events}
+      # First, because an issue that is done afterwards stops whoever works on it.
+      Run.finish(c.run_id, :finished)
+      {issue, [handed_in | events]} = Moves.hand_in(c, issue)
+      {:ok, issue, [keep(c, issue, change, handed_in) | events]}
     end
+  end
+
+  defp keep(_c, _issue, nil, event), do: event
+
+  defp keep(c, issue, change, {actor_id, kind, body, about}) do
+    Repo.insert!(
+      struct!(
+        Change,
+        Map.merge(change, %{issue_id: issue.id, member_id: c.actor.id, version: issue.version})
+      )
+    )
+
+    {actor_id, kind, Map.put(body, "commit", change.commit), about}
   end
 
   defp check(scope, c, issue, result) do
@@ -596,7 +651,7 @@ defmodule Agentboard.Issues do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- Policy.space(scope, action, space.id) do
           issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue_id)
-          fun.(Moves.context(space, actor), issue)
+          fun.(Map.put(Moves.context(space, actor), :run_id, scope.run_id), issue)
         end
       end)
     end

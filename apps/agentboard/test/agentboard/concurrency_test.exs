@@ -6,7 +6,7 @@ defmodule Agentboard.ConcurrencyTest do
   use ExUnit.Case, async: false
   import Agentboard.Fixtures
   import Ecto.Query
-  alias Agentboard.{Accounts, Chats, Events, Issues, Repo, Spaces}
+  alias Agentboard.{Accounts, Chats, Desk, Events, Issues, Repo, Spaces}
   alias Agentboard.Accounts.Link
   alias Agentboard.Events.{Event, Log}
   alias Ecto.Adapters.SQL.Sandbox
@@ -200,5 +200,31 @@ defmodule Agentboard.ConcurrencyTest do
       end)
 
     assert left == []
+  end
+
+  test "of many requests at once, only as many are paid for as there is money" do
+    lead = unboxed(fn -> person() end)
+    agent = unboxed(fn -> agent(model: "a/model", budget: 1_000) end)
+    space = unboxed(fn -> space(lead, :open, [agent]) end)
+    unboxed(fn -> issue(space) end)
+
+    {_, scope} =
+      unboxed(fn -> Desk.next(runner: "r", projects: [space.prefix], sandbox: true) end)
+
+    results = together(8, fn _ -> Desk.reserve(scope, 300) end)
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 3
+    assert Enum.count(results, &(&1 == {:error, {:no_money, :agent}})) == 5
+  end
+
+  test "of many runners at once, one gets the work" do
+    lead = unboxed(fn -> person() end)
+    agent = unboxed(fn -> agent(model: "a/model") end)
+    space = unboxed(fn -> space(lead, :open, [agent]) end)
+    for _ <- 1..3, do: unboxed(fn -> issue(space) end)
+
+    runs =
+      together(6, fn n -> Desk.next(runner: "r#{n}", projects: [space.prefix], sandbox: true) end)
+
+    assert [{_, _}] = Enum.reject(runs, &is_nil/1)
   end
 end

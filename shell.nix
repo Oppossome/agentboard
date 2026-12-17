@@ -4,7 +4,11 @@ pkgs.mkShell {
     pkgs.beamPackages.elixir
     # pgvector is for searching by meaning.
     (pkgs.postgresql.withPackages (ps: [ ps.pgvector ]))
+    # For the projects that agents work on.
+    pkgs.git
   ]
+    # The sandbox for agents. It only exists for Linux.
+    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
     # Reloads the page when a file changes. Other systems have this built in.
     ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.inotify-tools
     # For the browser tests. Nix has it for Linux only. Elsewhere, set CHROMIUM to one.

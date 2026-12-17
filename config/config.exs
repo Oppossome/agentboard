@@ -20,9 +20,21 @@ config :agentboard, Oban,
   queues: [timers: 5],
   plugins: [{Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}, Oban.Plugins.Lifeline]
 
+config :agentboard_runner,
+  ecto_repos: [Agentboard.Repo],
+  # The projects that agents work on, and a copy for each issue. AGENTBOARD_HOME changes it.
+  home: Path.expand("../.agentboard", __DIR__),
+  # Can have the key for OpenRouter.
+  env_file: Path.expand("../.env", __DIR__)
+
 config :agentboard_web,
   ecto_repos: [Agentboard.Repo],
-  generators: [context_app: :agentboard]
+  generators: [context_app: :agentboard],
+  # The server starts this program, so agents can work. AGENTBOARD_RUNNER=off turns it off.
+  runner: [
+    command: ~w(mix agentboard.runner --with-server),
+    cd: Path.expand("..", __DIR__)
+  ]
 
 # Configures the endpoint
 config :agentboard_web, AgentboardWeb.Endpoint,

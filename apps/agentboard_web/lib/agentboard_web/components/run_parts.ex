@@ -1,0 +1,113 @@
+defmodule AgentboardWeb.RunParts do
+  @moduledoc "What an agent does, how that went and what it costs, in words."
+  use AgentboardWeb, :html
+
+  @doc "Millionths of a dollar, as dollars. Small amounts keep the digits that matter."
+  def dollars(millionths) do
+    digits = if millionths > 0 and millionths < 100_000, do: 4, else: 2
+    "$" <> :erlang.float_to_binary(millionths / 1_000_000, decimals: digits)
+  end
+
+  attr :agent, :map, required: true, doc: "as `Agentboard.Runs.agents/1` returns it"
+
+  def state_chip(assigns) do
+    ~H"""
+    <span class={["chip", @agent.running? && "ok", state(@agent) in [:paused, :failed] && "warn"]}>
+      {state_name(state(@agent))}
+    </span>
+    """
+  end
+
+  defp state(%{running?: true}), do: :running
+  defp state(%{member: %{model: nil}}), do: :no_model
+  defp state(%{run: %{state: state}}) when state in [:paused, :failed], do: state
+  defp state(_), do: :free
+
+  defp state_name(:running), do: gettext("Running")
+  defp state_name(:paused), do: gettext("Paused")
+  defp state_name(:failed), do: gettext("Failed")
+  defp state_name(:no_model), do: gettext("No model yet")
+  defp state_name(:free), do: gettext("Not running")
+
+  @doc "The newest thing that an agent did, in one line."
+  def newest(%{hidden?: true}), do: gettext("In a space that you can't see")
+  def newest(%{run: %{state: state, reason: text}}) when state in [:paused, :failed], do: text
+  def newest(%{step: %{text: text}}), do: text
+  def newest(_), do: gettext("Nothing yet")
+
+  attr :run, :map, required: true
+
+  @doc "What a run is about, with a link to it."
+  def about(assigns) do
+    ~H"""
+    <.link
+      :if={@run.issue}
+      class="link"
+      navigate={~p"/spaces/#{@run.space_id}/board/#{@run.issue.number}"}
+    >{@run.issue.ref} {@run.issue.title}</.link>
+    <.link
+      :if={!@run.issue}
+      class="link"
+      navigate={~p"/spaces/#{@run.space_id}/chats/#{@run.chat_id}?at=#{@run.message_number}"}
+    >{gettext("A question in %{chat}", chat: @run.chat.name)}</.link>
+    """
+  end
+
+  def step_kind(:thinking), do: gettext("Thinks")
+  def step_kind(:read), do: gettext("Reads")
+  def step_kind(:changed), do: gettext("Changes")
+  def step_kind(:ran), do: gettext("Runs")
+  def step_kind(:said), do: gettext("Says")
+  def step_kind(:did), do: gettext("Does")
+
+  @doc "Why no agent works in a space, or `nil`. See `Agentboard.Runs.readiness/2`."
+  def not_ready(:ready), do: nil
+
+  def not_ready(:no_runner),
+    do:
+      gettext(
+        "Agents can't work now, because the program for them isn't ready. The server's terminal says why."
+      )
+
+  def not_ready(:no_sandbox),
+    do:
+      gettext(
+        "Agents only answer in chats, because the sandbox for files and commands doesn't work on that computer."
+      )
+
+  def not_ready(:no_project),
+    do: gettext("This space has no project for its agents yet. The README says how to add one.")
+
+  @doc "Why an agent that has an issue isn't working on it right now."
+  def idle(%{model: nil} = agent, _, _),
+    do: gettext("%{name} has no model yet. The owner chooses one under People.", name: agent.name)
+
+  def idle(_, ready, _) when ready != :ready, do: not_ready(ready)
+  def idle(_, _, %{state: state, reason: reason}) when state in [:paused, :failed], do: reason
+  def idle(agent, _, _), do: gettext("%{name} starts in a moment.", name: agent.name)
+
+  attr :changes, :list, required: true
+
+  @doc "What agents handed in, the newest first."
+  def what_changed(assigns) do
+    ~H"""
+    <section :for={c <- Enum.reverse(@changes)} id={"change-#{c.id}"}>
+      <h4>{gettext("What changed in version %{n}", n: c.version)}</h4>
+      <p class="m">
+        {gettext("Commit")} <code class="commit">{c.commit}</code>
+        {gettext("on the branch")} <code>{c.branch}</code>
+      </p>
+      <details :for={f <- c.files} class="diff">
+        <summary>
+          <code>{f["path"]}</code>
+          <span class="m">{lines(f)}</span>
+        </summary>
+        <pre :if={f["patch"] != ""} phx-no-format>{f["patch"]}</pre>
+      </details>
+    </section>
+    """
+  end
+
+  defp lines(%{"added" => nil}), do: gettext("not text")
+  defp lines(%{"added" => added, "removed" => removed}), do: "+#{added} −#{removed}"
+end

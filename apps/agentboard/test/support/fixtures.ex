@@ -13,7 +13,13 @@ defmodule Agentboard.Fixtures do
 
   defp member(attrs) do
     hash = if attrs.kind == :person, do: Argon2.hash_pwd_salt(@password)
-    defaults = %{name: "m#{System.unique_integer([:positive])}", job: "", password_hash: hash}
+
+    defaults = %{
+      name: "m#{System.unique_integer([:positive])}",
+      job: if(attrs.kind == :agent, do: "Engineer", else: ""),
+      password_hash: hash
+    }
+
     Repo.insert!(struct!(Member, Map.merge(defaults, attrs)))
   end
 

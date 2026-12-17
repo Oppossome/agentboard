@@ -36,6 +36,8 @@ defmodule Agentboard.Issues.Issue do
     belongs_to :space, Agentboard.Spaces.Space
     belongs_to :by, Member
     belongs_to :reviewer, Member
+    has_many :changes, Agentboard.Issues.Change, preload_order: [asc: :inserted_at]
+    has_many :runs, Agentboard.Runs.Run, preload_order: [asc: :inserted_at]
     has_one :claim, Claim, where: [ended_at: nil]
     has_many :claims, Claim, preload_order: [asc: :number]
     has_many :results, Result, preload_order: [asc: :inserted_at]

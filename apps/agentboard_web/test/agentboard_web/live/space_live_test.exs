@@ -105,6 +105,41 @@ defmodule AgentboardWeb.SpaceLiveTest do
     refute has_element?(view, "#bring-in")
   end
 
+  test "the rules say what agents can do with files, commands and money", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :open, [member])
+    rules = fn -> elem(elem(Agentboard.Spaces.settings(scope(lead), space.id), 1), 0) end
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/rules")
+    assert has_element?(view, "#not-ready")
+
+    view |> element("#money-more") |> render_click()
+    assert has_element?(view, "#money", "$25")
+    for _ <- 1..5, do: view |> element("#money-less") |> render_click()
+    assert has_element?(view, "#money-less[disabled]")
+    assert rules.().money == 0
+
+    view |> form("#commands", settings: %{commands: "list"}) |> render_change()
+    view |> form("#add-command-0", command: " mix   test ") |> render_submit()
+    view |> form("#add-command-1", command: " ") |> render_submit()
+    assert rules.().command_list == ["mix test"]
+    view |> element("#command-list .cmd button") |> render_click()
+    assert rules.().command_list == []
+
+    view |> form("#files", on: "false") |> render_change()
+    refute rules.().files
+    assert has_element?(view, "#commands-choice[disabled]")
+
+    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/activity")
+    assert has_element?(view, "#events", "Added the command mix test")
+    assert has_element?(view, "#events", "Agents can't change files here now")
+
+    {:ok, view, _} = build_conn() |> log_in(member) |> live(~p"/spaces/#{space.id}/rules")
+    assert has_element?(view, "#money-more[disabled]")
+    render_click(view, "money", %{"by" => "1"})
+    render_submit(view, "add-command", %{"command" => "rm"})
+    assert %{money: 0, command_list: []} = rules.()
+  end
+
   test "only the lead can change the rules", %{conn: conn} do
     [lead, member] = [person(), person()]
     space = space(lead, :open)

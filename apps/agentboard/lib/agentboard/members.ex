@@ -4,7 +4,8 @@ defmodule Agentboard.Members do
   alias Agentboard.{Permissions, Policy, Repo}
   alias Agentboard.Accounts.Link
   alias Agentboard.Events.Log
-  alias Agentboard.Members.Member
+  alias Agentboard.Issues.Moves
+  alias Agentboard.Members.{Job, Member}
 
   @doc """
   Everyone the member may know, with the spaces they work in. A space that the
@@ -40,13 +41,57 @@ defmodule Agentboard.Members do
     end
   end
 
-  @doc "Adds an agent. It has no password and can't log in."
+  @doc """
+  Adds an agent, with a `name`, a `job`, the `model` it runs on and the `dollars` it may
+  spend in a day. It has no password and can't log in.
+  """
   def add_agent(scope, attrs) do
     with {:ok, _} <- Policy.organisation(scope, :add_member) do
       Log.write(nil, fn ->
         with {:ok, actor} <- Policy.organisation(scope, :add_member),
-             {:ok, member} <- Repo.insert(Member.changeset(%Member{kind: :agent}, attrs)) do
+             {:ok, member} <- Repo.insert(agent(%Member{kind: :agent, job: "Engineer"}, attrs)) do
           {:ok, member, {actor.id, "member.added", describe(member)}}
+        end
+      end)
+    end
+  end
+
+  defp agent(member, attrs) do
+    member |> Member.changeset(attrs) |> Member.agent_changeset(attrs) |> known_job()
+  end
+
+  # With another one it could do nothing, and nobody would see why.
+  defp known_job(changeset) do
+    if Repo.get(Job, Ecto.Changeset.get_field(changeset, :job) || ""),
+      do: changeset,
+      else: Ecto.Changeset.add_error(changeset, :job, "isn't a job")
+  end
+
+  @doc "Changes the `job`, the `model` or the `dollars` of an agent. It counts at once."
+  def change_agent(scope, member_id, attrs) do
+    with {:ok, _} <- Policy.organisation(scope, :change_agent) do
+      Log.write_everywhere(fn ->
+        with {:ok, actor} <- Policy.organisation(scope, :change_agent),
+             {:ok, id} <- Ecto.UUID.cast(member_id),
+             %Member{kind: :agent, closed_at: nil} = member <- Repo.get(Member, id),
+             changeset = member |> Member.agent_changeset(attrs) |> known_job(),
+             {:ok, new} <- Repo.update(changeset) do
+          changes =
+            for field <- [:job, :model, :budget], Map.get(member, field) != Map.get(new, field) do
+              %{
+                "field" => "#{field}",
+                "old" => Map.get(member, field),
+                "new" => Map.get(new, field)
+              }
+            end
+
+          body = %{"member" => new.name, "changes" => changes}
+          settled = if new.job != member.job, do: Moves.settle_everywhere(actor), else: []
+          event = if changes != [], do: [{nil, {actor.id, "agent.changed", body}}], else: []
+          {:ok, new, event ++ settled}
+        else
+          {:error, reason} -> {:error, reason}
+          _ -> {:error, :not_found}
         end
       end)
     end

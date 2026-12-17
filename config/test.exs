@@ -39,3 +39,12 @@ config :phoenix,
 
 # Fast hashes, only for tests. Everywhere else the library's own, slower settings count.
 config :argon2_elixir, t_cost: 1, m_cost: 8
+
+# Tests run in one program, in transactions that are never saved.
+config :agentboard, relay: false
+
+# Also when a test starts the server.
+config :agentboard_web, runner: nil
+
+# No test asks a real model.
+config :agentboard_runner, model: AgentboardRunner.FakeModel, env_file: nil

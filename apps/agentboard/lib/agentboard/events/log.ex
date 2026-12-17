@@ -10,7 +10,7 @@ defmodule Agentboard.Events.Log do
   """
   import Ecto.Query
   alias Agentboard.Events.Event
-  alias Agentboard.Repo
+  alias Agentboard.{Relay, Repo}
 
   @doc """
   Runs `fun` while holding the log of a space, or of the organisation for `nil`.
@@ -83,6 +83,15 @@ defmodule Agentboard.Events.Log do
 
   def member_topic(member_id), do: "member:" <> member_id
 
+  @doc "Tells everyone that an agent did something, without saying what or where."
+  def announce_step(member_id), do: broadcast(steps_topic(), {:step, member_id})
+
+  @doc "Tells everyone that agents have started or stopped working."
+  def announce_runs, do: broadcast(runs_topic(), :runs_changed)
+
+  def runs_topic, do: "runs"
+  def steps_topic, do: "steps"
+
   def topic(nil), do: "organisation"
   def topic(space_id), do: "space:" <> space_id
 
@@ -136,10 +145,14 @@ defmodule Agentboard.Events.Log do
 
     for id <- inside |> Enum.map(& &1.space_id) |> Enum.uniq(), do: announce_unread(members(id))
     if others != [], do: broadcast(topic(nil), :organisation_changed)
+
+    # An issue that moves can start or end the work of an agent.
+    if Enum.any?(inside, &(not String.starts_with?(&1.kind, "message."))),
+      do: broadcast(runs_topic(), :runs_changed)
   end
 
   defp inside?(kind),
-    do: String.starts_with?(kind, ["message.", "issue.", "stage.", "claim."])
+    do: String.starts_with?(kind, ["message.", "issue.", "stage.", "claim.", "run."])
 
   defp members(space_id) do
     Repo.all(
@@ -149,6 +162,5 @@ defmodule Agentboard.Events.Log do
     )
   end
 
-  defp broadcast(topic, message),
-    do: Phoenix.PubSub.broadcast(Agentboard.PubSub, topic, {:agentboard, message})
+  defp broadcast(topic, message), do: Relay.broadcast(topic, message)
 end

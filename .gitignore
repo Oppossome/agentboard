@@ -21,6 +21,7 @@ erl_crash.dump
 
 # Temporary files, for example, from tests.
 /tmp/
+/apps/*/tmp/
 
 
 # Hex, Rebar and Mix archives, kept in the project by shell.nix.
@@ -29,3 +30,11 @@ erl_crash.dump
 .direnv/
 .claude/
 .vscode/
+
+# Keys and passwords. The example has none.
+.env
+.env.*
+!.env.example
+
+# The projects that agents work on, and their copies.
+/.agentboard/

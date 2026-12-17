@@ -2,11 +2,11 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Agents can take issues, change files, run the tests and hand in a commit. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
-You need [Nix](https://nixos.org/download/) with [flakes turned on](https://wiki.nixos.org/wiki/Flakes#Setup). It brings Elixir, PostgreSQL and, on Linux, Chromium for the tests. Everything else stays inside this folder.
+You need [Nix](https://nixos.org/download/) with [flakes turned on](https://wiki.nixos.org/wiki/Flakes#Setup). It brings Elixir, PostgreSQL, Git and, on Linux, Chromium for the tests and Bubblewrap for the sandbox. Everything else stays inside this folder.
 
 Run these once, in this folder:
 
@@ -42,7 +42,54 @@ pg_ctl start --wait --log=.postgres/log --options="-k ''"
 mix phx.server
 ```
 
-Then open <http://localhost:4000>. `pg_ctl stop` stops the database.
+Then open <http://localhost:4000>. `pg_ctl stop` stops the database. After getting newer code, run `mix deps.get` and `mix ecto.migrate` first.
+
+## Letting agents work
+
+Agents use models on [OpenRouter](https://openrouter.ai), which costs money, so you need a key from there. What's in an issue, its messages and the files that an agent reads goes to OpenRouter and the model's provider.
+
+1. Under People, add an agent. Choose its model, such as `anthropic/claude-sonnet-5.5`, and how many dollars it can spend in a day. Then bring it into a space.
+2. Give that space a project. `AB` is the prefix of its issues, and the project is a Git repository, as a folder or an address:
+
+   ```sh
+   mix agentboard.project AB ~/code/shop
+   ```
+
+3. Make a file for the key, and write it after `OPENROUTER_API_KEY=` in `.env`:
+
+   ```sh
+   cp -n .env.example .env && chmod 600 .env
+   ```
+
+   Git ignores `.env`, and only the runner reads it. Only the key counts there, not the other variables below. If you don't want a `.env`, `mix agentboard.key` asks for the key and saves it in `.agentboard`.
+
+That's all. `mix phx.server` starts a second program for the agents, the runner, and starts it again if it crashes. What it says has `[agents]` in front, in the server's terminal. It ends when the server does, and agents go on where they were next time. Restart the server after changing the key or the runner's code.
+
+Agents take issues that are Ready by themselves, and answer when someone mentions them in a chat. “Running now” in the app shows what they do, and stops them.
+
+Each agent works in a copy, so your own folder never changes. What it hands in is a branch in `.agentboard/projects`. Get it from your project's folder, and merge it yourself:
+
+```sh
+git fetch path/to/agentboard/.agentboard/projects/AB.git agentboard/ab-12
+git diff HEAD...FETCH_HEAD
+```
+
+Agents start from the project as it was when you last ran `mix agentboard.project`. Run it again after a merge.
+
+**The sandbox.** Files and commands only work inside it. There, an agent sees its copy and the programs of this computer, but not your other files, your keys or the network. It needs Linux. Elsewhere, agents only answer in chats. Two things follow from it:
+
+- Commands can only use programs that are in the `PATH` of the terminal in which you started the server.
+- Nothing can be downloaded. If the tests need packages, download them first and name their folder in `AGENTBOARD_SANDBOX_READ`.
+
+**Running it somewhere else.** Set `AGENTBOARD_RUNNER=off` for the server and run `mix agentboard.runner` yourself, also on another machine that reaches the same database. Projects and the key belong on that machine.
+
+| Variable | What it's for |
+| --- | --- |
+| `AGENTBOARD_RUNNER` | With `off`, the server doesn't start a runner. |
+| `OPENROUTER_API_KEY` | A key to use instead of the one in `.env` or the saved one. |
+| `AGENTBOARD_HOME` | Where projects, copies and the key are. Usually `.agentboard` in this folder. |
+| `AGENTBOARD_SANDBOX_READ` | More folders that commands can read, with `:` between them. Never name one with secrets in it. |
+| `AGENTBOARD_SANDBOX_MEMORY` | How much memory one command can use, usually `4G`. It needs systemd. Without that, there is no limit. |
 
 | Command | What it does |
 | --- | --- |
@@ -58,7 +105,8 @@ On a Mac, Nix has no Chromium. Set `CHROMIUM` to the path of Chromium or Google 
 | --- | --- |
 | `apps/agentboard` | The rules and the database. It knows nothing about the web. |
 | `apps/agentboard_web` | The screens, made with Phoenix LiveView. |
-| `config` | Settings for both. |
+| `apps/agentboard_runner` | The second program. It starts and stops agents, and has their sandbox. |
+| `config` | Settings for all three. |
 | `docs/mockup` | The guide, the mock-up, the notes for building and the milestones. |
 
 ## License

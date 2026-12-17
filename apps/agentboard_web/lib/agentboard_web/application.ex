@@ -7,13 +7,11 @@ defmodule AgentboardWeb.Application do
 
   @impl true
   def start(_type, _args) do
-    children = [
-      AgentboardWeb.Telemetry,
-      # Start a worker by calling: AgentboardWeb.Worker.start_link(arg)
-      # {AgentboardWeb.Worker, arg},
-      # Start to serve requests, typically the last entry
-      AgentboardWeb.Endpoint
-    ]
+    children =
+      [
+        AgentboardWeb.Telemetry,
+        AgentboardWeb.Endpoint
+      ] ++ AgentboardWeb.RunnerProgram.children()
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options

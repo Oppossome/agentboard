@@ -19,6 +19,8 @@ defmodule Agentboard.Policy do
     * Knowing about a private space. Only being in it counts.
     * There are things an agent never does, whatever its role, such as changing access,
       rules, the workflow or members. See `Agentboard.Permissions.agent/0`.
+    * What an agent's job allows, see `Agentboard.Members.Job`. It means the same in every
+      space, and the stricter of job and role counts.
     * Only the lead hands a space over.
     * A space can stop everyone in it from skipping reviews.
 
@@ -26,13 +28,19 @@ defmodule Agentboard.Policy do
   """
   import Ecto.Query
   alias Agentboard.{Permissions, Repo, Scope}
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{Job, Member}
+  alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Role, Settings, Space}
 
-  @doc "The member who asks, as they are now."
-  def actor(%Scope{member: %Member{id: id}}) do
-    case Repo.get(Member, id) do
-      %Member{closed_at: nil} = member -> {:ok, member}
+  @doc """
+  The member who asks, as they are now. An agent that asks during a run can do nothing
+  more once that run has ended.
+  """
+  def actor(%Scope{member: %Member{id: id}, run_id: run_id}) do
+    with %Member{closed_at: nil} = member <- Repo.get(Member, id),
+         true <- run_id == nil or Run.running?(run_id, id) do
+      {:ok, member}
+    else
       _ -> {:error, :forbidden}
     end
   end
@@ -50,7 +58,15 @@ defmodule Agentboard.Policy do
     do: true
 
   defp may?(%Member{kind: :person, owner: true}, action)
-       when action in [:add_member, :make_link, :close_account, :require_person, :allow],
+       when action in [
+              :add_member,
+              :make_link,
+              :close_account,
+              :require_person,
+              :allow,
+              :change_agent,
+              :change_jobs
+            ],
        do: true
 
   defp may?(_actor, _action), do: false
@@ -87,8 +103,15 @@ defmodule Agentboard.Policy do
 
   defp allowed(_actor, _space, nil), do: []
 
-  defp allowed(%{kind: :agent}, space, role),
-    do: for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), do: p)
+  # The stricter of its role and its job, and what it may do in a copy of the project.
+  defp allowed(%{kind: :agent} = actor, space, role) do
+    job = Job.allows(actor.job)
+    {settings, _} = Settings.newest(space)
+    here = [files: settings.files, commands: settings.files and settings.commands != :none]
+
+    for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), p in job, do: p) ++
+      for {p, true} <- here, p in job, do: p
+  end
 
   defp allowed(%{kind: :person} = actor, space, role) do
     allowed = Role.get(space.id, role).permissions
@@ -130,11 +153,14 @@ defmodule Agentboard.Policy do
   def people_who(space, permission),
     do: from([member: m] in members_who(space, permission), where: m.kind == :person)
 
-  @doc "The people and agents in a space whose role allows this, the lead first."
+  @doc "The people and agents in a space who may do this, the lead first. An agent's job counts too."
   def members_who(space, permission) do
+    jobs = from j in Job, where: ^to_string(permission) in j.allows, select: j.name
+
     from [member: m, role: r, space: s, in_space: sm] in in_spaces(),
       where: s.id == ^space.id,
       where: ^to_string(permission) in r.permissions,
+      where: m.kind == :person or m.job in subquery(jobs),
       order_by: [desc: m.id == s.lead_id, asc: sm.inserted_at, asc: m.name]
   end
 
@@ -173,6 +199,13 @@ defmodule Agentboard.Policy do
   end
 
   def known_spaces(%Member{kind: :agent} = actor), do: own_spaces(actor)
+
+  @doc "The spaces that a member can read."
+  def readable_spaces(%Member{kind: :person} = actor) do
+    from s in Space, where: s.access == :open or s.id in subquery(own_space_ids(actor))
+  end
+
+  def readable_spaces(actor), do: own_spaces(actor)
 
   @doc "The spaces a member is in."
   def own_spaces(actor), do: from(s in Space, where: s.id in subquery(own_space_ids(actor)))

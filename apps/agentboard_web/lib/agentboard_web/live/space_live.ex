@@ -1,8 +1,8 @@
 defmodule AgentboardWeb.SpaceLive do
   @moduledoc "One space: what happened in it, who is in it, and its rules. Its chat is `ChatLive`."
   use AgentboardWeb, :live_view
-  import AgentboardWeb.{Happened, RoleParts, SpaceParts}
-  alias Agentboard.{Chats, Events, Members, Spaces}
+  import AgentboardWeb.{Happened, RoleParts, RunParts, SpaceParts}
+  alias Agentboard.{Chats, Events, Members, Runs, Spaces}
 
   @filters %{"people" => :person, "agents" => :agent}
 
@@ -29,6 +29,7 @@ defmodule AgentboardWeb.SpaceLive do
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, {settings, _}} <- Spaces.settings(scope, id),
          {:ok, roles} <- Spaces.roles(scope, id),
+         {:ok, ready} <- Runs.readiness(scope, id),
          {:ok, chats} <- Chats.list(scope, id) do
       inside = MapSet.new(members, & &1.id)
 
@@ -38,6 +39,7 @@ defmodule AgentboardWeb.SpaceLive do
         chats: chats,
         members: members,
         settings: settings,
+        not_ready: not_ready(ready),
         lead?: space.lead_id == scope.member.id,
         roles: roles,
         reach: reach(roles, members, scope.member),
@@ -197,20 +199,32 @@ defmodule AgentboardWeb.SpaceLive do
     )
   end
 
-  def handle_event("rule", %{"rule" => "skip_review", "on" => on}, socket) do
-    act(socket, &Spaces.change_settings(&1, &2, %{"skip_review" => on}), fn _ ->
-      gettext("Saved")
-    end)
+  def handle_event("rule", %{"rule" => rule, "on" => on}, socket)
+      when rule in ["skip_review", "files"],
+      do: rules(socket, %{rule => on})
+
+  def handle_event("money", %{"by" => by}, %{assigns: %{settings: settings}} = socket),
+    do: rules(socket, %{"money" => max(0, settings.money + if(by == "1", do: 5, else: -5))})
+
+  def handle_event("add-command", %{"command" => command}, %{assigns: assigns} = socket) do
+    if String.trim(command) == "",
+      do: {:noreply, socket},
+      else: rules(socket, %{"command_list" => assigns.settings.command_list ++ [command]})
   end
 
+  def handle_event("remove-command", %{"command" => command}, %{assigns: assigns} = socket),
+    do: rules(socket, %{"command_list" => List.delete(assigns.settings.command_list, command)})
+
   def handle_event("settings", %{"settings" => params}, socket) do
-    params = Map.reject(params, fn {key, _} -> String.starts_with?(key, "_unused_") end)
-    act(socket, &Spaces.change_settings(&1, &2, params), fn _ -> gettext("Saved") end)
+    rules(socket, Map.reject(params, fn {key, _} -> String.starts_with?(key, "_unused_") end))
   end
 
   def handle_event("join", _params, socket) do
     act(socket, &Spaces.join/2, &gettext("You joined %{space}", space: &1.name))
   end
+
+  defp rules(socket, rules),
+    do: act(socket, &Spaces.change_settings(&1, &2, rules), fn _ -> gettext("Saved") end)
 
   defp act(%{assigns: assigns} = socket, change, message) do
     socket = assign(socket, :sure, nil)
@@ -455,6 +469,114 @@ defmodule AgentboardWeb.SpaceLive do
                 label={gettext("A review can be skipped")}
                 disabled={:change_settings not in @space.may}
               />
+            </div>
+          </section>
+          <section>
+            <h4>{gettext("Limits for agents")}</h4>
+            <div class="line">
+              <div>
+                <b>{gettext("Money")}</b>
+                <span class="d">
+                  {gettext("All agents here together, in a day. A day starts at midnight UTC.")}
+                </span>
+              </div>
+              <div class="num">
+                <button
+                  id="money-less"
+                  type="button"
+                  phx-click="money"
+                  phx-value-by="-1"
+                  aria-label={gettext("Less")}
+                  disabled={:change_settings not in @space.may or @settings.money == 0}
+                >−</button>
+                <output id="money">${@settings.money}</output>
+                <button
+                  id="money-more"
+                  type="button"
+                  phx-click="money"
+                  phx-value-by="1"
+                  aria-label={gettext("More")}
+                  disabled={:change_settings not in @space.may}
+                >+</button>
+              </div>
+            </div>
+          </section>
+          <section>
+            <h4>{gettext("Files and commands")}</h4>
+            <p :if={@not_ready} id="not-ready" class="m">{@not_ready}</p>
+            <div class="line">
+              <div>
+                <b>{gettext("Agents can change files")}</b>
+                <span class="d">
+                  {gettext(
+                    "In a copy of the project for each issue. What they hand in is a commit on its own branch."
+                  )}
+                </span>
+              </div>
+              <.switch
+                id="files"
+                event="rule"
+                about={{"rule", "files"}}
+                on={@settings.files}
+                label={gettext("Agents can change files")}
+                disabled={:change_settings not in @space.may}
+              />
+            </div>
+            <div class="line">
+              <div>
+                <b>{gettext("Running commands")}</b>
+                <span class="d">
+                  {if @settings.files,
+                    do: gettext("Only inside that copy, without a network, passwords or keys"),
+                    else: gettext("Not without files, because commands can change them too")}
+                </span>
+              </div>
+              <.pick
+                id="commands"
+                event="settings"
+                name="settings[commands]"
+                saved={@settings.commands}
+                options={[
+                  {gettext("Any command"), "any"},
+                  {gettext("Only from the list"), "list"},
+                  {gettext("Not here"), "none"}
+                ]}
+                label={gettext("Running commands")}
+                disabled={:change_settings not in @space.may or not @settings.files}
+              />
+            </div>
+            <div :if={@settings.commands == :list} id="command-list" class="cmds">
+              <span :for={c <- @settings.command_list} class="cmd">
+                <code>{c}</code>
+                <button
+                  :if={:change_settings in @space.may}
+                  type="button"
+                  phx-click="remove-command"
+                  phx-value-command={c}
+                  aria-label={gettext("Remove %{command}", command: c)}
+                >×</button>
+              </span>
+              <span :if={@settings.command_list == []} class="m">
+                {gettext("No commands on the list yet.")}
+              </span>
+              <form
+                :if={:change_settings in @space.may}
+                id={"add-command-#{length(@settings.command_list)}"}
+                phx-submit="add-command"
+              >
+                <input
+                  class="entry"
+                  name="command"
+                  maxlength="200"
+                  autocomplete="off"
+                  aria-label={gettext("Add a command")}
+                  placeholder={gettext("Add a command")}
+                />
+                <button class="btn small">{gettext("Add")}</button>
+              </form>
+              <span class="d">
+                {gettext("Agents run them exactly like this, with nothing added.")}
+              </span>
             </div>
           </section>
         </div>

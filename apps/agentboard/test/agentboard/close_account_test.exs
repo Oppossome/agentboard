@@ -28,9 +28,8 @@ defmodule Agentboard.CloseAccountTest do
     assert {:error, :forbidden} = Spaces.create(old_scope, %{name: "X"})
   end
 
-  test "can't be done to the owner, an agent or twice", %{owner: owner, dana: dana} do
+  test "can't be done to the owner or twice", %{owner: owner, dana: dana} do
     assert {:error, :forbidden} = Accounts.close(scope(owner), owner.id)
-    assert {:error, :not_found} = Accounts.close(scope(owner), agent().id)
     close!(owner, dana)
     assert {:error, :not_found} = Accounts.close(scope(owner), dana.id)
   end

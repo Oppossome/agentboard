@@ -13,7 +13,7 @@ defmodule AgentboardWeb.ChatLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.SpaceParts
-  alias Agentboard.{Chats, Events, Issues, Spaces}
+  alias Agentboard.{Chats, Events, Issues, Runs, Spaces}
 
   # The numbers that an event can have.
   @numbers 1..0x7FFFFFFFFFFFFFFF
@@ -241,7 +241,8 @@ defmodule AgentboardWeb.ChatLive do
 
   # Says so when a mention doesn't do what the writer may expect.
   defp tell(socket, %{told: told, absent: absent}) do
-    agents = for %{kind: :agent, name: name} <- told, do: name
+    agents = for %{kind: :agent} = agent <- told, do: agent
+    asleep = for %{model: nil, name: name} <- agents, do: name
 
     cond do
       absent != [] ->
@@ -253,9 +254,13 @@ defmodule AgentboardWeb.ChatLive do
           gettext("Not in this space, so not told: %{names}", names: names)
         )
 
-      agents != [] ->
-        names = Enum.join(agents, ", ")
-        put_flash(socket, :info, gettext("Agents can't answer yet: %{names}", names: names))
+      asleep != [] ->
+        names = Enum.join(asleep, ", ")
+        put_flash(socket, :info, gettext("No answer without a model yet: %{names}", names: names))
+
+      agents != [] and not Runs.runner?() ->
+        message = gettext("Agents can't answer now, because the program for them isn't ready.")
+        put_flash(socket, :info, message)
 
       true ->
         socket

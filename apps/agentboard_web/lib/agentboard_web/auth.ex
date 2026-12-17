@@ -7,7 +7,7 @@ defmodule AgentboardWeb.Auth do
   use Gettext, backend: AgentboardWeb.Gettext
   import Phoenix.Controller
   import Plug.Conn
-  alias Agentboard.{Accounts, Chats, Events, Issues, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Issues, Runs, Spaces}
   alias Phoenix.LiveView
 
   @doc "Puts the scope of the logged-in member in `current_scope`, or `nil`."
@@ -67,9 +67,11 @@ defmodule AgentboardWeb.Auth do
     * `unread` - the same for each chat, by its id
     * `inbox` - what needs the member, as lists: `requests` to join, `reviews` of issues,
       `notices` about issues and `mentions`
+    * `running` - how many agents are running
 
-  Pages get `{:agentboard, message}` as well, to read again what they show, except
-  for `:unread_changed`, which changes nothing else.
+  Pages get `{:agentboard, message}` as well, to read again what they show, except for
+  `:unread_changed`, which changes nothing else, and `:runs_changed`, which only the page
+  about agents that run needs.
   """
   def on_mount(:member, _params, session, socket) do
     case Accounts.scope_for_session(session["session_token"]) do
@@ -77,7 +79,10 @@ defmodule AgentboardWeb.Auth do
         {:halt, LiveView.redirect(socket, to: ~p"/login")}
 
       scope ->
-        if LiveView.connected?(socket), do: Events.subscribe(scope)
+        if LiveView.connected?(socket) do
+          Events.subscribe(scope)
+          Runs.subscribe(scope)
+        end
 
         {:cont,
          socket
@@ -93,6 +98,13 @@ defmodule AgentboardWeb.Auth do
     {if(message == :unread_changed, do: :halt, else: :cont), socket}
   end
 
+  defp refresh_rail({:agentboard, :runs_changed}, socket) do
+    %{current_scope: scope, rail: rail} = socket.assigns
+    rail = %{rail | running: Runs.running(scope)}
+    here? = socket.view == AgentboardWeb.RunningLive
+    {if(here?, do: :cont, else: :halt), Phoenix.Component.assign(socket, :rail, rail)}
+  end
+
   defp refresh_rail(_message, socket), do: {:cont, socket}
 
   defp rail(scope) do
@@ -103,6 +115,7 @@ defmodule AgentboardWeb.Auth do
       spaces:
         for(s <- Spaces.mine(scope), do: %{s | unread: Enum.sum(Map.get(in_space, s.id, []))}),
       unread: Map.new(unread, &{&1.chat_id, &1.count}),
+      running: Runs.running(scope),
       inbox: %{
         requests: Spaces.requests(scope),
         reviews: Issues.waiting(scope),

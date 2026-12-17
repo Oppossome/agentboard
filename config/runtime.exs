@@ -10,6 +10,10 @@ import Config
 config :agentboard_web, AgentboardWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+if System.get_env("AGENTBOARD_RUNNER") == "off" do
+  config :agentboard_web, runner: nil
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :agentboard_web, AgentboardWeb.Endpoint,

@@ -11,6 +11,7 @@ defmodule Agentboard.Application do
       Agentboard.Repo,
       {DNSCluster, query: Application.get_env(:agentboard, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Agentboard.PubSub},
+      Agentboard.Relay,
       {Oban, Application.fetch_env!(:agentboard, Oban)}
     ]
 

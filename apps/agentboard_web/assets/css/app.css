@@ -218,6 +218,51 @@ div.num button:disabled { opacity: .35; }
 .waiting .m { animation: appear 0s 1s both; }
 @keyframes appear { from { visibility: hidden; } }
 
+/* Agents that run, and what one of them does. */
+.rail .self { display: grid; gap: 8px; }
+.r.runbtn { height: 46px; color: #5fd0b0; background: var(--ink-2); align-content: center; }
+.runs { font-size: 12px; line-height: 1; }
+.beat { stroke-dasharray: 34; animation: beat 2.4s linear infinite; }
+@keyframes beat { from { stroke-dashoffset: 68; } to { stroke-dashoffset: 0; } }
+.pulse { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--accent); animation: pulse 1.8s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .beat, .pulse { animation: none; } }
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+.split > * { min-height: 0; overflow: auto; }
+.list { border-right: 1px solid var(--line); padding: 8px; }
+.pick { display: flex; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 7px; color: inherit; text-decoration: none; }
+.pick:hover { background: var(--hover); }
+.pick[aria-current] { background: var(--tint); }
+.agentrow > span:last-child { min-width: 0; flex: 1; }
+.agentrow .face { width: 26px; height: 26px; margin: 2px 0 0; font-size: 11px; }
+.ab .now1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.split > .room { display: flex; flex-direction: column; overflow: hidden; }
+.room > .box { flex: none; margin: 12px 20px; }
+.loghead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.loghead > :first-child { flex: 1; min-width: 180px; }
+.ab .quiet { margin: 0; padding: 8px 20px; background: var(--warn-bg); color: var(--warn); }
+.log { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px 16px; }
+.step { display: grid; grid-template-columns: max-content 72px minmax(0, 1fr); gap: 10px; padding: 7px 0; overflow-wrap: anywhere; }
+.step .m { min-width: 44px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.step .kind { font-weight: 600; color: var(--muted); }
+.step.thinking .kind { color: var(--accent); }
+.step.thinking > div { padding-left: 11px; border-left: 3px solid var(--accent); }
+.step summary, .diff summary { cursor: pointer; }
+.step pre, .diff pre { max-height: 60dvh; overflow: auto; margin: 6px 0 0; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); font: 12.5px/1.55 ui-monospace, "Noto Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff { padding: 6px 0; }
+.diff pre { background: var(--bg); }
+.ab code { font: 13px/1.5 ui-monospace, "Noto Sans Mono", monospace; overflow-wrap: anywhere; }
+.nowbox { display: block; margin: 12px 0; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-decoration: none; }
+.nowbox:hover { background: var(--tint); }
+
+/* Commands that agents can run. */
+.cmds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 0; }
+.cmds form { display: flex; gap: 6px; align-items: center; }
+.cmds form .entry { width: 170px; min-height: 28px; padding: 2px 9px; }
+.cmds .d { flex-basis: 100%; }
+.cmd { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--soft); }
+.cmd button { border: 0; background: none; padding: 0 3px; }
+
 /* Pages for someone who isn't logged in. */
 .door { min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: var(--menu); }
 .door > div { width: min(380px, 100%); padding: 26px 28px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg); }
@@ -245,4 +290,10 @@ div.num button:disabled { opacity: .35; }
   .page { display: block; overflow: auto; }
   .page > * { overflow: visible; }
   .chatter { border: 0; border-top: 1px solid var(--line); }
+  .split { display: flex; flex-direction: column; overflow: auto; }
+  .split > .room { order: -1; flex: none; border-bottom: 1px solid var(--line); }
+  .list { border: 0; flex: none; }
+  .log { flex: none; max-height: 55dvh; }
+  .step { grid-template-columns: max-content minmax(0, 1fr); }
+  .step > div { grid-column: 1 / -1; }
 }

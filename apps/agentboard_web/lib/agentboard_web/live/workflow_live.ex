@@ -505,7 +505,7 @@ defmodule AgentboardWeb.WorkflowLive do
                   {gettext("%{owner} requires this in every space", owner: owner(@owner))}
                 </span>
                 <span :if={!Automation.works?(a)} class="d">{gettext(
-                  "Does nothing yet. It starts once agents change files."
+                  "Does nothing yet. It comes with the agents that review."
                 )}</span>
               </span>
               <.button
@@ -622,8 +622,8 @@ defmodule AgentboardWeb.WorkflowLive do
           <span :if={@stage.type == :check} class="d">{gettext(
             "Never someone who worked on the issue"
           )}</span>
-          <span :if={@stage.who == :agent} class="d">{gettext(
-            "Agents can't work yet, so for now a person does it"
+          <span :if={@stage.type == :check and @stage.who == :agent} class="d">{gettext(
+            "Agents can't review yet, so for now a person does it"
           )}</span>
         </span>
         <.pick

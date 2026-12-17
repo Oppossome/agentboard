@@ -44,9 +44,20 @@ defmodule Agentboard.Permissions do
   # the agents that review.
   @agent [:work, :post, :arrange_chats, :take_back]
 
+  # All that the job of an agent can allow, the same in every space. What its role allows
+  # counts only if its job does too. `:files` and `:commands` also need the space's rules.
+  @job @agent ++
+         [
+           # Reads and changes files, in a copy of the project.
+           :files,
+           # Runs commands in that copy.
+           :commands
+         ]
+
   def space, do: @space
   def organisation, do: @organisation
   def agent, do: @agent
+  def job, do: @job
 
   @doc "Those that a role can have, by whom it's for."
   def for(:person), do: @space

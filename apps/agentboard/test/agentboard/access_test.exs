@@ -11,8 +11,10 @@ defmodule Agentboard.AccessTest do
     Chats,
     Events,
     Issues,
+    Jobs,
     Members,
     Permissions,
+    Runs,
     Spaces,
     Workflow,
     Workflows
@@ -33,6 +35,8 @@ defmodule Agentboard.AccessTest do
     {Issues, :title_length, 0},
     # Only for the code around it: a list of words, without who asked.
     {Workflows, :required, 0},
+    # Yes or no, for a warning in every page.
+    {Runs, :runner?, 0},
     # Finds only the notices of whoever asks, see issues_test.exs.
     {Issues, :close_notice, 2}
   ]
@@ -68,6 +72,37 @@ defmodule Agentboard.AccessTest do
     end
   end
 
+  # A run in the space, or again the same wrong id.
+  defp run(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      id ->
+        agent = agent()
+
+        claim =
+          Repo.insert!(%Issues.Claim{
+            issue_id: id,
+            member_id: agent.id,
+            number: System.unique_integer([:positive]),
+            ended_at: DateTime.utc_now()
+          })
+
+        run = %Runs.Run{
+          member_id: agent.id,
+          space_id: space.id,
+          issue_id: id,
+          claim_id: claim.id,
+          model: "a/model",
+          runner: "test",
+          state: :running
+        }
+
+        Repo.insert!(run).id
+    end
+  end
+
   # How to call each function that is about one space.
   defp in_space do
     %{
@@ -95,14 +130,19 @@ defmodule Agentboard.AccessTest do
       {Issues, :create_from_message, 3} => &Issues.create_from_message(&1, chat(&2), 1),
       {Issues, :from_messages, 2} => &Issues.from_messages(&1, chat(&2)),
       {Issues, :claim, 2} => &Issues.claim(&1, issue(&2)),
+      {Issues, :give, 3} => &Issues.give(&1, issue(&2), &2.lead_id),
       {Issues, :renew, 2} => &Issues.renew(&1, issue(&2)),
       {Issues, :release, 2} => &Issues.release(&1, issue(&2)),
       {Issues, :result, 4} => &Issues.result(&1, issue(&2), 1, :passed),
+      {Issues, :result, 5} => &Issues.result(&1, issue(&2), 1, :passed, nil),
       {Issues, :skip_review, 4} => &Issues.skip_review(&1, issue(&2), 1, "Why"),
       {Issues, :decide, 4} => &Issues.decide(&1, issue(&2), 1, :once_more),
       {Issues, :ask_someone, 3} => &Issues.ask_someone(&1, issue(&2), &2.lead_id),
       {Issues, :change_kind, 3} => &Issues.change_kind(&1, issue(&2), "data"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
+      {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
+      {Runs, :readiness, 2} => &Runs.readiness(&1, &2.id),
+      {Runs, :stop, 2} => &Runs.stop(&1, run(&2)),
       {Workflows, :get, 2} => &Workflows.get(&1, &2.id),
       {Workflows, :save, 4} => &Workflows.save(&1, &2.id, 1, Workflow.ready_made("No review")),
       {Workflows, :save, 5} =>
@@ -136,6 +176,9 @@ defmodule Agentboard.AccessTest do
       {Members, :add_person, 2} => &Members.add_person(&1, %{name: "new"}),
       {Members, :add_agent, 2} => &Members.add_agent(&1, %{name: "new"}),
       {Members, :allow, 4} => &Members.allow(&1, member.id, "skip_required_review", true),
+      {Members, :change_agent, 3} => &Members.change_agent(&1, member.id, %{dollars: "1"}),
+      {Jobs, :add, 2} => &Jobs.add(&1, %{name: "New"}),
+      {Jobs, :allow, 4} => &Jobs.allow(&1, "Engineer", "files", true),
       {Accounts, :make_link, 2} => &Accounts.make_link(&1, member.id),
       {Accounts, :close, 2} => &Accounts.close(&1, member.id),
       {Accounts, :change_password, 3} =>
@@ -143,7 +186,9 @@ defmodule Agentboard.AccessTest do
       {Accounts, :log_out, 1} => &Accounts.log_out/1,
       {Spaces, :create, 2} => &Spaces.create(&1, %{name: "New"}),
       {Workflows, :require_person, 3} => &Workflows.require_person(&1, "data", true),
-      {Events, :subscribe, 1} => &Events.subscribe/1
+      {Events, :subscribe, 1} => &Events.subscribe/1,
+      {Runs, :subscribe, 1} => &Runs.subscribe/1,
+      {Runs, :follow, 1} => &Runs.follow/1
     }
   end
 
@@ -153,7 +198,11 @@ defmodule Agentboard.AccessTest do
       {Issues, :notices, 1} => &Issues.notices/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
+      {Jobs, :list, 1} => &Jobs.list/1,
       {Members, :list, 1} => &Members.list/1,
+      {Runs, :agents, 1} => &Runs.agents/1,
+      {Runs, :log, 2} => &Runs.log(&1, Ecto.UUID.generate()),
+      {Runs, :log, 3} => &Runs.log(&1, Ecto.UUID.generate(), only: :thinking),
       {Spaces, :list, 1} => &Spaces.list/1,
       {Spaces, :mine, 1} => &Spaces.mine/1,
       {Spaces, :requests, 1} => &Spaces.requests/1
@@ -162,13 +211,25 @@ defmodule Agentboard.AccessTest do
 
   test "every public function is tried here" do
     public =
-      for module <- [Accounts, Chats, Events, Issues, Members, Spaces, Workflows],
+      for module <- [
+            Accounts,
+            Chats,
+            Events,
+            Issues,
+            Jobs,
+            Members,
+            Runs,
+            Spaces,
+            Workflows
+          ],
           {name, arity} <- module.__info__(:functions),
           do: {module, name, arity}
 
     tried =
       Enum.concat([
         @without_scope,
+        # A number, see runs_test.exs.
+        [{Runs, :running, 1}],
         Map.keys(in_space()),
         Map.keys(in_organisation(%{id: nil})),
         Map.keys(lists())
@@ -183,6 +244,7 @@ defmodule Agentboard.AccessTest do
 
     for {_, call} <- in_organisation(owner), do: assert({:error, :forbidden} = call.(nil))
     for {_, call} <- lists(), do: assert([] = call.(nil))
+    assert 0 = Runs.running(nil)
 
     for {_, call} <- in_space(), do: assert({:error, :forbidden} = call.(nil, space))
   end
@@ -241,6 +303,8 @@ defmodule Agentboard.AccessTest do
           :bring_back,
           :create_from_message,
           :claim,
+          :give,
+          :stop,
           :renew,
           :release,
           :result,
@@ -302,7 +366,7 @@ defmodule Agentboard.AccessTest do
         do: assert({:error, :forbidden} = call.(scope(agent), space))
 
     for {{_, name, _}, call} <- in_organisation(agent),
-        name != :subscribe,
+        name not in [:subscribe, :follow],
         do: assert({:error, :forbidden} = call.(scope(agent)))
   end
 
@@ -314,6 +378,9 @@ defmodule Agentboard.AccessTest do
           {Members, :add_person, 2},
           {Members, :add_agent, 2},
           {Members, :allow, 4},
+          {Members, :change_agent, 3},
+          {Jobs, :add, 2},
+          {Jobs, :allow, 4},
           {Accounts, :make_link, 2},
           {Accounts, :close, 2},
           {Workflows, :require_person, 3}
@@ -349,7 +416,8 @@ defmodule Agentboard.AccessTest do
   # What each function needs, for someone who is in the space. Those that aren't here are
   # for everyone in it.
   @needs %{
-    work: ~w(create_issue create_from_message claim renew change_kind write)a,
+    work: ~w(create_issue create_from_message claim give renew change_kind write)a,
+    take_back: ~w(stop)a,
     post: ~w(post)a,
     review: ~w(decide ask_someone)a,
     arrange_chats: ~w(create change archive bring_back)a,
@@ -407,7 +475,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(renew release result decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(stop renew release result decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->

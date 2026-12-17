@@ -11,6 +11,7 @@ defmodule Agentboard.Accounts do
   alias Agentboard.Accounts.{Link, Session, Throttle, Token}
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
+  alias Agentboard.Runs.Run
   alias Agentboard.Spaces.Departure
 
   @session_days 60
@@ -193,7 +194,7 @@ defmodule Agentboard.Accounts do
       Log.write_everywhere(fn ->
         with {:ok, owner} <- Policy.organisation(scope, :close_account),
              {:ok, id} <- Ecto.UUID.cast(member_id),
-             %Member{kind: :person, closed_at: nil} = member <- Repo.get(Member, id) do
+             %Member{closed_at: nil} = member <- Repo.get(Member, id) do
           if member.owner, do: {:error, :forbidden}, else: close_now(owner, member)
         else
           {:error, reason} -> {:error, reason}
@@ -208,6 +209,7 @@ defmodule Agentboard.Accounts do
     member = Repo.update!(change(member, closed_at: now, password_hash: nil))
     Link.expire(member)
     ended = end_sessions(member, nil)
+    Run.stop_all(member)
     closed = {nil, {owner.id, "account.closed", %{"member" => member.name}}}
     {:ok, {member, ended}, [closed | Departure.from_everywhere(member, owner)]}
   end

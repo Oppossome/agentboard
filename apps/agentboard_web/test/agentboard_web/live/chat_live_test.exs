@@ -229,4 +229,33 @@ defmodule AgentboardWeb.ChatLiveTest do
       assert {:ok, _, _} = conn |> log_in(lead) |> live(path)
     end
   end
+
+  test "someone who mentions an agent hears why it won't answer", %{conn: conn} do
+    lead = person()
+    [awake, asleep] = [agent(name: "ada", model: "a/model"), agent(name: "bob")]
+    space = space(lead, :open, [awake, asleep])
+    {:ok, view, _} = open(conn, lead, space)
+
+    post = fn text ->
+      view |> element("#composer") |> render_hook("post", %{id: Ecto.UUID.generate(), text: text})
+    end
+
+    post.("@bob hello")
+    assert has_element?(view, ".flash", "No answer without a model yet: bob")
+    post.("@ada hello")
+    assert has_element?(view, ".flash", "the program for them isn't ready")
+
+    :ok = Agentboard.Desk.seen("r", [], false)
+    {:ok, view, _} = open(build_conn(), lead, space)
+
+    view
+    |> element("#composer")
+    |> render_hook("post", %{id: Ecto.UUID.generate(), text: "@ada hi"})
+
+    refute has_element?(view, ".flash.info")
+
+    {_, scope} = Agentboard.Desk.next(runner: "r", projects: [], sandbox: false)
+    :ok = Agentboard.Desk.answer(scope, "Hi @#{lead.name}")
+    assert has_element?(view, ".forme .said", "Hi")
+  end
 end

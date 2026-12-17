@@ -13,7 +13,8 @@ defmodule Agentboard.Issues.Moves do
   alias Agentboard.Members.Member
   alias Agentboard.Issues.{Claim, Expiry, Issue, Notice, Result, WaitAlarm}
   alias Agentboard.{Policy, Repo, Workflow, Workflows}
-  alias Agentboard.Spaces.Settings
+  alias Agentboard.Runs.Run
+  alias Agentboard.Spaces.{Settings, Space}
 
   @claim_days 7
 
@@ -88,8 +89,11 @@ defmodule Agentboard.Issues.Moves do
   @doc "Puts an issue back in Ready. What was written and found stays with it."
   def release(c, issue), do: enter(c, issue, hd(c.flow.stages))
 
-  defp end_claim(issue),
-    do: Repo.update_all(open_claim(issue), set: [ended_at: DateTime.utc_now(), until: nil])
+  # Whoever works on it stops at once, unless their run ended because of what they did.
+  defp end_claim(issue) do
+    Run.stop(issue)
+    Repo.update_all(open_claim(issue), set: [ended_at: DateTime.utc_now(), until: nil])
+  end
 
   ## Entering a stage
 
@@ -195,6 +199,16 @@ defmodule Agentboard.Issues.Moves do
           do: event
 
     released ++ asked
+  end
+
+  @doc """
+  `settle/2` for every space, after agents may do more or less. Runs inside
+  `Agentboard.Events.Log.write_everywhere/1`, and returns the events of each space.
+  """
+  def settle_everywhere(actor) do
+    for space <- Repo.all(from s in Space, order_by: s.id),
+        event <- settle(space, actor),
+        do: {space.id, event}
   end
 
   @doc "Asks someone else, because whoever was asked is gone."

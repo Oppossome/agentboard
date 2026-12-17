@@ -5,8 +5,8 @@ defmodule AgentboardWeb.BoardLive do
   Nobody drags a card. Someone says how their work went, and the workflow moves it.
   """
   use AgentboardWeb, :live_view
-  import AgentboardWeb.{Happened, IssueParts, SpaceParts}
-  alias Agentboard.{Chats, Events, Issues, Spaces, Workflow}
+  import AgentboardWeb.{Happened, IssueParts, RunParts, SpaceParts}
+  alias Agentboard.{Chats, Events, Issues, Runs, Spaces, Workflow}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -51,13 +51,15 @@ defmodule AgentboardWeb.BoardLive do
   defp load(%{assigns: %{current_scope: scope, id: id}} = socket) do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, members} <- Spaces.members(scope, id),
-         {:ok, roles} <- Spaces.roles(scope, id),
+         {:ok, workers} <- Issues.workers(scope, id),
+         {:ok, ready} <- Runs.readiness(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
          {:ok, board} <- Issues.board(scope, id) do
       assign(socket,
         space: space,
         members: members,
-        roles: roles,
+        workers: workers,
+        ready: ready,
         chats: chats,
         board: board,
         types: Map.new(board.workflow.stages, &{&1.id, &1.type})
@@ -162,6 +164,15 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("claim", _, socket) do
     act(socket, &Issues.claim(&1, &2.id), &gettext("You have %{ref} now", ref: &1.ref))
+  end
+
+  def handle_event("give", %{"member" => ""}, socket), do: {:noreply, socket}
+
+  def handle_event("give", %{"member" => member_id}, socket) do
+    act(socket, &Issues.give(&1, &2.id, member_id), fn issue ->
+      name = Enum.find_value(socket.assigns.members, &(&1.id == member_id && &1.name))
+      gettext("%{name} has %{ref} now", name: name, ref: issue.ref)
+    end)
   end
 
   def handle_event("renew", _, socket) do
@@ -400,9 +411,14 @@ defmodule AgentboardWeb.BoardLive do
             field={@form[:member]}
             type="select"
             label={gettext("Who should do it?")}
-            options={takers(@members, @roles, @current_scope)}
+            options={
+              [{gettext("Whoever is free"), ""}, {gettext("Me"), @current_scope.member.id}] ++
+                others(@workers, @current_scope)
+            }
           />
-          <span class="d">{gettext("Agents can't take work yet")}</span>
+          <span :if={@ready != :ready && Enum.any?(@workers, &(&1.kind == :agent))} class="d">
+            {not_ready(@ready)}
+          </span>
         </div>
         <div class="acts">
           <.button id="add-issue" variant="primary">{gettext("Add issue")}</.button>
@@ -514,16 +530,15 @@ defmodule AgentboardWeb.BoardLive do
     match?(%{member_id: ^me}, issue.claim) or issue.reviewer_id == me
   end
 
-  defp takers(members, roles, scope) do
-    me = scope.member.id
-    work = for r <- roles, :work in r.permissions, do: r.key
+  # Everyone else who can work here, people first.
+  defp others(workers, scope) do
+    {people, agents} =
+      workers
+      |> Enum.reject(&(&1.id == scope.member.id))
+      |> Enum.split_with(&(&1.kind == :person))
 
-    others =
-      for %{kind: :person, id: id, name: name, role: role} <- members,
-          id != me and role in work,
-          do: {name, id}
-
-    [{gettext("Whoever is free"), ""}, {gettext("Me"), me} | others]
+    Enum.map(people, &{&1.name, &1.id}) ++
+      Enum.map(agents, &{gettext("%{name}, an agent", name: &1.name), &1.id})
   end
 
   defp kind_hint(workflow) do
@@ -548,6 +563,8 @@ defmodule AgentboardWeb.BoardLive do
       skipping: skipping,
       skipping?: assigns.skipping?,
       others: Enum.reject(reviewers, &(&1.id in [me, issue.reviewer_id])),
+      workers: others(assigns.workers, assigns.current_scope),
+      ready: assigns.ready,
       me: me,
       mine?: match?(%{member_id: ^me}, issue.claim),
       asked?: assigns.space.mine and issue.waiting != nil and issue.reviewer_id == me,
@@ -566,6 +583,8 @@ defmodule AgentboardWeb.BoardLive do
   attr :skipping, :atom, required: true
   attr :skipping?, :boolean, required: true
   attr :others, :list, required: true
+  attr :workers, :list, required: true, doc: "who else can have it, as options"
+  attr :ready, :atom, required: true, doc: "whether agents can work here"
   attr :me, :string, required: true
   attr :mine?, :boolean, required: true
   attr :asked?, :boolean, required: true
@@ -575,10 +594,27 @@ defmodule AgentboardWeb.BoardLive do
   defp details(assigns) do
     last = List.last(assigns.issue.results)
     redo = if assigns.stage.type == :work && last && !last.passed && !last.skipped, do: last
-    assigns = assign(assigns, :redo, redo)
+    agent = working_agent(assigns)
+
+    run =
+      agent &&
+        Enum.find(Enum.reverse(assigns.issue.runs), &(&1.claim_id == assigns.issue.claim.id))
+
+    running? = run != nil and run.state == :running and assigns.ready != :no_runner
+    assigns = assign(assigns, redo: redo, agent: agent, run: run, running?: running?)
 
     ~H"""
     <.track issue={@issue} workflow={@workflow} />
+    <.link :if={@agent} id="agent-now" class="nowbox" navigate={~p"/running/#{@agent.id}"}>
+      <b :if={@running?}>
+        {gettext("%{name} is working on it", name: @agent.name)}<span class="pulse"></span>
+      </b>
+      <span :if={@running?} class="d">{gettext("See what it does")}</span>
+      <b :if={!@running?}>
+        {gettext("%{name} isn't working on it right now", name: @agent.name)}
+      </b>
+      <span :if={!@running?} class="d">{idle(@agent, @ready, @run)}</span>
+    </.link>
     <p :if={@issue.text != ""} class="said">{@issue.text}</p>
     <p :if={@issue.text == ""} class="m">{gettext("No description.")}</p>
 
@@ -644,6 +680,15 @@ defmodule AgentboardWeb.BoardLive do
 
     <div :if={@stage.type == :wait && :work in @space.may} class="acts">
       <.button id="claim" class="btn small primary" phx-click="claim">{gettext("Take it")}</.button>
+      <.pick
+        :if={@workers != []}
+        id="give"
+        event="give"
+        name="member"
+        saved=""
+        options={[{gettext("Give it to…"), ""} | @workers]}
+        label={gettext("Give it to someone")}
+      />
     </div>
     <div :if={@stage.type == :work && @mine?} class="acts">
       <.button id="hand-in" class="btn small primary" phx-click="hand-in" phx-value-turn={@issue.turn}>{gettext(
@@ -694,8 +739,18 @@ defmodule AgentboardWeb.BoardLive do
     />
 
     <.rounds results={@issue.results} />
+    <.what_changed changes={@issue.changes} />
     """
   end
+
+  # The agent whose turn it is.
+  defp working_agent(%{
+         stage: %{type: :work},
+         issue: %{claim: %{member: %{kind: :agent} = agent}}
+       }),
+       do: agent
+
+  defp working_agent(_), do: nil
 
   attr :issue, :map, required: true
   attr :workflow, :map, required: true

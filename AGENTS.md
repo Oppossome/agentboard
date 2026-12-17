@@ -1,4 +1,4 @@
-agentboard is an Elixir umbrella: `apps/agentboard` holds the rules and the database, `apps/agentboard_web` the screens (Phoenix LiveView).
+agentboard is an Elixir umbrella: `apps/agentboard` holds the rules and the database, `apps/agentboard_web` the screens (Phoenix LiveView), and `apps/agentboard_runner` is a second program that makes agents work. `AgentboardWeb.RunnerProgram` starts it with the server.
 
 **Read `docs/mockup/milestones.html` first.** It has the rules that hold everywhere, the order of work and how to work on this. `docs/mockup/index.html` decides how the product behaves. Where the general Phoenix advice below disagrees with them, they win.
 
@@ -12,9 +12,14 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Ask `Agentboard.Policy` for a permission, never for a role. A new permission goes in `Agentboard.Permissions`, gets its words in `Workplace.permission/1`, and needs a migration that adds it to the Lead and the other roles that should have it, in every space. What agents may ever have is in `Permissions.agent/0`, and a constraint on `roles` refuses the rest. Pages ask `space.may` before they show what it allows
 - Chat messages are events, but `Agentboard.Events` leaves them out. Read them with `Agentboard.Chats`
 - `Log.write/2` gets the ids of the records an event is about, and `Agentboard.Events.about/4` reads a history from them
+- The runner only talks to `Agentboard.Desk`, with the scope of one run. The Desk isn't in `exports`, so the web can't use it. It trusts its caller to act for any agent
+- Files of a project are touched and commands run only through `AgentboardRunner.Sandbox`, also when a file is only read. Never use `File` or `System.cmd` on a copy: what's in it may be a trap. Give programs outside no secrets in their environment or arguments
+- Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
+- Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
+- `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo
 - For a choice that is saved at once, use `pick` or `switch` from `Workplace`, and `put_back` after a refusal. A browser keeps a refused choice otherwise
 - What has to survive a bad connection is tested in Chromium, see `chat_browser_test.exs`. Such tests have the tag `:browser`, and only `mix precommit` runs them
-- Use `:req` (`Req`) for HTTP requests when they are first needed (it is not a dependency yet), **avoid** `:httpoison`, `:tesla`, and `:httpc`
+- Use `:req` (`Req`) for HTTP requests (only `agentboard_runner` has it so far), **avoid** `:httpoison`, `:tesla`, and `:httpc`
 
 ### Phoenix v1.8 guidelines
 

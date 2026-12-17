@@ -325,7 +325,8 @@ defmodule Agentboard.SpacesTest do
       sam = scope(c.sam)
       [coder, other] = [agent(), agent()]
       for a <- [coder, other], do: {:ok, _} = Spaces.bring_in(sam, space.id, a.id)
-      may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may end
+      copy = [:files, :commands]
+      may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may -- copy end
 
       # What people may do changes nothing for agents.
       {:ok, _} = Spaces.allow_role(sam, space.id, "member", "work", false)
