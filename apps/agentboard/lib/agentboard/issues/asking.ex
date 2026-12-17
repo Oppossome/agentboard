@@ -41,8 +41,11 @@ defmodule Agentboard.Issues.Asking do
     end
   end
 
-  # Whoever gave it knows best what they want, then whoever wrote it, then the lead.
-  defp whom(c, issue, claim, kind) do
+  @doc """
+  Who answers: whoever gave the issue knows best what they want, then whoever wrote it, then
+  the lead.
+  """
+  def whom(c, issue, claim, kind) do
     people = people(c.space, kind)
 
     Enum.find_value([claim && claim.by_id, issue.by_id], List.first(people), fn id ->

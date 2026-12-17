@@ -35,11 +35,28 @@ defmodule Agentboard.Issues.Issue do
     field :chat_id, :binary_id
     field :message_number, :integer
     field :finished_at, :utc_datetime_usec
+
+    field :priority, Ecto.Enum,
+      values: [urgent: 1, high: 2, normal: 3, low: 4],
+      default: :normal
+
+    # What has to be true at the end, as maps with "text" and "done".
+    field :checklist, {:array, :map}, default: []
+    # Goes up with each change of the words. Whoever changes them names the one they saw.
+    field :edits, :integer, default: 0
+    # Why nobody will do it. Then it's finished, but wasn't done.
+    field :dropped, :string
     # Such as AB-12, filled by `Agentboard.Issues.Moves.query/0`.
     field :ref, :string, virtual: true
     belongs_to :space, Agentboard.Spaces.Space
     belongs_to :by, Member
     belongs_to :reviewer, Member
+    belongs_to :epic, Agentboard.Issues.Epic
+    # The issue that this one is a part of.
+    belongs_to :parent, __MODULE__
+    # Who gets it once it doesn't wait for another issue any more.
+    belongs_to :for, Member
+    has_many :parts, __MODULE__, foreign_key: :parent_id, preload_order: [asc: :number]
     has_many :changes, Agentboard.Issues.Change, preload_order: [asc: :inserted_at]
     has_many :runs, Agentboard.Runs.Run, preload_order: [asc: :inserted_at]
     has_one :claim, Claim, where: [ended_at: nil]
@@ -49,13 +66,16 @@ defmodule Agentboard.Issues.Issue do
     timestamps()
   end
 
+  @doc "From the most urgent on."
+  def priorities, do: Ecto.Enum.values(__MODULE__, :priority)
+
   def title_length, do: @title_length
   def text_length, do: @text_length
 
   def changeset(issue, attrs) do
     issue
-    |> cast(attrs, [:title, :text, :kind])
-    |> update_change(:title, &String.trim/1)
+    |> cast(attrs, [:title, :text, :kind, :priority])
+    |> update_change(:title, &String.trim(&1 || ""))
     |> update_change(:text, &String.trim(&1 || ""))
     |> validate_required([:title, :kind])
     |> validate_length(:title, max: @title_length)

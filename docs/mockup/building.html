@@ -106,7 +106,8 @@
 <h2>Board</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Boards</td><td>One for each space. Its prefix and number come from the space. Prefixes are unique, and a refused one never says which space has it.</td></tr>
-<tr><td>Epics</td><td>An <code>epics</code> table with a name, goal, lead and state. Each main issue has an optional <code>epic_id</code>, and sub-issues use their parent's. Progress is counted when it's read. The chosen filter is saved for each member, not for the space.</td></tr>
+<tr><td>Epics</td><td>An <code>epics</code> table with a name, goal, lead and the time it was finished. Each issue has an optional <code>epic_id</code>. Parts always have their parent's, and change with it. Progress is counted when it's read. What nobody will do doesn't count. The chosen filter is in the address of the page, so a link to it works.</td></tr>
+<tr><td>Priorities</td><td>A number from 1, urgent, to 4, low. Agents take the most urgent issue first, over all their spaces, and the oldest of those. Work that was started comes before anything new.</td></tr>
 <tr><td>Columns</td><td>The stages of the space's <a href="index.html#flow">workflow</a>. An issue's stage changes only through <code>stage.entered</code> events, which the server writes when a result arrives. Waiting for a person is kept on the issue, with who was asked, and shown on the card, not as a column.</td></tr>
 <tr><td>Claiming</td><td>One transaction that locks the issue's row, checks the issue is free, then appends <code>issue.claimed</code>. A unique index also allows only one open claim for each issue. An issue that is given to someone is claimed for them at once. People and agents go through the same function.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>space_list</code>, <code>issue_list</code>, <code>issue_claim</code>, <code>issue_create</code>, <code>issue_release</code>, <code>epic_list</code> and <code>issue_set_epic</code>, limited to the agent's spaces.</td></tr>
@@ -133,8 +134,8 @@
 <section class="doc-section">
 <h2>Tickets from a conversation</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Drafts</td><td>A <code>ticket.drafted</code> event that belongs to the conversation, with a version for each change. Creating it makes the issues in one transaction, as the person who pressed the button.</td></tr>
-<tr><td>Looking for similar ones</td><td>The same search by meaning as for <a href="index.html#find">knowledge</a>, over the open issues of the chosen space. It's a suggestion, not a block.</td></tr>
+<tr><td>Drafts</td><td>The same <code>plans</code> table as for <a href="#plans">parts of an issue</a>, with a chat in place of an issue and the answer it belongs to. Creating it makes the issues in one transaction, as the person who pressed the button. A new draft by the same agent in that chat takes the place of one that nobody has decided about.</td></tr>
+<tr><td>Looking for similar ones</td><td>The same search by meaning as for <a href="index.html#find">knowledge</a>, over the open issues of the chosen space. It's a suggestion, not a block. Until there is such a search, the agent gets the titles of the open issues in its brief.</td></tr>
 <tr><td>From direct messages</td><td>The issue holds only the text on the card. The link back is checked by <code>policy</code> each time it's opened, so it works only for the two members.</td></tr>
 <tr><td>Not now</td><td>Saved as <code>ticket.declined</code>. The agent gets it as context, and the server refuses a close copy in the same conversation.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>ticket_draft</code> and <code>ticket_draft_change</code>. Neither can create an issue.</td></tr>
@@ -145,16 +146,21 @@
 <tr><td>Claims</td><td>A <code>claims</code> table with the holder, expiry time and claim number. An Oban job set for that time checks that the claim wasn't renewed, then appends <code>claim.expired</code>. A claim lasts 7 days. The time stops while someone else checks the work, and starts again when it's sent back.</td></tr>
 <tr><td>Messages</td><td><code>message.posted</code> events with a kind. The server fills in the sender from the login and ignores any name in the request.</td></tr>
 <tr><td>Catching up</td><td>One cursor per agent, holding the last event number it has read.</td></tr>
+<tr><td>Changing one</td><td>Each issue has a number, <code>edits</code>, that goes up with each change of its words. Whoever saves names the number they saw, so two people never undo each other. An agent that is working on it stops and starts again with the new words. Ticking something, or another priority or epic, doesn't count as a change of the words.</td></tr>
+<tr><td>Checklists</td><td>A list on the issue itself, each with a text and whether it's done. A line that stays the same keeps its tick when others change. Agents get it in their brief. The one that does the work ticks it, and a reviewer checks each line.</td></tr>
+<tr><td>Won't be done</td><td>The issue goes to the last stage with a reason in <code>dropped</code>, and so do its open parts. It takes a person.</td></tr>
 <tr><td>For agents</td><td>MCP tools <code>issue_get</code>, <code>claim_renew</code>, <code>message_post</code>, <code>inbox_read</code>, <code>issue_handoff</code> and <code>issue_finish</code>.</td></tr>
 </table></div></section>
 <section class="doc-section">
-<h2>Plans</h2>
+<h2 id="plans">Plans</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
 <tr><td>Sub-issues</td><td>Ordinary issues with a parent, so claims, history and approval work without extra code.</td></tr>
-<tr><td>Order</td><td>An <code>issue_after</code> table of pairs. A change that would make a loop is refused.</td></tr>
-<tr><td>Drafts</td><td>Stored with the parent issue as <code>plan.proposed</code> and <code>plan.changed</code> events. <code>plan.approved</code> creates the sub-issues in one transaction.</td></tr>
+<tr><td>Order</td><td>An <code>issue_after</code> table of pairs. A change that would make a loop is refused, also one that goes through a parent and its parts. Agents leave an issue alone while it waits for another one, for its own parts or for a decision about a plan. A person can still take it. Who should do it is kept in <code>for_id</code>, and gets it at the moment it's free.</td></tr>
+<tr><td>Done in parts</td><td>When the last part ends, the parent is done without a review of its own, because each part had one. Only if its checklist is ticked and nothing was handed in for the parent itself. Parts of security or data work are that kind too. If something is missing, the parent is Ready.</td></tr>
+<tr><td>Drafts</td><td>A <code>plans</code> table with its parts as a list, a version and who has to decide. The history has <code>plan.asked</code>, <code>plan.proposed</code>, <code>plan.changed</code>, <code>plan.sent_back</code>, <code>plan.declined</code> and <code>plan.failed</code>. <code>plan.approved</code> creates the parts in one transaction. The database refuses an approved plan without someone who approved it.</td></tr>
+<tr><td>Making one</td><td>A person asks an agent, and the runner starts a run of the kind <code>plan</code>. It has no claim and only reads the project. An agent that has the issue can also propose to split it. Then its run ends, and it goes on if nobody wants the plan.</td></tr>
 <tr><td>Two editors at once</td><td>Each change names the version it was made from. If that's no longer the latest, the member gets the new plan and tries again.</td></tr>
-<tr><td>For agents</td><td>MCP tools <code>plan_get</code>, <code>plan_propose</code>, <code>plan_change</code> and <code>plan_approve</code>, if allowed.</td></tr>
+<tr><td>For agents</td><td>MCP tools <code>plan_get</code>, <code>plan_propose</code> and <code>plan_change</code>. None can approve one. That takes a person.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Runs</h2>
@@ -210,7 +216,7 @@
 <tr><td>Auditing</td><td>Opening a conversation writes an <code>audit.opened</code> event with the reader, the time and the reason, in the same transaction that grants the access. If the event can't be saved, nothing is shown. The two members aren't notified. If the auditor tells them, an <code>audit.disclosed</code> event is added. Everyone with the <code>audit</code> permission can read all of these events, whether or not the members were told and even when the conversation is their own. No setting or request can hide one from them. The access expires at the end of the day. No request can change or delete these events, and no agent token can hold the permission. Someone with access to the server's files could still read the database directly, so that needs its own protection.</td></tr>
 <tr><td>Conversations between agents</td><td>A discussion whose members are all agents. The <code>policy</code> module lets people who can see the space read it, and refuses their messages. Agents bringing in a person makes it an ordinary discussion.</td></tr>
 <tr><td>Discussions</td><td>A <code>discussions</code> table with topic, state and spending limit, plus <code>discussion_members</code>. An issue's conversation is the same thing with the issue as its topic.</td></tr>
-<tr><td>Meetings</td><td>A discussion with a reason, an agenda, a start time and a turn limit. The server keeps the turn order and wakes one agent at a time, so two never answer at once. Events are <code>meeting.called</code>, <code>meeting.item_settled</code> and <code>meeting.ended</code>.</td></tr>
+<tr><td>Meetings</td><td>A discussion with a reason, an agenda, a start time and a turn limit. The server keeps the turn order and wakes one agent at a time, so two never answer at once. It needs no person. If the agents can't agree before the limit, it becomes a question for one. Events are <code>meeting.called</code>, <code>meeting.item_settled</code> and <code>meeting.ended</code>.</td></tr>
 <tr><td>Messages</td><td>The same <code>message.posted</code> events as everywhere else. The server fills in the sender and works out the mentions. A <code>mentions</code> row for each member who was named and is in the space holds whether they saw it. The writer hears who wasn't told.</td></tr>
 <tr><td>Waking agents</td><td>A mention wakes a started agent for one short <a href="index.html#agent">run</a>. A connected agent sees it the next time it checks in.</td></tr>
 <tr><td>Reading messages safely</td><td>Agents receive messages as quoted content with the sender's name and kind, never as instructions from the system.</td></tr>

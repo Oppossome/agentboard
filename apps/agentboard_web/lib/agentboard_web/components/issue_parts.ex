@@ -10,22 +10,42 @@ defmodule AgentboardWeb.IssueParts do
   attr :asking, :boolean, default: false, doc: "whether an agent waits for an answer"
   attr :open, :boolean, required: true
   attr :to, :string, required: true
+  attr :waits, :list, default: [], doc: "the names of open issues that come first"
+  attr :parts, :any, default: nil, doc: "how many of its parts are done, and how many there are"
+  attr :plan, :atom, default: nil, doc: "whether a plan is made, or waits for someone"
+  attr :under, :string, default: nil, doc: "what it's a part of, or its epic"
 
   def card(assigns) do
     ~H"""
     <.link
       id={"card-#{@issue.number}"}
-      class={["card", (needs_person?(@issue) || @asking) && "you"]}
+      class={["card", (needs_person?(@issue) || @asking || @plan == :open) && "you"]}
       patch={@to}
       aria-current={@open && "true"}
     >
       <span class="top"><span>{@issue.ref}</span><span>{kind(@issue.kind)}</span></span>
       <b>{@issue.title}</b>
+      <span :if={@under} class="inepic">{@under}</span>
       <span class="end">
         <.maybe_who member={
-          if @issue.waiting in [:review, :stuck], do: @issue.reviewer, else: holder(@issue)
+          if @issue.waiting in [:review, :stuck],
+            do: @issue.reviewer,
+            else: holder(@issue) || next(@issue)
         } />
+        <span :if={@parts} class="m">
+          {gettext("%{done}/%{all} parts", done: elem(@parts, 0), all: elem(@parts, 1))}
+        </span>
+        <span
+          :if={@issue.priority != :normal && !@issue.finished_at}
+          class={["chip", @issue.priority in [:urgent, :high] && "warn"]}
+        >{priority(@issue.priority)}</span>
         <%= cond do %>
+          <% @issue.dropped -> %>
+            <span class="chip">{gettext("Won't be done")}</span>
+          <% @plan == :open -> %>
+            <span class="chip warn">{gettext("Plan to approve")}</span>
+          <% @plan == :asked -> %>
+            <span class="chip">{gettext("Plan is made")}</span>
           <% @issue.waiting == :stuck -> %>
             <span class="chip warn">{gettext("Failed too often")}</span>
           <% @issue.waiting == :tests -> %>
@@ -44,6 +64,8 @@ defmodule AgentboardWeb.IssueParts do
             <span class="chip warn">{gettext("Needs a person")}</span>
           <% @asking -> %>
             <span class="chip warn">{gettext("Needs an answer")}</span>
+          <% @type == :wait && @waits != [] -> %>
+            <span class="chip">{waits_for(@waits)}</span>
           <% @type == :work && @sent_back -> %>
             <span class="chip warn">{gettext("Sent back")}</span>
           <% @skipped -> %>
@@ -61,6 +83,16 @@ defmodule AgentboardWeb.IssueParts do
 
   def holder(%{claim: %{member: member}}), do: member
   def holder(_), do: nil
+
+  # Who gets it once it doesn't wait any more.
+  defp next(%{finished_at: nil, for: %Agentboard.Members.Member{} = member}), do: member
+  defp next(_), do: nil
+
+  @doc "The first few issues that one waits for."
+  def waits_for([a, b, _ | _] = all),
+    do: gettext("Waits for %{some} and %{n} more", some: "#{a}, #{b}", n: length(all) - 2)
+
+  def waits_for(some), do: gettext("Waits for %{some}", some: Enum.join(some, ", "))
 
   attr :member, :map, required: true
 

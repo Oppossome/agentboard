@@ -47,8 +47,24 @@ defmodule AgentboardWeb.Happened do
   defp said(%{kind: "issue.answered", body: body}), do: answer_text(body)
 
   defp said(%{kind: kind, body: %{"reason" => reason}})
-       when kind in ["issue.review_skipped", "run.paused", "run.failed", "issue.review_given"],
+       when kind in [
+              "issue.review_skipped",
+              "run.paused",
+              "run.failed",
+              "issue.review_given",
+              "issue.dropped",
+              "plan.declined",
+              "plan.sent_back",
+              "plan.failed"
+            ],
        do: reason
+
+  defp said(%{kind: "issue.ticked", body: %{"item" => item}}), do: item
+
+  # What it said before, because what it says now is above.
+  defp said(%{kind: "issue.changed", body: %{"field" => field, "old" => old}})
+       when field in ["text", "checklist"] and old != "",
+       do: old
 
   defp said(_), do: nil
 
@@ -138,7 +154,34 @@ defmodule AgentboardWeb.Happened do
         gettext("Took %{ref}", ref: ref)
 
       "issue.given" ->
-        gettext("Gave %{ref} to %{name}", ref: ref, name: body["member"])
+        given_text(ref, body)
+
+      "issue.planned_for" ->
+        gettext("%{name} gets %{ref} once it doesn't wait any more",
+          ref: ref,
+          name: body["member"]
+        )
+
+      "issue.after" ->
+        gettext("%{ref} comes after %{other}", ref: ref, other: body["other"])
+
+      "issue.not_after" ->
+        gettext("%{ref} doesn't come after %{other} any more", ref: ref, other: body["other"])
+
+      "issue.ticked" ->
+        ticked_text(ref, body["done"])
+
+      "issue.dropped" ->
+        gettext("Decided that nobody does %{ref}", ref: ref)
+
+      "issue.parts_done" ->
+        gettext("All parts of %{ref} are finished", ref: ref)
+
+      "plan." <> what ->
+        plan_text(what, ref, body)
+
+      "epic." <> what ->
+        epic_text(what, body["epic"])
 
       "issue.released" ->
         released_text(ref, body["member"], event.actor)
@@ -201,7 +244,7 @@ defmodule AgentboardWeb.Happened do
         asked_text(ref, body["asked"])
 
       "issue.changed" ->
-        kind_text(ref, body)
+        changed_text(ref, body)
 
       "issue.message" ->
         gettext("Wrote on %{ref}", ref: ref)
@@ -213,6 +256,63 @@ defmodule AgentboardWeb.Happened do
         kind
     end
   end
+
+  defp given_text(ref, %{"waited" => true, "member" => name}),
+    do: gettext("%{ref} doesn't wait any more, and %{name} has it now", ref: ref, name: name)
+
+  defp given_text(ref, body),
+    do: gettext("Gave %{ref} to %{name}", ref: ref, name: body["member"])
+
+  defp ticked_text(ref, true), do: gettext("Ticked something on %{ref}", ref: ref)
+  defp ticked_text(ref, _), do: gettext("Took a tick away on %{ref}", ref: ref)
+
+  defp plan_text("asked", ref, body),
+    do: gettext("Asked %{name} to split %{ref}", name: body["asked"], ref: ref)
+
+  defp plan_text("proposed", nil, body) do
+    ngettext(
+      "Proposed 1 issue in %{chat}",
+      "Proposed %{count} issues in %{chat}",
+      body["count"],
+      chat: body["chat"]
+    )
+  end
+
+  defp plan_text("proposed", ref, body),
+    do:
+      gettext("Proposed to split %{ref} into %{n} parts, and %{name} decides",
+        ref: ref,
+        n: body["count"],
+        name: body["asked"]
+      )
+
+  defp plan_text("changed", nil, body),
+    do: gettext("Changed the proposed issues in %{chat}", chat: body["chat"])
+
+  defp plan_text("changed", ref, _), do: gettext("Changed the plan for %{ref}", ref: ref)
+
+  defp plan_text("approved", nil, body),
+    do: gettext("Approved the proposed issues in %{chat}", chat: body["chat"])
+
+  defp plan_text("approved", ref, _), do: gettext("Approved the plan for %{ref}", ref: ref)
+
+  defp plan_text("declined", nil, body),
+    do: gettext("Declined the proposed issues in %{chat}", chat: body["chat"])
+
+  defp plan_text("declined", ref, _), do: gettext("Declined the plan for %{ref}", ref: ref)
+
+  defp plan_text("sent_back", ref, _),
+    do: gettext("Asked for another plan for %{ref}", ref: ref)
+
+  defp plan_text(_, ref, _), do: gettext("There is no plan for %{ref}", ref: ref)
+
+  defp epic_text("created", name), do: gettext("Started the epic %{epic}", epic: name)
+  defp epic_text("changed", name), do: gettext("Changed the epic %{epic}", epic: name)
+  defp epic_text("finished", name), do: gettext("Finished the epic %{epic}", epic: name)
+  defp epic_text(_, name), do: gettext("The epic %{epic} goes on", epic: name)
+
+  defp created_text(ref, %{"parent" => parent}),
+    do: gettext("Added %{ref}, a part of %{parent}", ref: ref, parent: parent)
 
   defp created_text(ref, %{"message" => nil}), do: gettext("Added %{ref}", ref: ref)
   defp created_text(ref, _), do: gettext("Made %{ref} from a message", ref: ref)
@@ -230,6 +330,7 @@ defmodule AgentboardWeb.Happened do
     do: gettext("Started to answer in %{chat}", chat: body["chat"])
 
   defp started_text(ref, %{"review" => true}), do: gettext("Started to check %{ref}", ref: ref)
+  defp started_text(ref, %{"plan" => true}), do: gettext("Started to plan %{ref}", ref: ref)
   defp started_text(ref, _), do: gettext("Started to work on %{ref}", ref: ref)
 
   defp paused_text(nil), do: gettext("Couldn't answer")
@@ -257,6 +358,7 @@ defmodule AgentboardWeb.Happened do
   defp failed_text(ref, "tests"), do: gettext("Couldn't run the tests of %{ref}", ref: ref)
   defp failed_text(ref, "merge"), do: gettext("Couldn't merge %{ref}", ref: ref)
   defp failed_text(ref, "review"), do: gettext("Couldn't go on checking %{ref}", ref: ref)
+  defp failed_text(ref, "plan"), do: gettext("Couldn't go on planning %{ref}", ref: ref)
   defp failed_text(ref, _), do: gettext("Couldn't go on with %{ref}", ref: ref)
 
   defp released_text(ref, name, %{name: actor}) when name not in [nil, actor],
@@ -328,13 +430,35 @@ defmodule AgentboardWeb.Happened do
   defp asked_text(ref, nil), do: gettext("Nobody is left to check %{ref}", ref: ref)
   defp asked_text(ref, name), do: gettext("%{name} checks %{ref} now", ref: ref, name: name)
 
-  defp kind_text(ref, body) do
+  defp changed_text(ref, %{"field" => "text"}),
+    do: gettext("Changed the description of %{ref}. Before it was:", ref: ref)
+
+  defp changed_text(ref, %{"field" => "checklist"}),
+    do: gettext("Changed the checklist of %{ref}. Before it was:", ref: ref)
+
+  defp changed_text(ref, %{"field" => "epic", "new" => nil, "old" => old}),
+    do: gettext("Took %{ref} out of the epic %{epic}", ref: ref, epic: old)
+
+  defp changed_text(ref, %{"field" => "epic", "new" => new}),
+    do: gettext("Put %{ref} in the epic %{epic}", ref: ref, epic: new)
+
+  defp changed_text(ref, %{"field" => field} = body) do
+    words =
+      case field do
+        "kind" -> &kind/1
+        "priority" -> &priority/1
+        _ -> & &1
+      end
+
     gettext("Changed %{ref} from “%{old}” to “%{new}”",
       ref: ref,
-      old: kind(body["old"]),
-      new: kind(body["new"])
+      old: words.(body["old"]),
+      new: words.(body["new"])
     )
   end
+
+  defp entered_text(ref, %{"dropped" => true}),
+    do: gettext("%{ref} is finished, without being done", ref: ref)
 
   defp entered_text(ref, %{"type" => "done"}), do: gettext("%{ref} is done", ref: ref)
 

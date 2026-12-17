@@ -152,7 +152,16 @@ defmodule Agentboard.Events.Log do
   end
 
   defp inside?(kind),
-    do: String.starts_with?(kind, ["message.", "issue.", "stage.", "claim.", "run."])
+    do:
+      String.starts_with?(kind, [
+        "message.",
+        "issue.",
+        "stage.",
+        "claim.",
+        "run.",
+        "plan.",
+        "epic."
+      ])
 
   defp members(space_id) do
     Repo.all(

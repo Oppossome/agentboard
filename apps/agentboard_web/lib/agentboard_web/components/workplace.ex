@@ -226,5 +226,15 @@ defmodule AgentboardWeb.Workplace do
   def kind("data"), do: gettext("Data")
   def kind("security"), do: gettext("Security")
 
+  @doc "How urgent an issue is, in words. Also takes the text that is stored in an event."
+  def priority(priority) when is_atom(priority), do: priority(to_string(priority))
+  def priority("urgent"), do: gettext("Urgent")
+  def priority("high"), do: gettext("High")
+  def priority("normal"), do: gettext("Normal")
+  def priority("low"), do: gettext("Low")
+
+  def priority_options,
+    do: for(p <- Agentboard.Issues.Issue.priorities(), do: {priority(p), p})
+
   def kind_options, do: for(k <- Agentboard.Workflow.kinds(), do: {kind(k), k})
 end

@@ -7,8 +7,9 @@ defmodule Agentboard.Runs.Run do
     * `:review` - an agent checks the work of someone else
     * `:tests` - the tests of the space run on what was handed in
     * `:merge` - what was handed in goes into the project
+    * `:plan` - an agent splits an issue into parts, for a person to approve
 
-  The last two are no agent's work, so they have no member and no model. It is:
+  Tests and merges are no agent's work, so they have no member and no model. It is:
 
     * `:running`
     * `:finished` - it handed in, gave the issue back, answered or asked something
@@ -28,7 +29,10 @@ defmodule Agentboard.Runs.Run do
     field :model, :string
     field :runner, :string
 
-    field :kind, Ecto.Enum, values: [:work, :answer, :review, :tests, :merge], default: :work
+    field :kind, Ecto.Enum,
+      values: [:work, :answer, :review, :tests, :merge, :plan],
+      default: :work
+
     field :turn, :integer
 
     field :state, Ecto.Enum, values: [:running, :finished, :stopped, :paused, :failed, :lost]
@@ -68,12 +72,31 @@ defmodule Agentboard.Runs.Run do
   def stop(issue),
     do: finish_all(from(r in __MODULE__, where: r.issue_id == ^issue.id), :stopped, nil)
 
-  @doc "Ends whoever checks, tests or merges an issue, because it moved or someone else was asked."
+  @doc """
+  Ends the runs of agents on an issue whose words have changed. They start again with the new
+  ones, in the same copy. Not the run `but` of whoever changed them.
+  """
+  def restart(issue, but) do
+    query = from r in __MODULE__, where: r.issue_id == ^issue.id and not is_nil(r.member_id)
+    query = if but, do: from(r in query, where: r.id != ^but), else: query
+    finish_all(query, :stopped, nil)
+  end
+
+  @doc "Ends whoever checks, tests, merges or plans an issue, because it moved or someone else was asked."
   def stop_checks(issue) do
     finish_all(
       from(r in __MODULE__,
-        where: r.issue_id == ^issue.id and r.kind in [:review, :tests, :merge]
+        where: r.issue_id == ^issue.id and r.kind in [:review, :tests, :merge, :plan]
       ),
+      :stopped,
+      nil
+    )
+  end
+
+  @doc "Ends the run that makes a plan, because nobody waits for it any more."
+  def stop_plan(plan) do
+    finish_all(
+      from(r in __MODULE__, where: r.issue_id == ^plan.issue_id and r.kind == :plan),
       :stopped,
       nil
     )

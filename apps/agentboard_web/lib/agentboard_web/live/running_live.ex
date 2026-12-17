@@ -243,6 +243,11 @@ defmodule AgentboardWeb.RunningLive do
               @open.run.kind == :review ->
                 gettext("A person checks %{ref} instead.", ref: @open.run.issue.ref)
 
+              @open.run.kind == :plan ->
+                gettext("There is no plan for %{ref} then. Everything else stays.",
+                  ref: @open.run.issue.ref
+                )
+
               @open.run.issue ->
                 gettext(
                   "%{ref} is Ready again, with its notes and all changes. %{name} doesn't take it again by itself.",

@@ -158,6 +158,26 @@ div.num button:disabled { opacity: .35; }
 .card .end { margin-top: 8px; flex-wrap: wrap; }
 .card .end .who { color: var(--fg); }
 
+.strip { display: flex; align-items: center; gap: 16px; padding: 9px 20px; background: var(--tint); }
+.strip > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.prog { width: 120px; flex: none; }
+.bar { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.card .chip { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.pill[aria-current] .m { color: inherit; }
+.inepic { display: block; margin-top: 2px; font-size: 13px; color: var(--accent); overflow-wrap: anywhere; }
+
+/* What an agent proposes, and what an issue consists of. */
+.plan { max-width: 620px; }
+.plan .part { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.plan .part b { overflow-wrap: anywhere; }
+.plan .part .acts { margin-top: 7px; }
+.plan .part details { margin-top: 3px; font-size: 13px; }
+.plan summary { cursor: pointer; color: var(--accent); }
+.tick { display: flex; align-items: start; padding: 3px 0; }
+.panel .other { flex-wrap: wrap; }
+.panel .other > :first-child { flex-basis: 60%; }
+
 /* An issue: beside the board, or on a page of its own. */
 .ab.haspanel { grid-template-columns: 60px 212px minmax(0, 1fr) 372px; }
 .panel { border-left: 1px solid var(--line); background: var(--soft); display: flex; flex-direction: column; }
@@ -292,6 +312,8 @@ div.num button:disabled { opacity: .35; }
   .body { padding: 12px; }
   .body.flush { padding: 0; }
   .cols { grid-template-columns: repeat(var(--n, 4), 220px); }
+  .strip { flex-wrap: wrap; padding: 9px 12px; }
+  .strip > :first-child { flex-basis: 100%; }
   .page { display: block; overflow: auto; }
   .page > * { overflow: visible; }
   .chatter { border: 0; border-top: 1px solid var(--line); }

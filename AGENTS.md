@@ -17,6 +17,7 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Only `AgentboardRunner.Project.merge/6` changes the main branch of a project, after the checks. Never give an agent a way to it
 - Tests and merges are runs without a member. Their scope has `member: nil`, `Agentboard.Policy` refuses it everything, and only `Desk.brief_task/1` and `Desk.done/2` take it. What they do is an event without an actor, so pages have to expect `actor: nil`
 - What an agent asks goes through `Desk.ask/2`, and people answer with `Agentboard.Questions`. An answer that allows something has to come from a person. Silence never allows anything
+- What an agent proposes is an `Agentboard.Issues.Plan`, and only a person approves one, with `Agentboard.Plans`. Whether an issue waits is never saved. Ask `Issues.Order`, and call `Order.go_on/2` after a change that could end the wait
 - Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
 - `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo

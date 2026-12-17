@@ -291,21 +291,38 @@ defmodule AgentboardRunner.Project do
   """
   def review(box, home, prefix, commit, run_id) do
     project = project(home, prefix)
-    to = Path.join([home, "reviews", run_id])
-    File.mkdir_p!(Path.dirname(to))
 
     with {:ok, commit} <- sha(project, "refs/agentboard/commits/" <> commit),
-         # Without its files. Those are only written in the sandbox.
-         {_, 0} <-
-           git(project, ~w(clone --quiet --no-checkout --no-hardlinks --template= .) ++ [to]),
-         {_, 0} <-
-           git(to, ~w(fetch --quiet --no-tags origin) ++ ["refs/agentboard/commits/" <> commit]),
-         {_, 0} <- git(to, ["remote", "remove", "origin"]),
-         {:ok, 0, _} <- Sandbox.run(box, to, ["git", "checkout", "--quiet", "--detach", commit]) do
+         {:ok, to} <- copy_of(box, home, project, commit, run_id) do
       {:ok, to, base(project, commit)}
     else
       _ -> {:error, "The commit that was handed in isn't in the project here."}
     end
+  end
+
+  @doc "A new copy of the project as it is now, for whoever plans. `delete/3` removes it too."
+  def look(box, home, prefix, run_id) do
+    project = project(home, prefix)
+
+    with {:ok, commit} <- sha(project, "HEAD"),
+         {:ok, to} <- copy_of(box, home, project, commit, run_id) do
+      {:ok, to}
+    else
+      _ -> {:error, "There's no working project for #{prefix}."}
+    end
+  end
+
+  defp copy_of(box, home, project, commit, run_id) do
+    to = Path.join([home, "reviews", run_id])
+    File.mkdir_p!(Path.dirname(to))
+
+    # Without its files. Those are only written in the sandbox.
+    with {_, 0} <-
+           git(project, ~w(clone --quiet --no-checkout --no-hardlinks --template= .) ++ [to]),
+         {_, 0} <- git(to, ~w(fetch --quiet --no-tags origin) ++ [commit]),
+         {_, 0} <- git(to, ["remote", "remove", "origin"]),
+         {:ok, 0, _} <- Sandbox.run(box, to, ["git", "checkout", "--quiet", "--detach", commit]),
+         do: {:ok, to}
   end
 
   @doc "The runs that still have a copy for a review."

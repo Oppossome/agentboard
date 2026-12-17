@@ -9,8 +9,8 @@ defmodule Agentboard.Desk do
   nothing once the run has ended, whoever ended it.
 
   Nothing has to be put in a queue. An agent has something to do when it has an issue in a
-  stage for work, when it was asked to check one, when a person mentioned it, or when it's
-  free and an issue is Ready.
+  stage for work, when it was asked to check or to split one, when a person mentioned it, or
+  when it's free and an issue is Ready. The most urgent one comes first.
 
   Testing what was handed in and merging it is nobody's work in particular. The runner does
   that by itself, in a run without a member. Its scope only works here.
@@ -20,7 +20,7 @@ defmodule Agentboard.Desk do
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.{Chats, Issues, Policy, Repo, Scope, Workflow}
-  alias Agentboard.Issues.{Asking, Claim, Issue, Moves, Question, Words}
+  alias Agentboard.Issues.{Asking, Claim, Issue, Moves, Order, Plan, Planning, Question, Words}
   alias Agentboard.Members.{Job, Member}
   alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Step}
   alias Agentboard.Spaces.{Settings, Space}
@@ -91,7 +91,9 @@ defmodule Agentboard.Desk do
         do:
           agents
           |> Enum.reject(&working?/1)
-          |> Enum.find_value(&(review(&1, opts) || go_on(&1, opts) || take(&1, opts)))
+          |> Enum.find_value(
+            &(review(&1, opts) || plan(&1, opts) || go_on(&1, opts) || take(&1, opts))
+          )
       )
   end
 
@@ -175,7 +177,7 @@ defmodule Agentboard.Desk do
   defp working?(agent) do
     Repo.exists?(
       from r in Run,
-        where: r.member_id == ^agent.id and r.state == :running and not is_nil(r.claim_id)
+        where: r.member_id == ^agent.id and r.state == :running and r.kind != :answer
     )
   end
 
@@ -254,6 +256,38 @@ defmodule Agentboard.Desk do
     end)
   end
 
+  # What it was asked to split. Nobody can start on that before.
+  defp plan(agent, opts) do
+    Repo.all(
+      from p in Plan,
+        where: p.state == :asked and p.member_id == ^agent.id and not is_nil(p.issue_id),
+        order_by: p.updated_at,
+        preload: :space
+    )
+    |> Enum.find_value(fn plan ->
+      if plan.space.prefix in opts[:projects] and
+           :work in Policy.permissions(agent, plan.space) and afford?(plan.space) and
+           rested?(agent, plan, :plan),
+         do: start_plan(agent, plan, opts)
+    end)
+  end
+
+  defp start_plan(agent, plan, opts) do
+    about = %{kind: :plan, issue_id: plan.issue_id}
+
+    start(agent, plan.space, about, opts, fn actor ->
+      now = Repo.get!(Plan, plan.id)
+
+      if {now.state, now.version} == {:asked, plan.version} do
+        issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^plan.issue_id)
+        event = Moves.event(Moves.context(plan.space, actor), issue, "run.started")
+        {:ok, put_elem(event, 2, Map.put(elem(event, 2), "plan", true))}
+      else
+        {:error, :moved}
+      end
+    end)
+  end
+
   defp go_on(agent, opts) do
     Enum.find_value(its_turn(agent), fn issue ->
       if issue.space.prefix in opts[:projects] and
@@ -263,19 +297,23 @@ defmodule Agentboard.Desk do
     end)
   end
 
-  # The issues where an agent has to do something, the oldest first. Not those that someone
-  # checks or decides about, or where the agent waits for an answer.
+  # The issues where an agent has to do something, the most urgent first. Not those that
+  # someone checks or decides about, or where the agent waits for an answer.
   defp its_turn(agent) do
     Repo.all(
       from [issue: i] in Moves.query(),
         join: c in assoc(i, :claim),
         where: c.member_id == ^agent.id and is_nil(i.waiting),
         where: i.id not in subquery(from q in Question.open(), select: q.issue_id),
-        order_by: c.inserted_at,
+        where: i.id not in subquery(planned()),
+        order_by: [i.priority, c.inserted_at],
         preload: [:space, claim: c]
     )
     |> Enum.filter(&(Moves.stage(&1).type == :work))
   end
+
+  defp planned,
+    do: from(p in Plan.pending(), where: not is_nil(p.issue_id), select: p.issue_id)
 
   defp work(agent, space, issue, opts) do
     about = %{issue_id: issue.id, claim_id: issue.claim.id}
@@ -294,11 +332,16 @@ defmodule Agentboard.Desk do
 
   # After a failure it waits a while, and longer each time. After running out of money it
   # waits for the next day, or until someone changes how much there is.
-  defp rested?(agent, issue, kind) do
+  defp rested?(agent, about, kind) do
+    runs =
+      case about do
+        %Plan{} -> for_plan(about)
+        %Issue{} -> from(r in Run, where: r.claim_id == ^about.claim.id)
+      end
+
     case Repo.one(
-           from r in Run,
-             where: r.claim_id == ^issue.claim.id and r.member_id == ^agent.id,
-             where: r.kind == ^kind,
+           from r in runs,
+             where: r.member_id == ^agent.id and r.kind == ^kind,
              order_by: [desc: r.inserted_at],
              limit: 1
          ) do
@@ -308,12 +351,18 @@ defmodule Agentboard.Desk do
       %{state: :paused} = run ->
         DateTime.to_date(run.ended_at) != Date.utc_today() or
           DateTime.after?(agent.updated_at, run.ended_at) or
-          DateTime.after?(settings_at(issue.space_id), run.ended_at)
+          DateTime.after?(settings_at(about.space_id), run.ended_at)
 
       _ ->
         true
     end
   end
+
+  # An earlier plan for the same issue has nothing to do with it.
+  defp for_plan(nil), do: from(r in Run, where: false)
+
+  defp for_plan(plan),
+    do: from(r in Run, where: r.issue_id == ^plan.issue_id and r.inserted_at >= ^plan.updated_at)
 
   defp settings_at(space_id) do
     Repo.one!(
@@ -325,10 +374,15 @@ defmodule Agentboard.Desk do
 
   # Those since it last finished something.
   defp failures(run) do
+    runs =
+      if run.kind == :plan,
+        do: for_plan(Planning.pending(%{id: run.issue_id})),
+        else: from(r in Run, where: r.claim_id == ^run.claim_id)
+
     Repo.all(
-      from r in Run,
-        where: r.claim_id == ^run.claim_id and r.member_id == ^run.member_id,
-        where: r.kind == ^run.kind and r.state in [:failed, :finished],
+      from r in runs,
+        where: r.member_id == ^run.member_id and r.kind == ^run.kind,
+        where: r.state in [:failed, :finished],
         order_by: [desc: r.inserted_at],
         select: r.state
     )
@@ -340,8 +394,8 @@ defmodule Agentboard.Desk do
     Cost.today(space_id: space.id) < settings.money * 1_000_000
   end
 
-  # An agent with nothing to do takes the oldest issue that it never had before. One that it
-  # gave back, or that was taken from it, is for someone else. While someone checks what it
+  # An agent with nothing to do takes the most urgent issue that it never had before, and the
+  # oldest of those. One that it gave back, or that was taken from it, is for someone else. While someone checks what it
   # did, it has nothing to do.
   defp take(agent, opts) do
     spaces =
@@ -354,11 +408,17 @@ defmodule Agentboard.Desk do
           ),
         else: []
 
-    Enum.find_value(spaces, fn space ->
-      with [] <- [:work, :files] -- Policy.permissions(agent, space),
-           true <- afford?(space) and for_it?(agent, space),
-           %Issue{} = issue <- ready(agent, space),
-           true <- may_take?(agent, space, issue),
+    for space <- spaces,
+        [] == [:work, :files] -- Policy.permissions(agent, space),
+        afford?(space) and for_it?(agent, space),
+        issue = ready(agent, space) do
+      {space, issue}
+    end
+    |> Enum.sort_by(fn {_, issue} ->
+      Enum.find_index(Issue.priorities(), &(&1 == issue.priority))
+    end)
+    |> Enum.find_value(fn {space, issue} ->
+      with true <- may_take?(agent, space, issue),
            {:ok, _} <- Issues.claim(%Scope{member: agent}, issue.id) do
         # With a run at once, or the next time this is asked.
         go_on(agent, opts)
@@ -413,7 +473,11 @@ defmodule Agentboard.Desk do
   # someone else.
   defp ready(agent, space) do
     had =
-      from c in Claim, where: c.member_id == ^agent.id or is_nil(c.ended_at), select: c.issue_id
+      from c in Claim,
+        where: c.member_id == ^agent.id or is_nil(c.ended_at),
+        # It didn't give up where it proposed to split the work. What is left can be for it.
+        where: is_nil(c.ended_at) or c.id not in subquery(split()),
+        select: c.issue_id
 
     refused =
       from q in Question,
@@ -423,11 +487,15 @@ defmodule Agentboard.Desk do
     Repo.one(
       from i in Issue,
         where: i.space_id == ^space.id and is_nil(i.finished_at) and i.id not in subquery(had),
-        where: i.id not in subquery(refused),
-        order_by: i.number,
+        where: i.id not in subquery(refused) and i.id not in subquery(Order.waiting()),
+        order_by: [i.priority, i.number],
         limit: 1
     )
   end
+
+  defp split,
+    do:
+      from(p in Plan, where: p.state == :approved and not is_nil(p.claim_id), select: p.claim_id)
 
   defp start(agent, space, about, opts, fun) do
     run =
@@ -487,7 +555,7 @@ defmodule Agentboard.Desk do
   What an agent may do now in its copy of the project. Asked before each call of a tool,
   because it can change at any time. A map with:
 
-    * `files` - `:change`, `:read`, or `:none`. It only reads what it checks
+    * `files` - `:change`, `:read`, or `:none`. It only reads what it checks or plans
     * `commands` - `:any`, `:none` or a list
     * `once` - commands that a person allowed for one time, each as a list of words
     * `ask` - what it can ask for: `:files`, `:command` or a `:question`
@@ -504,7 +572,7 @@ defmodule Agentboard.Desk do
       files = files(run, :files in may, :files in first, settings)
 
       ask =
-        if(run.kind == :review,
+        if(run.kind in [:review, :plan],
           do: [],
           else:
             [:question] ++
@@ -522,8 +590,10 @@ defmodule Agentboard.Desk do
   defp commands(true, false, %{commands: :any}), do: :any
   defp commands(true, _, settings), do: settings.command_list
 
-  # Who checks never changes anything, and doesn't need the permission to.
-  defp files(%{kind: :review}, _, _, settings), do: if(settings.files, do: :read, else: :none)
+  # Who checks or plans never changes anything, and doesn't need the permission to.
+  defp files(%{kind: kind}, _, _, settings) when kind in [:review, :plan],
+    do: if(settings.files, do: :read, else: :none)
+
   defp files(_, false, _, _), do: :none
   defp files(_, true, false, _), do: :change
 
@@ -572,6 +642,9 @@ defmodule Agentboard.Desk do
   What an agent needs to know to start. For an issue that is the issue, its stage, what was
   found the last time, and what was written about it. For a review also the `commit`, and
   all that was found before. For an answer, the end of the chat.
+
+  Whoever can propose issues also learns who works here, in `workers`, and what became of
+  what it proposed before, in `plan`.
   """
   def brief(scope) do
     run = run(scope)
@@ -588,7 +661,8 @@ defmodule Agentboard.Desk do
   defp about_issue(scope, run, brief) do
     issue = issue(run)
 
-    with {:ok, %{issue: issue, stage: stage}} <- Issues.get(scope, run.space_id, issue.number) do
+    with {:ok, %{issue: issue, stage: stage} = found} <-
+           Issues.get(scope, run.space_id, issue.number) do
       last = List.last(issue.results)
       problems = if last && not last.passed && not last.skipped, do: last.problems, else: []
       change = Moves.handed_in(issue)
@@ -601,6 +675,12 @@ defmodule Agentboard.Desk do
            title: issue.title,
            text: issue.text,
            kind: issue.kind,
+           priority: issue.priority,
+           checklist: issue.checklist,
+           epic: issue.epic && Map.take(issue.epic, [:name, :goal]),
+           part_of: found.parent && Map.take(found.parent, [:ref, :title, :text]),
+           parts: for(p <- found.parts, do: short(p)),
+           comes_after: for(f <- found.first, do: short(f)),
            version: issue.version
          },
          stage: %{name: stage.name, text: stage.text},
@@ -610,9 +690,35 @@ defmodule Agentboard.Desk do
          messages: issue_messages(run),
          answers: answers(issue, run)
        })
-       |> Map.merge(if(run.kind == :review, do: to_review(issue, change), else: %{}))}
+       |> Map.merge(more(run, issue, change, found.plan))}
     end
   end
+
+  defp short(issue),
+    do: %{
+      ref: issue.ref,
+      title: issue.title,
+      finished: issue.finished_at != nil and issue.dropped == nil
+    }
+
+  defp more(%{kind: :review}, issue, change, _plan), do: to_review(issue, change)
+
+  # Only what someone said about its own plan. It knows nothing about one by someone else.
+  defp more(run, _issue, _change, plan) do
+    mine = plan && plan.member_id == run.member_id && plan.state in [:asked, :declined] && plan
+
+    %{
+      workers: workers(run),
+      plan: if(mine, do: %{parts: parts(plan), state: plan.state, they_said: plan.reason})
+    }
+  end
+
+  defp workers(run) do
+    for m <- Repo.all(Policy.members_who(Repo.get!(Space, run.space_id), :work)),
+        do: %{name: m.name, kind: m.kind, job: m.job}
+  end
+
+  defp parts(plan), do: Enum.map(plan.parts, &Map.delete(&1, "member"))
 
   defp to_review(issue, change) do
     earlier =
@@ -670,7 +776,40 @@ defmodule Agentboard.Desk do
          purpose: chat.purpose,
          messages: messages,
          has: its_issues(run)
-       })}
+       })
+       |> Map.merge(to_propose(scope, run))}
+    end
+  end
+
+  # What it needs to write down what they talk about as issues, if it may.
+  defp to_propose(scope, run) do
+    case Policy.space(scope, :work, run.space_id) do
+      {:ok, _, space} ->
+        open =
+          Repo.all(
+            from [issue: i] in Moves.query(),
+              where: i.space_id == ^space.id and is_nil(i.finished_at),
+              order_by: [desc: i.number],
+              limit: 100
+          )
+
+        before =
+          Repo.one(
+            from p in Plan,
+              where: p.chat_id == ^run.chat_id and p.member_id == ^run.member_id,
+              where: p.state == :open,
+              limit: 1
+          )
+
+        %{
+          can_propose: true,
+          workers: workers(run),
+          open_issues: for(i <- open, do: %{ref: i.ref, title: i.title}),
+          proposed: if(before, do: parts(before))
+        }
+
+      _ ->
+        %{can_propose: false}
     end
   end
 
@@ -825,6 +964,70 @@ defmodule Agentboard.Desk do
     end
   end
 
+  @doc "Says that something on the checklist of the issue is done, by its text."
+  def tick(scope, text), do: Issues.tick(scope, run(scope).issue_id, text, true)
+
+  @doc """
+  Reads issues that an agent wrote, see `Agentboard.Issues.Plan`. Returns `{:ok, parts}`, or
+  `{:error, text}` that tells it what's wrong.
+  """
+  def read_parts(scope, parts) do
+    run = run(scope)
+
+    with {:ok, _, space} <- Policy.space(scope, :work, run.space_id) do
+      parts |> clean_all() |> Plan.read(Repo.all(Policy.members_who(space, :work)))
+    end
+  end
+
+  defp clean_all(%{} = map), do: Map.new(map, fn {k, v} -> {k, clean_all(v)} end)
+  defp clean_all(list) when is_list(list), do: Enum.map(list, &clean_all/1)
+  defp clean_all(value), do: clean(value)
+
+  @doc """
+  Proposes to split the issue into `parts`, and says why. A person decides about that, so it
+  ends the run. Answers like `read_parts/2` if they can't be right.
+  """
+  def propose(scope, why, parts) do
+    run = run(scope)
+
+    with {:ok, why} <- why(why),
+         {:ok, parts} <- read_parts(scope, parts),
+         :ok <- if(length(parts) > 1, do: :ok, else: {:error, "One part isn't a split."}) do
+      Log.write(run.space_id, fn ->
+        with {:ok, agent, space} <- Policy.space(scope, :work, run.space_id) do
+          propose(Moves.context(space, agent), run, issue(run), why, parts)
+        end
+      end)
+    end
+  end
+
+  defp propose(c, %{kind: :plan} = run, issue, why, parts) do
+    case Planning.pending(issue) do
+      %{state: :asked, member_id: id} = plan when id == run.member_id ->
+        Run.finish(run.id, :finished)
+        with_events(Planning.made(c, plan, why, parts))
+
+      _ ->
+        {:error, :moved}
+    end
+  end
+
+  defp propose(c, %{kind: :work} = run, issue, why, parts) do
+    with %{claim: %{id: id} = claim} when id == run.claim_id <- Moves.holder(issue),
+         {:ok, _, _} = proposed <- Planning.propose(c, issue, claim, why, parts) do
+      Run.finish(run.id, :finished)
+      proposed
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :forbidden}
+    end
+  end
+
+  defp why(text) do
+    with {:error, _} <- Words.tidy(Secrets.clean(text), @most_text),
+         do: {:error, "Say why, in at most #{@most_text} letters."}
+  end
+
   @doc """
   Asks a person, and ends the run. The agent goes on after the answer, which is then in its
   brief. `question` has:
@@ -947,20 +1150,51 @@ defmodule Agentboard.Desk do
          do: Issues.release(scope, run.issue_id)
   end
 
-  @doc "Answers in the chat where the agent was mentioned. That ends the run."
-  def answer(scope, text) when is_binary(text) do
+  @doc """
+  Answers in the chat where the agent was mentioned. That ends the run. With `draft`, as
+  `{why, parts}`, it proposes these issues, for a person to approve.
+  """
+  def answer(scope, text, draft \\ nil) when is_binary(text) do
     run = run(scope)
 
-    with {:ok, _} <- Chats.post(scope, run.chat_id, run.id, Secrets.clean(text)) do
+    with {:ok, _} <- Chats.post(scope, run.chat_id, run.id, Secrets.clean(text)),
+         {:ok, _} <- draft(scope, run, draft) do
       Run.finish(run.id, :finished)
       Log.announce_runs()
       :ok
     end
   end
 
+  defp draft(_scope, _run, nil), do: {:ok, nil}
+
+  # Whoever mentioned it decides, if they may.
+  defp draft(scope, run, {why, parts}) do
+    with {:ok, why} <- why(why),
+         {:ok, parts} <- read_parts(scope, parts) do
+      Log.write(run.space_id, fn ->
+        with {:ok, agent, space} <- Policy.space(scope, :work, run.space_id) do
+          asked =
+            Repo.one(
+              from e in Event,
+                where: e.space_id == ^space.id and e.number == ^run.message_number,
+                select: e.actor_id
+            )
+
+          people = Asking.people(space, :question)
+
+          case Enum.find(people, List.first(people), &(&1.id == asked)) do
+            nil -> {:error, :nobody}
+            to -> with_events(Planning.draft(Moves.context(space, agent), run, to.id, why, parts))
+          end
+        end
+      end)
+    end
+  end
+
   @doc """
   Ends a run that can't go on: `:failed` or `:paused`, with a reason in words. After
-  #{@most_failures} failures in a row the agent gives the issue back, or a person checks it instead.
+  #{@most_failures} failures in a row the agent gives the issue back, or a person checks it
+  instead, or nobody waits for its plan any more.
   """
   def give_up(scope, state, reason) when state in [:failed, :paused] do
     run = run(scope)
@@ -994,6 +1228,11 @@ defmodule Agentboard.Desk do
     cond do
       length(failures(run)) < @most_failures ->
         []
+
+      run.kind == :plan ->
+        with %Plan{} = plan <- Planning.pending(issue),
+             do: elem(Planning.failed(c, plan, run.reason), 1),
+             else: (_ -> [])
 
       run.kind == :review ->
         elem(Moves.ask_person(c, issue, run.reason), 1)

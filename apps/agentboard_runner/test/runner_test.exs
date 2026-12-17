@@ -172,7 +172,10 @@ defmodule AgentboardRunner.RunnerTest do
         end,
         fn request ->
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
-          assert ["write_message", "hand_in", "give_back", "ask"] = names.(request)
+
+          assert ["write_message", "propose_split", "hand_in", "give_back", "ask"] =
+                   names.(request)
+
           uses({"give_back", %{reason: "I can't do anything"}})
         end
       ])
@@ -341,7 +344,7 @@ defmodule AgentboardRunner.RunnerTest do
 
     script([
       fn request ->
-        refute request["tools"]
+        assert [%{"function" => %{"name" => "propose_issues"}}] = request["tools"]
         [_, user] = request["messages"]
         assert user["content"] =~ "@ada how is it?"
         assert user["content"] =~ issue.ref

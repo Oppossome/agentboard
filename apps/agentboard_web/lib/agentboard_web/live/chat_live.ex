@@ -13,7 +13,9 @@ defmodule AgentboardWeb.ChatLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.SpaceParts
-  alias Agentboard.{Chats, Events, Issues, Runs, Spaces}
+  import AgentboardWeb.PlanParts, only: [plan: 1]
+  alias Agentboard.{Chats, Events, Issues, Plans, Runs, Spaces}
+  alias AgentboardWeb.PlanParts
 
   # The numbers that an event can have.
   @numbers 1..0x7FFFFFFFFFFFFFFF
@@ -33,7 +35,8 @@ defmodule AgentboardWeb.ChatLive do
         last: 0,
         earlier?: false,
         empty?: true,
-        made: %{}
+        made: %{},
+        plans: %{}
       )
       |> stream_configure(:messages, dom_id: &"message-#{&1.number}")
       |> load()
@@ -56,13 +59,16 @@ defmodule AgentboardWeb.ChatLive do
     with {:ok, space} <- Spaces.get(scope, id),
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
+         {:ok, workers} <- Issues.workers(scope, id),
          %{} = chat <- chat(chats, socket.assigns.chat_id) do
       assign(socket,
         page_title: "#{chat.name} · #{space.name}",
         space: space,
         chats: chats,
         chat: chat,
-        count: length(members)
+        count: length(members),
+        names: Map.new(members, &{&1.id, &1.name}),
+        workers: for(w <- workers, do: {w.name, w.id})
       )
     else
       _ -> leave_hidden(socket)
@@ -118,22 +124,29 @@ defmodule AgentboardWeb.ChatLive do
   defp number(nil), do: nil
   defp number(message), do: message.number
 
-  # The issues that were made from messages here. One that is new goes under its message.
-  defp load_made(%{assigns: %{made: before} = assigns} = socket) do
-    case Issues.from_messages(assigns.current_scope, assigns.chat.id) do
-      {:ok, ^before} ->
-        socket
-
-      {:ok, made} ->
-        new = for {number, _} <- made, !is_map_key(before, number), do: number
-        shown = Enum.filter(new, &(assigns.first && &1 in assigns.first..assigns.last//1))
-        socket = assign(socket, :made, made)
-        Enum.reduce(shown, socket, &show_again(&2, &1))
-
-      {:error, _} ->
-        leave_hidden(socket)
+  # The issues that were made from messages here, and those that agents propose. What is new
+  # goes under its message.
+  defp load_made(%{assigns: %{current_scope: scope, chat: chat} = assigns} = socket) do
+    with {:ok, made} <- Issues.from_messages(scope, chat.id),
+         {:ok, plans} <- Plans.in_chat(scope, chat.id) do
+      changed = changed(assigns.made, made) ++ changed(assigns.plans, plans)
+      shown = Enum.filter(changed, &(assigns.first && &1 in assigns.first..assigns.last//1))
+      socket = assign(socket, made: made, plans: plans)
+      Enum.reduce(Enum.uniq(shown), socket, &show_again(&2, &1))
+    else
+      {:error, _} -> leave_hidden(socket)
     end
   end
+
+  # The numbers of the messages under which something else belongs now.
+  defp changed(before, now) do
+    for number <- Map.keys(Map.merge(before, now)),
+        seen(before[number]) != seen(now[number]),
+        do: number
+  end
+
+  defp seen(nil), do: nil
+  defp seen(%{id: id} = record), do: {id, Map.get(record, :version), Map.get(record, :state)}
 
   defp show_again(%{assigns: assigns} = socket, number) do
     case Chats.recent(assigns.current_scope, assigns.chat.id, before: number + 1) do
@@ -214,6 +227,25 @@ defmodule AgentboardWeb.ChatLive do
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
     end
+  end
+
+  def handle_event(event, params, %{assigns: assigns} = socket)
+      when event in ~w(plan plan-member) do
+    socket =
+      case PlanParts.decide(assigns.current_scope, params, assigns.names) do
+        {:ok, text} ->
+          put_flash(socket, :info, text)
+
+        {:error, reason} ->
+          message =
+            if reason == :moved,
+              do: gettext("It changed in the meantime, so have another look."),
+              else: gettext("That didn't work. Try again.")
+
+          socket |> put_back() |> put_flash(:error, message)
+      end
+
+    {:noreply, load_made(socket)}
   end
 
   def handle_event("bring-back", _params, %{assigns: assigns} = socket) do
@@ -338,6 +370,13 @@ defmodule AgentboardWeb.ChatLive do
                 class="link"
                 navigate={~p"/spaces/#{@space.id}/board/#{issue.number}"}
               >{issue.ref} {issue.title}</.link>
+              <.plan
+                :if={plan = @plans[message.number]}
+                plan={plan}
+                me={@current_scope.member.id}
+                may?={:work in @space.may}
+                workers={@workers}
+              />
             </div>
           </div>
         </div>

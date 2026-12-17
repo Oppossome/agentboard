@@ -54,7 +54,7 @@ defmodule Agentboard.DataCase do
       Repo.query!("SET LOCAL session_replication_role = replica")
 
       for table <-
-            ~w(questions changes run_costs run_steps runs runners notices results claims issues event_links mentions chat_reads events event_logs chats space_settings join_requests
+            ~w(plans issue_after questions changes run_costs run_steps runs runners notices results claims issues epics event_links mentions chat_reads events event_logs chats space_settings join_requests
                       space_members spaces sessions account_links throttles organisation_settings oban_jobs members),
           do: Repo.query!("DELETE FROM #{table}")
 

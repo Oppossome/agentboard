@@ -11,11 +11,15 @@ defmodule Agentboard.Issues do
 
   Nobody checks what they worked on. If nobody else can either, it waits, or someone whose
   role allows it skips the check. That needs a reason and is never shown as an approval.
+
+  Agents take the most urgent issue that is Ready, and leave alone what waits for another
+  one, see `Agentboard.Issues.Order`.
   """
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Issue, Moves, Notice, Question, Result, Words}
+  alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Plan}
+  alias Agentboard.Issues.{Question, Result, Words}
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
@@ -39,12 +43,18 @@ defmodule Agentboard.Issues do
   `sent_back` holds the ids of those that failed their last check and are worked on again,
   and `skipped` those where a check of the newest version was skipped. `asking` holds those
   with a question that waits for an answer.
+
+  By the id of an issue, `waits` has the names of open issues that come before it, `parts`
+  how many of its parts are done and how many there are, and `plans` whether an agent makes
+  a plan for it, `:asked`, or someone has to look at one, `:open`.
   """
   def board(scope, space_id) do
     with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
       {%{workflow: workflow}, _} = Settings.newest(space)
       all = from [issue: i] in Moves.query(), where: i.space_id == ^space.id
-      open = Repo.all(from i in all, where: is_nil(i.finished_at), order_by: i.number)
+
+      open =
+        Repo.all(from i in all, where: is_nil(i.finished_at), order_by: [i.priority, i.number])
 
       finished =
         Repo.all(
@@ -65,11 +75,14 @@ defmodule Agentboard.Issues do
       {:ok,
        %{
          workflow: workflow,
-         issues: Repo.preload(open ++ finished, [:reviewer, :space, claim: :member]),
+         issues: Repo.preload(open ++ finished, [:reviewer, :space, :for, claim: :member]),
          counts: Map.new(counts),
          sent_back: sent_back(open, workflow),
          skipped: skipped(open ++ finished),
-         asking: asking(space)
+         asking: asking(space),
+         waits: Order.waits_for(space.id),
+         parts: parts(space),
+         plans: plans(space)
        }}
     end
   end
@@ -95,6 +108,26 @@ defmodule Agentboard.Issues do
     |> MapSet.new()
   end
 
+  # One that nobody will do isn't missing.
+  defp parts(space) do
+    Repo.all(
+      from i in Issue,
+        where: i.space_id == ^space.id and not is_nil(i.parent_id) and is_nil(i.dropped),
+        group_by: i.parent_id,
+        select: {i.parent_id, {count(i.finished_at), count()}}
+    )
+    |> Map.new()
+  end
+
+  defp plans(space) do
+    Repo.all(
+      from p in Plan.pending(),
+        where: p.space_id == ^space.id and not is_nil(p.issue_id),
+        select: {p.issue_id, p.state}
+    )
+    |> Map.new()
+  end
+
   defp skipped(issues) do
     ids = Enum.map(issues, & &1.id)
 
@@ -114,6 +147,10 @@ defmodule Agentboard.Issues do
   if it changes files that have to do with logins. `skipping` says
   whether whoever asks may skip the check it waits for: `:yes`, `:no`, or `:required` if
   that would take a permission from the owner.
+
+  `parent` is the issue that it's a part of, and `parts` are its own. It comes after those in
+  `first`, and those in `later` come after it. `waits?` says whether an agent would leave it
+  alone for now. `plan` is the newest one, with its agent and who decides.
   """
   def get(scope, space_id, number) do
     with {:ok, actor, space} <- Policy.space(scope, :read, space_id),
@@ -126,6 +163,8 @@ defmodule Agentboard.Issues do
           :reviewer,
           :space,
           :runs,
+          :epic,
+          :for,
           claim: :member,
           changes: :member,
           results: :member,
@@ -141,12 +180,35 @@ defmodule Agentboard.Issues do
          reviewers: Moves.reviewers(space, issue),
          agents: Moves.agents(c, issue),
          kinds: Moves.kinds(c, issue),
-         skipping: skipping(c, issue)
+         skipping: skipping(c, issue),
+         parent: issue.parent_id && find(from i in Issue, where: i.id == ^issue.parent_id),
+         parts: parts_of(issue),
+         first: Order.first(issue),
+         later: Order.later(issue),
+         waits?: Order.waits?(issue),
+         plan: newest_plan(issue)
        }}
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
     end
+  end
+
+  defp parts_of(issue) do
+    Repo.all(
+      from [issue: i] in Moves.query(), where: i.parent_id == ^issue.id, order_by: i.number
+    )
+    |> Repo.preload([:for, claim: :member])
+  end
+
+  defp newest_plan(issue) do
+    Repo.one(
+      from p in Plan,
+        where: p.issue_id == ^issue.id,
+        order_by: [desc: p.inserted_at],
+        limit: 1,
+        preload: [:member, :to, :answered_by]
+    )
   end
 
   defp find(query) do
@@ -235,6 +297,9 @@ defmodule Agentboard.Issues do
   Adds an issue, with a `title`, a `text` and a `kind`. With a `member`, the id of a
   person or agent who works in the space, they have it at once. Otherwise it's Ready for
   anyone.
+
+  It can also have a `priority`, an `epic`, a `checklist`, which is a list of texts, and a
+  `parent`, the id of an open issue that it's a part of.
   """
   def create(scope, space_id, attrs) do
     attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
@@ -243,8 +308,60 @@ defmodule Agentboard.Issues do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- Policy.space(scope, :work, space.id),
              {:ok, member} <- worker(space, attrs["member"]),
-             do: insert(space, actor, %Issue{}, attrs, member)
+             {:ok, parent} <- parent(space, attrs["parent"]),
+             {:ok, epic_id} <- epic(space, attrs["epic"]),
+             {:ok, items} <- checklist(%Issue{}, attrs["checklist"] || []) do
+          issue = %Issue{
+            checklist: items,
+            epic_id: epic_id || (parent && parent.epic_id),
+            parent_id: parent && parent.id
+          }
+
+          attrs = Map.put(attrs, "kind", Order.kind_of_part(parent, "#{attrs["kind"]}"))
+          Making.insert(Moves.context(space, actor), issue, attrs, member)
+        end
       end)
+    end
+  end
+
+  defp refuse(field, why) do
+    changeset = %Issue{} |> Ecto.Changeset.change() |> Ecto.Changeset.add_error(field, why)
+    {:error, %{changeset | action: :insert}}
+  end
+
+  defp parent(_space, none) when none in [nil, ""], do: {:ok, nil}
+
+  defp parent(space, id) do
+    case in_space(Issue, space, id) do
+      %{finished_at: nil} = parent -> {:ok, parent}
+      _ -> refuse(:parent, "isn't open any more")
+    end
+  end
+
+  defp epic(_space, none) when none in [nil, ""], do: {:ok, nil}
+
+  defp epic(space, id) do
+    case in_space(Epic, space, id) do
+      nil -> refuse(:epic, "isn't in this space")
+      epic -> {:ok, epic.id}
+    end
+  end
+
+  defp in_space(schema, space, id) do
+    with {:ok, id} <- Ecto.UUID.cast(id) do
+      Repo.one(from x in schema, where: x.id == ^id and x.space_id == ^space.id)
+    else
+      :error -> nil
+    end
+  end
+
+  # What is done stays done, where the words are the same.
+  defp checklist(issue, texts) do
+    done = for %{"text" => text, "done" => true} <- issue.checklist, do: text
+
+    case Plan.checklist(texts) do
+      {:ok, texts} -> {:ok, for(t <- texts, do: %{"text" => t, "done" => t in done})}
+      {:error, why} -> refuse(:checklist, "isn't right: #{why}")
     end
   end
 
@@ -252,13 +369,8 @@ defmodule Agentboard.Issues do
 
   defp worker(space, id) do
     case worker_in(space, id) do
-      nil ->
-        changeset = Ecto.Changeset.change(%Issue{})
-        error = Ecto.Changeset.add_error(changeset, :member, "isn't in this space")
-        {:error, %{error | action: :insert}}
-
-      member ->
-        {:ok, member}
+      nil -> refuse(:member, "isn't in this space")
+      member -> {:ok, member}
     end
   end
 
@@ -315,43 +427,8 @@ defmodule Agentboard.Issues do
       "kind" => "feature"
     }
 
-    insert(space, actor, %Issue{chat_id: chat_id, message_number: number}, attrs, nil)
-  end
-
-  defp insert(space, actor, issue, attrs, member) do
-    c = Moves.context(space, actor)
-    ready = hd(c.flow.stages)
-    last = Repo.one(from i in Issue, where: i.space_id == ^space.id, select: max(i.number)) || 0
-
-    issue = %{
-      issue
-      | space_id: space.id,
-        by_id: actor.id,
-        number: last + 1,
-        stage: ready.id,
-        settings_version: c.version
-    }
-
-    with {:ok, issue} <- Repo.insert(Issue.changeset(issue, attrs)) do
-      issue = %{issue | ref: "#{space.prefix}-#{issue.number}"}
-      body = %{"kind" => to_string(issue.kind), "message" => issue.message_number}
-      {issue, entered} = Moves.enter(c, issue, ready)
-      {issue, taken} = give_to(c, issue, member)
-      {:ok, issue, [Moves.event(c, issue, "issue.created", body) | entered ++ taken]}
-    end
-  end
-
-  defp give_to(_c, issue, nil), do: {issue, []}
-
-  defp give_to(%{actor: actor} = c, issue, member) do
-    {issue, entered} = Moves.take(c, issue, member)
-
-    if member.id == actor.id do
-      {issue, [Moves.event(c, issue, "issue.claimed") | entered]}
-    else
-      Moves.notify(member.id, issue, "given", %{"by" => actor.name})
-      {issue, [Moves.event(c, issue, "issue.given", %{"member" => member.name}) | entered]}
-    end
+    issue = %Issue{chat_id: chat_id, message_number: number}
+    Making.insert(Moves.context(space, actor), issue, attrs, nil)
   end
 
   @doc "The issues that were made from messages in a chat, by the message's number."
@@ -360,7 +437,9 @@ defmodule Agentboard.Issues do
       issues =
         Repo.all(
           from [issue: i] in Moves.query(),
-            where: i.space_id == ^space.id and i.chat_id == ^chat_id
+            where: i.space_id == ^space.id and i.chat_id == ^chat_id,
+            # Those that an agent proposed there have no message of their own.
+            where: not is_nil(i.message_number)
         )
 
       {:ok, Map.new(issues, &{&1.message_number, &1})}
@@ -371,7 +450,8 @@ defmodule Agentboard.Issues do
 
   @doc """
   Takes an issue. Only one member gets it: anyone else is told who has it, with
-  `{:error, {:taken, name}}`.
+  `{:error, {:taken, name}}`. A person can also take one that waits for another issue,
+  and an agent gets `{:error, :waits}`.
   """
   def claim(scope, issue_id) do
     change(scope, :work, issue_id, fn c, issue ->
@@ -380,8 +460,9 @@ defmodule Agentboard.Issues do
           {:error, :finished}
 
         {:wait, _} ->
-          {issue, entered} = Moves.take(c, issue, c.actor)
-          {:ok, issue, [Moves.event(c, issue, "issue.claimed") | entered]}
+          if c.actor.kind == :agent and Order.waits?(issue),
+            do: {:error, :waits},
+            else: with_events(Making.give(c, issue, c.actor))
 
         {_, %{member: %{id: id}}} when id == c.actor.id ->
           {:unchanged, issue}
@@ -398,7 +479,10 @@ defmodule Agentboard.Issues do
          do: {:ok, Repo.all(Policy.members_who(space, :work))}
   end
 
-  @doc "Gives an issue that is Ready to a person or agent who works in the space."
+  @doc """
+  Gives an issue that is Ready to a person or agent who works in the space. If it waits for
+  another one, they get it after that.
+  """
   def give(scope, issue_id, member_id) do
     change(scope, :work, issue_id, fn c, issue ->
       case {Moves.stage(issue).type, Moves.holder(issue), worker_in(c.space, member_id)} do
@@ -409,14 +493,15 @@ defmodule Agentboard.Issues do
           {:error, :not_found}
 
         {:wait, _, member} ->
-          {issue, events} = give_to(c, issue, member)
-          {:ok, issue, events}
+          with_events(Making.give(c, issue, member))
 
         {_, %{member: member}, _} ->
           {:error, {:taken, member.name}}
       end
     end)
   end
+
+  defp with_events({issue, events}), do: {:ok, issue, events}
 
   @doc "Says that someone is still working on what they have, so the time starts again."
   def renew(scope, issue_id) do
@@ -657,6 +742,184 @@ defmodule Agentboard.Issues do
           {:ok, new, [changed | events]}
       end
     end)
+  end
+
+  ## Changing what it says
+
+  @doc """
+  Changes an issue: its `title`, `text`, `priority`, `epic`, and `checklist`, a list of
+  texts. What isn't in `attrs` stays. `edits` is the version that someone saw. If somebody
+  else changed its words since, the answer is `{:error, :changed}`.
+
+  An agent that works on it or checks it starts again with the new words.
+  """
+  def edit(scope, issue_id, edits, attrs) do
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    change(scope, :work, issue_id, fn c, issue ->
+      with :ok <- open(issue),
+           true <- issue.edits == edits || {:error, :changed},
+           {:ok, epic_id} <-
+             if(attrs["epic"], do: epic(c.space, attrs["epic"]), else: {:ok, issue.epic_id}),
+           {:ok, items} <-
+             if(attrs["checklist"],
+               do: checklist(issue, attrs["checklist"]),
+               else: {:ok, issue.checklist}
+             ) do
+        issue
+        |> Issue.changeset(Map.take(attrs, ~w(title text priority)))
+        |> Ecto.Changeset.change(epic_id: epic_id, checklist: items)
+        |> save(c, issue)
+      end
+    end)
+  end
+
+  defp open(%{finished_at: nil}), do: :ok
+  defp open(_), do: {:error, :finished}
+
+  defp save(%{valid?: true, changes: none}, _c, issue) when none == %{}, do: {:unchanged, issue}
+
+  defp save(changeset, c, old) do
+    fields = Map.keys(changeset.changes)
+    # Another priority or epic takes nothing from someone who is changing the words.
+    words? = fields -- [:priority, :epic_id] != []
+    edits = if words?, do: old.edits + 1, else: old.edits
+
+    with {:ok, new} <- Repo.update(Ecto.Changeset.change(changeset, edits: edits)) do
+      if words?, do: Run.restart(new, c.run_id)
+      if :epic_id in fields, do: parts_follow(new)
+
+      events =
+        for field <- [:title, :text, :priority, :checklist, :epic_id], field in fields do
+          body = %{"old" => in_words(old, field), "new" => in_words(new, field)}
+          name = if field == :epic_id, do: "epic", else: to_string(field)
+          Moves.event(c, new, "issue.changed", Map.put(body, "field", name))
+        end
+
+      # Without what was left to do, it can be finished by its parts.
+      {:ok, new, events ++ Order.go_on(c, new)}
+    end
+  end
+
+  defp in_words(%{epic_id: nil}, :epic_id), do: nil
+  defp in_words(%{epic_id: id}, :epic_id), do: Repo.get!(Epic, id).name
+  defp in_words(issue, :checklist), do: Enum.map_join(issue.checklist, "\n", & &1["text"])
+  defp in_words(issue, field), do: to_string(Map.fetch!(issue, field))
+
+  # Parts serve the same goal as the whole.
+  defp parts_follow(issue) do
+    for part <- Repo.all(from i in Issue, where: i.parent_id == ^issue.id) do
+      part |> Ecto.Changeset.change(epic_id: issue.epic_id) |> Repo.update!() |> parts_follow()
+    end
+  end
+
+  @doc "Says whether something on the checklist is done, by its text."
+  def tick(scope, issue_id, text, done?) when is_boolean(done?) do
+    change(scope, :work, issue_id, fn c, issue ->
+      with :ok <- open(issue),
+           %{"done" => before} <- Enum.find(issue.checklist, &(&1["text"] == text)) do
+        if before == done? do
+          {:unchanged, issue}
+        else
+          items =
+            for i <- issue.checklist,
+                do: if(i["text"] == text, do: %{i | "done" => done?}, else: i)
+
+          issue = issue |> Ecto.Changeset.change(checklist: items) |> Repo.update!()
+          ticked = Moves.event(c, issue, "issue.ticked", %{"item" => text, "done" => done?})
+          {:ok, issue, [ticked | Order.go_on(c, issue)]}
+        end
+      else
+        nil -> {:error, :not_found}
+        error -> error
+      end
+    end)
+  end
+
+  @doc """
+  Says whether an issue comes after another one. Until that is done, agents leave it alone.
+  If the other one waits for this one already, the answer is `{:error, :circle}`.
+  """
+  def wait_for(scope, issue_id, other_id, wait?) when is_boolean(wait?) do
+    change(scope, :work, issue_id, fn c, issue ->
+      other = in_space(Issue, c.space, other_id)
+      other = other && find(from i in Issue, where: i.id == ^other.id)
+      on = other != nil and Enum.any?(Order.first(issue), &(&1.id == other.id))
+      body = %{"other" => other && other.ref}
+
+      cond do
+        issue.finished_at ->
+          {:error, :finished}
+
+        other == nil ->
+          {:error, :not_found}
+
+        on == wait? ->
+          {:unchanged, issue}
+
+        not wait? ->
+          goes_before(c, issue, other, body)
+
+        other.finished_at ->
+          {:error, :finished}
+
+        not Order.possible?(issue, other) ->
+          {:error, :circle}
+
+        true ->
+          Order.add(issue, other)
+          {:ok, issue, Moves.event(c, issue, "issue.after", body)}
+      end
+    end)
+  end
+
+  defp goes_before(c, issue, other, body) do
+    Order.remove(issue, other)
+    {:ok, issue, [Moves.event(c, issue, "issue.not_after", body) | Order.go_on(c, issue)]}
+  end
+
+  @doc """
+  Says that nobody will do an issue, and why. Its open parts end with it. It's finished
+  then, but never counts as done. Only a person can, and taking it from someone else needs
+  `:take_back`.
+  """
+  def drop(scope, issue_id, reason) do
+    change(scope, :work, issue_id, fn c, issue ->
+      all = [issue | open_parts(issue)]
+      holders = for i <- all, %{member: m} <- [Moves.holder(i)], m.id != c.actor.id, do: m
+
+      with true <- c.actor.kind == :person || {:error, :forbidden},
+           :ok <- open(issue),
+           true <-
+             (holders == [] or :take_back in Policy.permissions(c.actor, c.space)) ||
+               {:error, :forbidden},
+           {:ok, reason} <- tidy_reason(reason) do
+        # The whole first, or it would be done with the last of its parts.
+        [{issue, events} | others] = Enum.map(all, &drop_one(c, &1.id, reason))
+        {:ok, issue, events ++ Enum.flat_map(others, &elem(&1, 1))}
+      end
+    end)
+  end
+
+  defp tidy_reason(reason),
+    do: with({:error, _} <- Words.tidy(reason, @problem_length), do: {:error, :no_reason})
+
+  defp open_parts(issue) do
+    for part <- Repo.all(from i in Issue, where: i.parent_id == ^issue.id),
+        one <- [part | open_parts(part)],
+        one.finished_at == nil,
+        do: one
+  end
+
+  defp drop_one(c, id, reason) do
+    issue = find(from i in Issue, where: i.id == ^id)
+
+    with %{member: %{id: member_id}} when member_id != c.actor.id <- Moves.holder(issue),
+         do:
+           Moves.notify(member_id, issue, "dropped", %{"by" => c.actor.name, "reason" => reason})
+
+    {issue, events} = Moves.drop(c, issue, reason)
+    {issue, [Moves.event(c, issue, "issue.dropped", %{"reason" => reason}) | events]}
   end
 
   @doc "Writes about an issue. It stays in its history for whoever takes it next."

@@ -14,7 +14,8 @@ defmodule Agentboard.Issues.Moves do
   import Ecto.Changeset
   import Ecto.Query
   alias Agentboard.Members.Member
-  alias Agentboard.Issues.{Asking, Change, Claim, Expiry, Issue, Notice, Result, WaitAlarm}
+  alias Agentboard.Issues.{Asking, Change, Claim, Expiry, Issue, Notice, Order, Planning, Result}
+  alias Agentboard.Issues.WaitAlarm
   alias Agentboard.{Policy, Repo, Workflow, Workflows}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
@@ -155,13 +156,15 @@ defmodule Agentboard.Issues.Moves do
     # What was about the stage it was in is over.
     Run.stop_checks(issue)
     Asking.withdraw(issue)
+    Planning.withdraw(issue)
 
     changes = %{
       stage: stage.id,
       settings_version: c.version,
       turn: issue.turn + 1,
       waiting: nil,
-      reviewer_id: nil
+      reviewer_id: nil,
+      for_id: nil
     }
 
     {changes, body} =
@@ -188,7 +191,8 @@ defmodule Agentboard.Issues.Moves do
 
         :done ->
           end_claim(issue)
-          {Map.put(changes, :finished_at, DateTime.utc_now()), %{}}
+          done = %{finished_at: DateTime.utc_now(), dropped: c[:dropped]}
+          {Map.merge(changes, done), if(c[:dropped], do: %{"dropped" => true}, else: %{})}
       end
 
     issue = issue |> change(changes) |> Repo.update!()
@@ -198,8 +202,18 @@ defmodule Agentboard.Issues.Moves do
     body =
       Map.merge(body, %{"stage" => stage.id, "name" => stage.name, "type" => "#{stage.type}"})
 
-    {issue, [event(c, issue, "stage.entered", body)]}
+    # Others may have waited for it. What is true of this issue isn't of them.
+    next =
+      if stage.type == :done,
+        do: Order.after_done(Map.drop(c, [:dropped, :handed_in]), issue),
+        else: []
+
+    {issue, [event(c, issue, "stage.entered", body) | next]}
   end
+
+  @doc "Nobody will do it. It's finished, and nothing goes into the project."
+  def drop(c, issue, reason),
+    do: enter(Map.put(c, :dropped, reason), issue, List.last(c.flow.stages))
 
   # The tests come first, so nobody reads what doesn't work.
   defp start_check(c, issue, stage, automation) do
@@ -317,7 +331,7 @@ defmodule Agentboard.Issues.Moves do
           event <- settle_check(c, issue),
           do: event
 
-    released ++ asked ++ Asking.settle(c)
+    released ++ asked ++ Asking.settle(c) ++ Planning.settle(c)
   end
 
   # There are no tests to wait for any more.
@@ -635,7 +649,9 @@ defmodule Agentboard.Issues.Moves do
           order_by: i.number
       )
 
-    released ++ Enum.flat_map(asked, &elem(ask_again(c, &1), 1)) ++ Asking.settle(c)
+    released ++
+      Enum.flat_map(asked, &elem(ask_again(c, &1), 1)) ++
+      Asking.settle(c) ++ Planning.settle(c)
   end
 
   defp release_all(c, member) do

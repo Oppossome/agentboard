@@ -11,7 +11,7 @@ defmodule Agentboard.Runs do
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.{Issues, Policy, Repo, Scope}
-  alias Agentboard.Issues.Moves
+  alias Agentboard.Issues.{Moves, Plan, Planning}
   alias Agentboard.Runs.{Cost, Run, Runner, Step}
 
   @page 200
@@ -162,7 +162,8 @@ defmodule Agentboard.Runs do
 
   @doc """
   Stops what an agent is doing. The issue it has is Ready again, with its notes and
-  its copy of the project. What it was checking goes to a person. Needs `:take_back` in
+  its copy of the project. What it was checking goes to a person, and nobody waits for a plan
+  that it was making. Needs `:take_back` in
   that space.
   """
   def stop(scope, run_id) do
@@ -175,6 +176,7 @@ defmodule Agentboard.Runs do
         # Tests and merges belong to nobody, and end by themselves.
         run.member_id == nil -> {:error, :forbidden}
         run.kind == :review -> stop_review(scope, run)
+        run.kind == :plan -> stop_plan(scope, run)
         run.issue_id -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
         true -> stop_answer(actor, run)
       end
@@ -195,6 +197,24 @@ defmodule Agentboard.Runs do
                  {:ok, issue, events}
                else
                  {:unchanged, issue}
+               end
+             end
+           end),
+         do: :ok
+  end
+
+  defp stop_plan(scope, run) do
+    with {:ok, _} <-
+           Log.write(run.space_id, fn ->
+             with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
+               plan = Repo.one(from p in Plan.pending(), where: p.issue_id == ^run.issue_id)
+
+               if Run.finish(run.id, :stopped) and plan != nil do
+                 reason = "#{actor.name} stopped it."
+                 {plan, events} = Planning.failed(Moves.context(space, actor), plan, reason)
+                 {:ok, plan, events}
+               else
+                 {:unchanged, plan}
                end
              end
            end),

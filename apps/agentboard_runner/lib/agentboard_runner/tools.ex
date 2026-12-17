@@ -17,7 +17,7 @@ defmodule AgentboardRunner.Tools do
   @writes ~w(write_file edit_file)
   # Whoever checks work ends with one of these, and whoever does it with one of those.
   @checks ~w(show_changes approve send_back pass_on)
-  @works ~w(write_message hand_in give_back)
+  @works ~w(write_message tick hand_in give_back)
   @asks %{
     "ask" => :question,
     "ask_for_command" => :command,
@@ -27,7 +27,8 @@ defmodule AgentboardRunner.Tools do
   @doc "What is allowed now. Without a copy of the project there's nothing to change or run."
   def may(c) do
     with {:ok, may} <- Desk.tools(c.scope) do
-      may = Map.put(may, :kind, c.kind)
+      list? = match?(%{issue: %{checklist: [_ | _]}}, c.brief)
+      may = Map.merge(may, %{kind: c.kind, checklist?: list?})
       nothing = %{files: :none, commands: :none, once: [], ask: may.ask -- [:files, :command]}
       {:ok, if(c.copy, do: may, else: Map.merge(may, nothing))}
     end
@@ -35,29 +36,72 @@ defmodule AgentboardRunner.Tools do
 
   @doc "The tools that are allowed, the way a model wants them."
   def list(may) do
-    for {name, about, needed, others} <- all(), allowed?(name, may) do
-      properties =
-        Map.new(needed ++ others, fn {key, type, text} ->
-          {key, Map.put(type(type), :description, text)}
-        end)
+    for {name, _, _, _} = tool <- all(),
+        allowed?(name, may),
+        do: describe(tool, commands(name, may))
+  end
 
-      %{
-        type: "function",
-        function: %{
-          name: name,
-          description: about <> commands(name, may),
-          parameters: %{
-            type: "object",
-            properties: properties,
-            required: Enum.map(needed, &elem(&1, 0)),
-            additionalProperties: false
-          }
+  defp describe({name, about, needed, others}, more) do
+    properties =
+      Map.new(needed ++ others, fn {key, type, text} ->
+        {key, Map.put(type(type), :description, text)}
+      end)
+
+    %{
+      type: "function",
+      function: %{
+        name: name,
+        description: about <> more,
+        parameters: %{
+          type: "object",
+          properties: properties,
+          required: Enum.map(needed, &elem(&1, 0)),
+          additionalProperties: false
         }
       }
-    end
+    }
   end
 
   defp type("list"), do: %{type: "array", items: %{type: "string"}}
+
+  # What a person gets to see and can make with one click, see `Agentboard.Issues.Plan`.
+  defp type("issues") do
+    text = &%{type: "string", description: &1}
+
+    properties = %{
+      title: text.("What will be different, in a few words"),
+      text: text.("All that someone needs who only sees this issue"),
+      kind: %{
+        type: "string",
+        enum: Agentboard.Workflow.kinds(),
+        description: "security and data get a stricter check. Never call such work something else"
+      },
+      priority: %{type: "string", enum: ~w(urgent high normal low)},
+      checklist: %{
+        type: "array",
+        items: %{type: "string"},
+        description: "What has to be true at the end, so that someone can check it"
+      },
+      after: %{
+        type: "array",
+        items: %{type: "integer"},
+        description:
+          "The numbers of earlier issues in this list, starting with 1, that have to be done first. Leave it out where work can go on side by side"
+      },
+      member: text.("Who should do it, if it has to be someone in particular. One of workers")
+    }
+
+    %{
+      type: "array",
+      items: %{
+        type: "object",
+        properties: properties,
+        required: ["title", "text"],
+        additionalProperties: false
+      }
+    }
+  end
+
   defp type(type), do: %{type: type}
 
   defp all do
@@ -84,6 +128,15 @@ defmodule AgentboardRunner.Tools do
        [{"command", "string", "Such as: mix test test/a_test.exs"}], []},
       {"write_message", "Writes about the issue, for the people and agents who follow it.",
        [{"text", "string", "Short and plain"}], []},
+      {"tick",
+       "Says that something on the checklist of the issue is done. Only if you checked it.",
+       [{"item", "string", "The words on the checklist, exactly"}], []},
+      {"propose_split",
+       "Proposes to split this issue into smaller ones, that can be done and checked one by one. A person decides about that. Your work here ends with this.",
+       [
+         {"why", "string", "Why like this, short and plain"},
+         {"issues", "issues", "From 2 to 20"}
+       ], []},
       {"hand_in",
        "Hands the issue in when it's finished and tested. All changes become one commit. Your work on it ends with this.",
        [{"summary", "string", "What you changed, why, and how you checked it"}], []},
@@ -122,6 +175,21 @@ defmodule AgentboardRunner.Tools do
     ]
   end
 
+  @doc "The only tool for someone who answers in a chat."
+  def to_propose do
+    [
+      describe(
+        {"propose_issues",
+         "Writes down work as issues, shown under your answer. A person decides whether they are made. Use it when someone asks for issues or tickets, or agreed on what to do.",
+         [
+           {"why", "string", "What they come from, short and plain"},
+           {"issues", "issues", "Up to 20. They take the place of those in proposed"}
+         ], []},
+        ""
+      )
+    ]
+  end
+
   defp commands("run", %{commands: list} = may) when is_list(list) do
     once = Enum.map(may.once, &Enum.join(&1, " "))
     " Only these are allowed, exactly like this: " <> Enum.join(list ++ once, "; ")
@@ -133,6 +201,8 @@ defmodule AgentboardRunner.Tools do
   defp allowed?(name, may) when name in @writes, do: may.files == :change
   defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
   defp allowed?("show_changes", may), do: may.kind == :review and may.files == :read
+  defp allowed?("tick", may), do: may.kind == :work and may.checklist?
+  defp allowed?("propose_split", may), do: may.kind in [:work, :plan]
   defp allowed?(name, may) when name in @checks, do: may.kind == :review
   defp allowed?(name, may) when name in @works, do: may.kind == :work
   defp allowed?(name, may), do: @asks[name] in may.ask
@@ -176,6 +246,8 @@ defmodule AgentboardRunner.Tools do
   # No program takes a zero byte in its arguments.
   defp type?(value, "string"), do: is_binary(value) and not String.contains?(value, <<0>>)
   defp type?(value, "list"), do: is_list(value) and Enum.all?(value, &type?(&1, "string"))
+  # What's in it is read by the Desk, which says what's wrong.
+  defp type?(value, "issues"), do: is_list(value)
   defp type?(value, "integer"), do: is_integer(value) and value in 1..1_000_000_000
 
   ## Files
@@ -320,6 +392,35 @@ defmodule AgentboardRunner.Tools do
     end
   end
 
+  defp do_call("tick", %{"item" => item}, c, _) do
+    case Desk.tick(c.scope, item) do
+      {:ok, _} ->
+        Desk.step(c.scope, :did, "Ticked: " <> item)
+        {:ok, "Ticked."}
+
+      {:error, :not_found} ->
+        {:ok, "That isn't on the checklist. Use exactly its words."}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  defp do_call("propose_split", %{"why" => why, "issues" => issues}, c, _) do
+    case Desk.propose(c.scope, why, issues) do
+      {:ok, plan} ->
+        titles = Enum.map_join(plan.parts, "\n", &("- " <> &1["title"]))
+        Desk.step(c.scope, :did, "Proposed #{length(plan.parts)} parts", titles)
+        :end
+
+      {:error, text} when is_binary(text) ->
+        {:ok, text}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
   defp do_call("hand_in", %{"summary" => summary}, c, may) do
     %{issue: issue, prefix: prefix, agent: agent} = c.brief
     message = "#{issue.title}\n\n#{summary}\n\n#{issue.ref}\n"
@@ -382,6 +483,7 @@ defmodule AgentboardRunner.Tools do
   defp why(:forbidden), do: "you aren't allowed to."
   defp why(:invalid), do: "something is empty, too long or too much."
   defp why(:no_problems), do: "list what is wrong."
+  defp why(:nobody), do: "nobody here can decide about it."
   defp why(:moved), do: "the issue moved in the meantime."
 
   defp why(%Ecto.Changeset{errors: errors}),

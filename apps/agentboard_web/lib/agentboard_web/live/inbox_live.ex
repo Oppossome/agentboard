@@ -1,6 +1,6 @@
 defmodule AgentboardWeb.InboxLive do
   @moduledoc """
-  What needs you, from all your spaces: what agents ask, issues to decide about, who asks to join, what
+  What needs you, from all your spaces: what agents ask and plan, issues to decide about, who asks to join, what
   happened to your issues and who mentions you. What is here comes with the rail, see
   `AgentboardWeb.Auth`.
   """
@@ -86,7 +86,7 @@ defmodule AgentboardWeb.InboxLive do
       </:menu>
 
       <p :if={@empty?} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
-      <h4 :if={@questions != [] || @requests != [] || @reviews != []}>
+      <h4 :if={@questions != [] || @plans != [] || @requests != [] || @reviews != []}>
         {gettext("Someone is waiting")}
       </h4>
       <.link
@@ -104,6 +104,31 @@ defmodule AgentboardWeb.InboxLive do
               ref: q.issue.ref,
               title: q.issue.title,
               space: q.space.name
+            )}
+          </span>
+        </span>
+        <span class="m">{gettext("Decide")}</span>
+      </.link>
+      <.link
+        :for={p <- @plans}
+        id={"plan-#{p.id}"}
+        class="row"
+        navigate={plan_path(p)}
+      >
+        <.face member={p.member} />
+        <span>
+          <b class="one">
+            {if p.issue,
+              do: gettext("Split %{ref} %{title}", ref: p.issue.ref, title: p.issue.title),
+              else: Enum.map_join(p.parts, ", ", & &1["title"])}
+          </b>
+          <span class="d">
+            {ngettext(
+              "%{name} proposes 1 issue in %{space}",
+              "%{name} proposes %{count} issues in %{space}",
+              length(p.parts),
+              name: p.member.name,
+              space: p.space.name
             )}
           </span>
         </span>
@@ -198,7 +223,12 @@ defmodule AgentboardWeb.InboxLive do
     end)
   end
 
-  defp part(:questions), do: "decisions"
+  defp plan_path(%{issue: nil} = plan),
+    do: ~p"/spaces/#{plan.space_id}/chats/#{plan.chat_id}?at=#{plan.message_number}"
+
+  defp plan_path(plan), do: ~p"/spaces/#{plan.space_id}/board/#{plan.issue.number}"
+
+  defp part(kind) when kind in [:questions, :plans], do: "decisions"
   defp part(:requests), do: "reviews"
   defp part(_), do: "mentions"
 
@@ -216,6 +246,19 @@ defmodule AgentboardWeb.InboxLive do
 
   defp notice(%{kind: "released", body: body}),
     do: gettext("%{name} made it Ready again, so it isn't yours any more", name: body["by"])
+
+  defp notice(%{kind: "free"}),
+    do: gettext("It doesn't wait for anything any more, so you have it now")
+
+  defp notice(%{kind: "dropped", body: body}),
+    do:
+      gettext("%{name} decided that nobody does it: %{reason}",
+        name: body["by"],
+        reason: body["reason"]
+      )
+
+  defp notice(%{kind: "plan_failed", body: body}),
+    do: gettext("There is no plan for it. %{reason}", reason: body["reason"])
 
   defp notice(%{kind: "expired"}),
     do: gettext("Your time ran out, so it's Ready again. What you wrote is still there.")

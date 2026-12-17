@@ -9,11 +9,13 @@ defmodule Agentboard.AccessTest do
   alias Agentboard.{
     Accounts,
     Chats,
+    Epics,
     Events,
     Issues,
     Jobs,
     Members,
     Permissions,
+    Plans,
     Questions,
     Runs,
     Spaces,
@@ -94,6 +96,47 @@ defmodule Agentboard.AccessTest do
     end
   end
 
+  # An epic of the space, and a plan for that issue, or again the same wrong id.
+  defp epic(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      _ ->
+        epic = %Issues.Epic{space_id: space.id, lead_id: space.lead_id, name: "Payments"}
+        Repo.insert!(epic).id
+    end
+  end
+
+  defp plan(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      id ->
+        Repo.update_all(Issues.Plan, set: [state: :withdrawn])
+
+        part = %{
+          "title" => "One",
+          "text" => "",
+          "kind" => "feature",
+          "priority" => "normal",
+          "checklist" => [],
+          "after" => [],
+          "member" => nil
+        }
+
+        Repo.insert!(%Issues.Plan{
+          space_id: space.id,
+          issue_id: id,
+          member_id: agent().id,
+          to_id: space.lead_id,
+          state: :open,
+          parts: [part, part]
+        }).id
+    end
+  end
+
   # A run in the space, or again the same wrong id.
   defp run(space) do
     case issue(space) do
@@ -140,6 +183,20 @@ defmodule Agentboard.AccessTest do
       {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
       {Chats, :seen, 3} => &Chats.seen(&1, chat(&2), 1),
       {Chats, :seen, 4} => &Chats.seen(&1, chat(&2), 1, [1]),
+      {Epics, :list, 2} => &Epics.list(&1, &2.id),
+      {Epics, :create, 3} => &Epics.create(&1, &2.id, %{name: "New"}),
+      {Epics, :change, 3} => &Epics.change(&1, epic(&2), %{name: "Newer"}),
+      {Epics, :finish, 2} => &Epics.finish(&1, epic(&2)),
+      {Epics, :reopen, 2} => &Epics.reopen(&1, epic(&2)),
+      {Plans, :get, 2} => &Plans.get(&1, plan(&2)),
+      {Plans, :in_chat, 2} => &Plans.in_chat(&1, chat(&2)),
+      {Plans, :agents, 2} => &Plans.agents(&1, &2.id),
+      {Plans, :ask, 3} => &Plans.ask(&1, issue(&2), &2.lead_id),
+      {Plans, :change, 4} => &Plans.change(&1, plan(&2), 1, {:member, 1, nil}),
+      {Plans, :approve, 3} => &Plans.approve(&1, plan(&2), 1),
+      {Plans, :decline, 3} => &Plans.decline(&1, plan(&2), 1),
+      {Plans, :decline, 4} => &Plans.decline(&1, plan(&2), 1, "No"),
+      {Plans, :again, 4} => &Plans.again(&1, plan(&2), 1, "Smaller"),
       {Events, :subscribe, 2} => &Events.subscribe(&1, &2.id),
       {Events, :since, 3} => &Events.since(&1, &2.id, 0),
       {Events, :recent, 2} => &Events.recent(&1, &2.id),
@@ -161,6 +218,10 @@ defmodule Agentboard.AccessTest do
       {Issues, :decide, 4} => &Issues.decide(&1, issue(&2), 1, :once_more),
       {Issues, :ask_someone, 3} => &Issues.ask_someone(&1, issue(&2), &2.lead_id),
       {Issues, :change_kind, 3} => &Issues.change_kind(&1, issue(&2), "data"),
+      {Issues, :edit, 4} => &Issues.edit(&1, issue(&2), 0, %{priority: "high"}),
+      {Issues, :tick, 4} => &Issues.tick(&1, issue(&2), "Nothing", true),
+      {Issues, :wait_for, 4} => &Issues.wait_for(&1, issue(&2), issue(&2), true),
+      {Issues, :drop, 3} => &Issues.drop(&1, issue(&2), "No"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
       {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
       {Questions, :people, 2} => &Questions.people(&1, question(&2)),
@@ -221,6 +282,7 @@ defmodule Agentboard.AccessTest do
     %{
       {Issues, :waiting, 1} => &Issues.waiting/1,
       {Issues, :notices, 1} => &Issues.notices/1,
+      {Plans, :waiting, 1} => &Plans.waiting/1,
       {Questions, :waiting, 1} => &Questions.waiting/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
@@ -240,10 +302,12 @@ defmodule Agentboard.AccessTest do
       for module <- [
             Accounts,
             Chats,
+            Epics,
             Events,
             Issues,
             Jobs,
             Members,
+            Plans,
             Questions,
             Runs,
             Spaces,
@@ -339,7 +403,17 @@ defmodule Agentboard.AccessTest do
           :ask_someone,
           :answer,
           :change_kind,
+          :edit,
+          :tick,
+          :wait_for,
+          :drop,
           :write,
+          :finish,
+          :reopen,
+          :ask,
+          :approve,
+          :decline,
+          :again,
           :save,
           :use_ready_made
         ],
@@ -366,7 +440,7 @@ defmodule Agentboard.AccessTest do
 
     for {{module, name, _}, call} <- in_space(),
         # Adding work is fine, changing the space is not.
-        {module, name} != {Issues, :create},
+        {module, name} not in [{Issues, :create}, {Epics, :create}, {Epics, :change}],
         name in [
           :join,
           :ask_to_join,
@@ -389,6 +463,11 @@ defmodule Agentboard.AccessTest do
           :decide,
           :ask_someone,
           :answer,
+          :drop,
+          :ask,
+          :approve,
+          :decline,
+          :again,
           :save,
           :use_ready_made
         ],
@@ -445,7 +524,8 @@ defmodule Agentboard.AccessTest do
   # What each function needs, for someone who is in the space. Those that aren't here are
   # for everyone in it.
   @needs %{
-    work: ~w(create_issue create_from_message claim give renew change_kind write answer)a,
+    work: ~w(create_issue create_from_message claim give renew change_kind write answer
+             edit tick wait_for drop finish reopen change_plan ask approve decline again)a,
     take_back: ~w(stop)a,
     post: ~w(post)a,
     review: ~w(decide ask_someone)a,
@@ -490,7 +570,12 @@ defmodule Agentboard.AccessTest do
       )
 
       for {{module, name, _}, call} <- in_space(), name != :leave do
-        name = if {module, name} == {Issues, :create}, do: :create_issue, else: name
+        name =
+          if {module, name} in [{Issues, :create}, {Epics, :create}],
+            do: :create_issue,
+            else: name
+
+        name = if module in [Epics, Plans] and name == :change, do: :change_plan, else: name
         # Only a person lets someone else answer.
         name = if {module, name} == {Questions, :give}, do: :answer, else: name
         needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
@@ -506,7 +591,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->

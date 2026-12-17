@@ -7,7 +7,7 @@ defmodule AgentboardWeb.Auth do
   use Gettext, backend: AgentboardWeb.Gettext
   import Phoenix.Controller
   import Plug.Conn
-  alias Agentboard.{Accounts, Chats, Events, Issues, Questions, Runs, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Issues, Plans, Questions, Runs, Spaces}
   alias Phoenix.LiveView
 
   @doc "Puts the scope of the logged-in member in `current_scope`, or `nil`."
@@ -65,7 +65,7 @@ defmodule AgentboardWeb.Auth do
 
     * `spaces` - those the member is in, with how much is new in each
     * `unread` - the same for each chat, by its id
-    * `inbox` - what needs the member, as lists: `questions` of agents, `requests` to join,
+    * `inbox` - what needs the member, as lists: `questions` and `plans` of agents, `requests` to join,
       `reviews` of issues, `notices` about issues and `mentions`
     * `running` - how many agents are running
 
@@ -118,6 +118,7 @@ defmodule AgentboardWeb.Auth do
       running: Runs.running(scope),
       inbox: %{
         questions: Questions.waiting(scope),
+        plans: Plans.waiting(scope),
         requests: Spaces.requests(scope),
         reviews: Issues.waiting(scope),
         notices: Issues.notices(scope),

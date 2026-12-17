@@ -48,6 +48,8 @@ defmodule AgentboardWeb.Router do
       live "/spaces/:id/board/new", BoardLive, :new
       live "/spaces/:id/board/:number", BoardLive, :board
       live "/spaces/:id/issues/:number", BoardLive, :page
+      live "/spaces/:id/epics/new", EpicLive, :new
+      live "/spaces/:id/epics/:epic", EpicLive, :change
       live "/spaces/:id/workflow", WorkflowLive, :workflow
       live "/spaces/:id/workflow/stage", WorkflowLive, :stage
       live "/spaces/:id/workflow/automation", WorkflowLive, :automation
