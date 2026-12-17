@@ -29,6 +29,13 @@ defmodule Agentboard.ReviewTest do
     {issue, id}
   end
 
+  # Someone else who builds, while the first one waits for what it handed in.
+  defp another_builder(c) do
+    bob = agent(name: "bob", model: "a/model")
+    {:ok, _} = Spaces.bring_in(c.sam, c.space.id, bob.id)
+    bob
+  end
+
   defp now(c, number \\ 1) do
     {:ok, found} = Issues.get(c.sam, c.space.id, number)
     found
@@ -120,6 +127,8 @@ defmodule Agentboard.ReviewTest do
       build(c.space, "a")
       assert {%{kind: :merge} = first, scope} = next(c.space)
       issue(c.space)
+      # Ada waits until hers is merged.
+      another_builder(c)
       build(c.space, "b")
       refute next(c.space)
       {:ok, _} = Desk.done(scope, {:merged, String.duplicate("d", 40)})
@@ -412,6 +421,7 @@ defmodule Agentboard.ReviewTest do
 
     # The same when the owner decides it only now.
     issue(c.space)
+    another_builder(c)
     build(c.space, "b")
     {%{kind: :review}, scope} = next(c.space)
     {:ok, _} = Desk.reviewed(scope, {:passed, "Fine"})

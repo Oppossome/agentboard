@@ -9,22 +9,14 @@ defmodule Agentboard.Install do
   alias Agentboard.Repo
 
   @doc """
-  Makes the owner's account, or a new link if the owner forgot their password.
-  Returns the token for the link.
+  A new link for the owner, who forgot their password. Returns its token, or
+  `{:error, :no_owner}`: then the server prints a link to become the owner when it starts.
   """
-  def owner(name) do
+  def owner_link do
     Log.write(nil, fn ->
       case Repo.get_by(Member, owner: true) do
-        nil ->
-          new = Member.changeset(%Member{kind: :person, owner: true}, %{name: name})
-
-          with {:ok, owner} <- Repo.insert(new),
-               do: {:ok, Link.insert!(owner), {nil, "owner.added", %{"member" => owner.name}}}
-
-        owner ->
-          if owner.name == Member.normalize(name),
-            do: {:ok, Link.insert!(owner), {nil, "link.made", %{"member" => owner.name}}},
-            else: {:error, {:owner_is, owner.name}}
+        nil -> {:error, :no_owner}
+        owner -> {:ok, Link.insert!(owner), {nil, "link.made", %{"member" => owner.name}}}
       end
     end)
   end

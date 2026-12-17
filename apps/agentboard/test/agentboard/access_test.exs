@@ -33,6 +33,11 @@ defmodule Agentboard.AccessTest do
     {Accounts, :use_link, 2},
     {Accounts, :session_days, 0},
     {Accounts, :link_days, 0},
+    # Only while nobody owns agentboard, with the token from the console. See accounts_test.exs.
+    {Accounts, :owner?, 0},
+    {Accounts, :setup_token, 0},
+    {Accounts, :setup_token?, 1},
+    {Accounts, :become_owner, 3},
     {Chats, :longest, 0},
     {Issues, :claim_days, 0},
     {Issues, :title_length, 0},

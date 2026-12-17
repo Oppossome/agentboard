@@ -1,10 +1,12 @@
 defmodule Mix.Tasks.Agentboard.Owner do
-  @shortdoc "Makes the owner's account, or a new link for it"
+  @shortdoc "A new link for the owner, who forgot their password"
   @moduledoc """
-  Makes the account of the organisation's owner and prints a link to choose a
-  password. Run it again with the same name if the owner forgets it.
+  Prints a link with which the owner chooses a new password.
 
-      $ mix agentboard.owner sam
+      $ mix agentboard.owner
+
+  The owner's account isn't made here. While there is none, the server prints a link to
+  become the owner when it starts.
   """
   use Boundary, classify_to: AgentboardWeb
   use Mix.Task
@@ -13,11 +15,11 @@ defmodule Mix.Tasks.Agentboard.Owner do
   @requirements ["app.start"]
 
   @impl true
-  def run([name]) do
+  def run(_args) do
     # Otherwise the link disappears between the queries.
     Logger.configure(level: :warning)
 
-    case Agentboard.Install.owner(name) do
+    case Agentboard.Install.owner_link() do
       {:ok, token} ->
         Mix.shell().info("""
 
@@ -26,13 +28,10 @@ defmodule Mix.Tasks.Agentboard.Owner do
             #{url(~p"/link/#{token}")}
         """)
 
-      {:error, {:owner_is, owner}} ->
-        Mix.raise("The owner is #{owner}. Use that name to get a new link.")
-
-      {:error, %Ecto.Changeset{errors: errors}} ->
-        Mix.raise("The name " <> Enum.map_join(errors, ", ", fn {_, {text, _}} -> text end))
+      {:error, :no_owner} ->
+        Mix.raise(
+          "There is no owner yet. Start the server: it prints a link to become the owner."
+        )
     end
   end
-
-  def run(_), do: Mix.raise("Give the owner's name: mix agentboard.owner sam")
 end

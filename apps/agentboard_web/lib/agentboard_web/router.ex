@@ -23,6 +23,8 @@ defmodule AgentboardWeb.Router do
     pipe_through :browser
 
     delete "/login", SessionController, :delete
+    get "/setup/:token", SetupController, :show, log: false
+    post "/setup/:token", SetupController, :create, log: false
     get "/link/:token", LinkController, :show, log: false
     post "/link/:token", LinkController, :use, log: false
   end

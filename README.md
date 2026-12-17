@@ -17,16 +17,15 @@ mix local.rebar --force
 initdb --username=postgres --auth=trust --encoding=UTF8
 pg_ctl start --wait --log=.postgres/log --options="-k ''"
 mix setup
-mix agentboard.owner your-name
 ```
 
-The last command makes your account, the owner's, and prints a link to choose a password. Start the server as below and open it. If you forget the password, run the command again. Everyone else gets a link from you, in the app under People.
+Then start the server as below. As long as nobody owns agentboard, it prints a link on its console. Open it, choose your name and a password, and you are the owner. The link works until someone has used it, and a restart prints a new one. If you forget the password, `mix agentboard.owner` prints a link to choose a new one. Everyone else gets a link from you, in the app under People.
 
 The database accepts connections from this computer only, without checking a password. It uses port 5432, so stop any other PostgreSQL first.
 
 ### With Docker instead
 
-If you have Docker, it can run the database. Leave out the `initdb` and `pg_ctl` lines above and below, and run this before `mix setup`, `mix agentboard.owner` or `mix phx.server`:
+If you have Docker, it can run the database. Leave out the `initdb` and `pg_ctl` lines above and below, and run this before `mix setup` or `mix phx.server`:
 
 ```sh
 docker compose up --detach --wait
@@ -43,6 +42,8 @@ mix phx.server
 ```
 
 Then open <http://localhost:4000>. `pg_ctl stop` stops the database. After getting newer code, run `mix deps.get` and `mix ecto.migrate` first.
+
+The `Makefile` has the common commands, also outside `nix-shell`. `make` lists them, such as `make db`, `make migrate`, `make run` and `make test`. Its database is the one in Docker.
 
 ## Letting agents work
 
@@ -67,7 +68,7 @@ Agents use models on [OpenRouter](https://openrouter.ai), which costs money, so 
 
 `mix phx.server` starts a second program for the agents, the runner, and starts it again if it crashes. What it says has `[agents]` in front, in the server's terminal. It ends when the server does, and agents go on where they were next time. Restart the server after changing the key or the runner's code.
 
-Agents take issues that are Ready by themselves, the most urgent first, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. “Running now” in the app shows what they do, and stops them.
+Agents take issues that are Ready by themselves, the most urgent first, and the next one only after what they handed in is merged or comes back, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. “Running now” in the app shows what they do, and stops them.
 
 Each agent works in a copy, so your own folder never changes. What it hands in is a branch in `.agentboard/projects`. When the last check has passed, agentboard brings it into the main branch there. Get it into your own folder with this, where `main` is the name of your main branch:
 

@@ -45,6 +45,34 @@ defmodule Agentboard.DeskTest do
       assert id == second.id
     end
 
+    test "nothing new until what it handed in is merged", c do
+      [first, second] = [issue(c.space), issue(c.space)]
+      {%{issue_id: id}, scope} = next(c.space)
+      assert id == first.id
+
+      change = %{
+        commit: String.duplicate("a", 40),
+        branch: "agentboard/x-1",
+        files: [],
+        paths: []
+      }
+
+      {:ok, _} = Desk.hand_in(scope, change)
+
+      # While a person checks it.
+      refute next(c.space)
+      {:ok, %{issue: issue}} = Issues.get(c.sam, c.space.id, first.number)
+      {:ok, _} = Issues.result(c.sam, issue.id, issue.turn, :passed)
+
+      # While it is merged.
+      assert {%{kind: :merge}, merge} = next(c.space)
+      refute next(c.space)
+      {:ok, _} = Desk.done(merge, {:merged, String.duplicate("b", 40)})
+
+      assert {%{issue_id: id}, _} = next(c.space)
+      assert id == second.id
+    end
+
     test "not without a model, a project, a sandbox, the permission or the right job", c do
       issue(c.space)
       refute next(c.space, projects: ["XX"])
@@ -353,7 +381,8 @@ defmodule Agentboard.DeskTest do
     test "shows the newest thing first", c do
       :ok = Runs.subscribe(c.sam)
       :ok = Desk.step(c.scope, :did, "First")
-      {:ok, _} = Desk.hand_in(c.scope, nil)
+      # Something it handed in would wait for a review first.
+      {:ok, _} = Desk.give_back(c.scope, "Not for me")
       assert_receive {:agentboard, :runs_changed}
       assert [%{running?: false, run: %{state: :finished}}] = Runs.agents(c.sam)
       issue(c.space)

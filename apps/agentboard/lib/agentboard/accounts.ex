@@ -2,8 +2,9 @@ defmodule Agentboard.Accounts do
   @moduledoc """
   Logging in, passwords, and the links to choose one.
 
-  Nobody can sign up. The owner's account is made on the server's command line,
-  and everyone else gets a link from the owner. Agents never have a password.
+  Nobody can sign up. While there is no owner, the server prints a link on its console
+  with which someone becomes the owner. Everyone else gets a link from the owner. Agents
+  never have a password.
   """
   import Ecto.Changeset
   import Ecto.Query
@@ -71,6 +72,57 @@ defmodule Agentboard.Accounts do
     {token, hash} = Token.new()
     Repo.insert!(%Session{member_id: member.id, token_hash: hash})
     token
+  end
+
+  ## Becoming the owner
+
+  @doc "Whether there is an owner, so whether agentboard is set up."
+  def owner?, do: Repo.exists?(from m in Member, where: m.owner)
+
+  @doc """
+  While there is no owner, the token for the page on which someone becomes it. Only who
+  runs the server sees it, on the console. It stays the same until the program restarts,
+  and it's `nil` once there is an owner.
+  """
+  def setup_token do
+    cond do
+      owner?() -> nil
+      token = :persistent_term.get(__MODULE__.Setup, nil) -> token
+      true -> :persistent_term.put(__MODULE__.Setup, elem(Token.new(), 0)) && setup_token()
+    end
+  end
+
+  @doc "Whether a token opens the page on which someone becomes the owner."
+  def setup_token?(token) when is_binary(token) do
+    with mine when is_binary(mine) <- setup_token(),
+         true <- byte_size(mine) == byte_size(token) do
+      :crypto.hash_equals(mine, token)
+    end
+  end
+
+  def setup_token?(_), do: false
+
+  @doc """
+  Makes the owner's account with this name and password, and starts a session. Only with
+  the token from `setup_token/0`, and only while there is no owner. Returns the token of
+  the session, `{:error, :not_found}`, or a changeset with what's wrong.
+  """
+  def become_owner(token, name, password) do
+    with true <- setup_token?(token) || {:error, :not_found},
+         {:ok, hash} <- hash_new(password) do
+      Log.write(nil, fn ->
+        new =
+          %Member{kind: :person, owner: true}
+          |> Member.changeset(%{name: name})
+          |> put_change(:password_hash, hash)
+
+        # Someone else may have been quicker.
+        with :ok <- if(owner?(), do: {:error, :not_found}, else: :ok),
+             {:ok, owner} <- Repo.insert(new),
+             do:
+               {:ok, insert_session(owner), {owner.id, "owner.added", %{"member" => owner.name}}}
+      end)
+    end
   end
 
   @doc "Who a session belongs to, or `nil` if it ended."

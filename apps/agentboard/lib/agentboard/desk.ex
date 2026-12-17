@@ -397,9 +397,12 @@ defmodule Agentboard.Desk do
   # An agent with nothing to do takes the most urgent issue that it never had before, and the
   # oldest of those. One that it gave back, or that was taken from it, is for someone else. While someone checks what it
   # did, it has nothing to do.
+  # One piece of work at a time: until what it handed in is merged or comes back, it takes
+  # nothing new. It still checks the work of others, or two that check each other would
+  # wait for ever.
   defp take(agent, opts) do
     spaces =
-      if its_turn(agent) == [],
+      if its_turn(agent) == [] and not handed_in?(agent),
         do:
           Repo.all(
             from s in Policy.own_spaces(agent),
@@ -426,6 +429,14 @@ defmodule Agentboard.Desk do
         _ -> nil
       end
     end)
+  end
+
+  defp handed_in?(agent) do
+    Repo.exists?(
+      from [issue: i] in Moves.query(),
+        join: c in assoc(i, :claim),
+        where: c.member_id == ^agent.id and not is_nil(i.waiting) and is_nil(i.finished_at)
+    )
   end
 
   defp for_it?(agent, space) do

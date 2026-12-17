@@ -23,6 +23,11 @@ defmodule AgentboardWeb.SessionHTML do
         />
         <.button id="login-button" variant="primary">{gettext("Log in")}</.button>
       </.form>
+      <p :if={!@owner?} id="no-owner" class="box">
+        {gettext(
+          "agentboard has no owner yet. When the server started, it printed a link on its console with which you become the owner."
+        )}
+      </p>
       <p class="m">
         {gettext("No account, or forgot your password? Ask the owner of agentboard for a link.")}
       </p>

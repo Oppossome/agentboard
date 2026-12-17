@@ -24,7 +24,8 @@ defmodule AgentboardWeb.SessionController do
     |> assign(:page_title, gettext("Log in"))
     |> render(:new,
       form: Phoenix.Component.to_form(%{"name" => name}, as: :login),
-      problem: problem
+      problem: problem,
+      owner?: Accounts.owner?()
     )
   end
 end

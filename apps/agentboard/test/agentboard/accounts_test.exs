@@ -170,11 +170,41 @@ defmodule Agentboard.AccountsTest do
     assert %{owner: false, kind: :person} = member
   end
 
-  test "there is one owner, made on the command line" do
-    assert {:ok, first} = Install.owner("sam")
-    assert {:ok, again} = Install.owner("sam")
-    refute Accounts.name_for_link(first)
-    assert "sam" = Accounts.name_for_link(again)
-    assert {:error, {:owner_is, "sam"}} = Install.owner("eve")
+  describe "becoming the owner" do
+    test "takes the token from the console, once" do
+      token = Accounts.setup_token()
+      assert token == Accounts.setup_token()
+      refute Accounts.setup_token?("nonsense")
+      refute Accounts.setup_token?(nil)
+      assert {:error, :not_found} = Accounts.become_owner("nonsense", "sam", @new)
+      assert {:error, %Ecto.Changeset{}} = Accounts.become_owner(token, "sam", "short")
+      assert {:error, %Ecto.Changeset{}} = Accounts.become_owner(token, "Not a name!", @new)
+      refute Accounts.owner?()
+
+      assert {:ok, session} = Accounts.become_owner(token, "Sam", @new)
+
+      assert %{member: %{name: "sam", owner: true, kind: :person}} =
+               Accounts.scope_for_session(session)
+
+      assert {:ok, _} = Accounts.log_in("sam", @new, @ip)
+      # Nobody else.
+      refute Accounts.setup_token()
+      refute Accounts.setup_token?(token)
+      assert {:error, :not_found} = Accounts.become_owner(token, "eve", @new)
+    end
+
+    test "not where there is an owner already" do
+      owner()
+      refute Accounts.setup_token()
+    end
+
+    test "the owner can get a new link on the command line" do
+      assert {:error, :no_owner} = Install.owner_link()
+      owner(name: "sam")
+      assert {:ok, first} = Install.owner_link()
+      assert {:ok, again} = Install.owner_link()
+      refute Accounts.name_for_link(first)
+      assert "sam" = Accounts.name_for_link(again)
+    end
   end
 end
