@@ -8,7 +8,7 @@ defmodule AgentboardRunner do
     * `Tools` are the things it can ask for
     * `Sandbox` is the only place where files of a project are touched and commands run
     * `Project` has the projects, and a copy of one for each issue
-    * `OpenRouter` is the only one that talks to the network, with the only `Key`
+    * `OpenRouter` talks to the model provider, and commands in the sandbox can use the network
 
   What an agent may do is never decided here. `Agentboard.Desk` is asked each time.
   """

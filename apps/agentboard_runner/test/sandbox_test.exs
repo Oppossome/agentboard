@@ -74,25 +74,26 @@ defmodule AgentboardRunner.SandboxTest do
     assert {:ok, 0, "0\n"} = sh(c, "ls -A /tmp ~ | grep -c x || true")
   end
 
-  test "it has no network, not even this computer", c do
+  test "it shares the network namespace", c do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
     {:ok, port} = :inet.port(listener)
-    # It works from here.
-    assert {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [])
-    :gen_tcp.close(socket)
-    {:ok, _} = :gen_tcp.accept(listener)
 
     script = """
-    for {address, port} <- [{{127, 0, 0, 1}, #{port}}, {{127, 0, 0, 1}, 5432}, {{1, 1, 1, 1}, 443}],
-        do: IO.inspect(elem(:gen_tcp.connect(address, port, [], 2000), 0))
-    IO.inspect(elem(:gen_tcp.connect(~c"openrouter.ai", 443, [], 2000), 0))
+    IO.inspect(elem(:gen_tcp.connect({127, 0, 0, 1}, #{port}, [], 2000), 0))
     """
 
     assert {:ok, 0, output} = Sandbox.run(c.box, c.work, ["elixir", "-e", script])
-    assert String.split(output, "\n", trim: true) == List.duplicate(":error", 4)
-    assert {:error, :timeout} = :gen_tcp.accept(listener, 100)
-    assert {:ok, 0, devices} = sh(c, "cat /proc/net/dev")
-    assert [_] = Regex.scan(~r/^\s*\w+:/m, devices)
+    assert String.trim(output) == ":ok"
+    assert {:ok, socket} = :gen_tcp.accept(listener)
+    :gen_tcp.close(socket)
+  end
+
+  test "it has a system CA certificate bundle", c do
+    assert {:ok, 0, cert} = sh(c, "cat \"$SSL_CERT_FILE\"")
+    assert cert =~ "BEGIN CERTIFICATE"
+    assert {:ok, 0, "2\n"} = sh(c, "ls -1 /etc/ssl/certs | wc -l")
+    assert {:ok, 0, resolv} = sh(c, "cat /etc/resolv.conf")
+    assert resolv =~ "nameserver "
   end
 
   test "it sees no other program, and can't make a sandbox of its own", c do

@@ -4,7 +4,7 @@ defmodule AgentboardRunner.Sandbox do
 
     * one folder that it can change, `/work`
     * the programs of this system, read-only, and nothing else of its files
-    * no network, not even this computer itself
+    * the network namespace of this computer
     * no other program, and none of our environment, where a key could be
     * an empty home and an empty `/tmp`, that are gone afterwards
 
@@ -14,7 +14,7 @@ defmodule AgentboardRunner.Sandbox do
   Everything that ran is gone once the program ends, its time is up, or the process that
   called `run/4` ends for any reason.
   """
-  defstruct [:home, :sh, :before, :path, :read]
+  defstruct [:home, :sh, :before, :path, :read, :cert]
 
   @type t :: %__MODULE__{}
 
@@ -43,12 +43,14 @@ defmodule AgentboardRunner.Sandbox do
       File.mkdir_p!(Path.join(home, "tmp"))
       File.chmod!(home, 0o700)
       names!(home)
+      cert = cert!(home)
 
       box = %__MODULE__{
         home: home,
         sh: sh,
         read: read,
         path: path(read),
+        cert: cert,
         # Bubblewrap stays as the first process inside and keeps the environment it was
         # started with, where anything inside can read it. So it gets none.
         before: limits(opts[:memory] || "4G") ++ [env, "-i", bwrap]
@@ -78,6 +80,28 @@ defmodule AgentboardRunner.Sandbox do
     )
 
     File.write!(Path.join(home, "group"), "agent:x:#{gid}:\n")
+  end
+
+  defp cert!(home) do
+    candidates =
+      [
+        System.get_env("SSL_CERT_FILE"),
+        System.get_env("NIX_SSL_CERT_FILE"),
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/ssl/certs/ca-bundle.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt"
+      ] ++ Path.wildcard("/nix/store/*/etc/ssl/certs/ca-bundle.crt")
+
+    case Enum.find(candidates, &(&1 && File.regular?(&1))) do
+      nil ->
+        nil
+
+      source ->
+        cert = Path.join(home, "ca-certificates.crt")
+        File.cp!(source, cert)
+        File.chmod!(cert, 0o644)
+        cert
+    end
   end
 
   # Where programs are, without links that lead out of the sandbox.
@@ -165,17 +189,44 @@ defmodule AgentboardRunner.Sandbox do
 
   defp inside(box, dir, env) do
     env =
-      [{"PATH", box.path}, {"HOME", "/home/agent"}, {"TMPDIR", "/tmp"}, {"LANG", "C.UTF-8"}] ++
+      [
+        {"PATH", box.path},
+        {"HOME", "/home/agent"},
+        {"TMPDIR", "/tmp"},
+        {"LANG", "C.UTF-8"},
+        {"SSL_CERT_DIR", "/etc/ssl/certs"}
+      ] ++
+        if(box.cert,
+          do: [{"SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt"}],
+          else: []
+        ) ++
         env
 
     Enum.concat([
-      # Its own list of processes, users, network and everything else there is.
-      ~w(--unshare-all --unshare-user --disable-userns --die-with-parent --new-session),
+      # Its own list of processes, users and everything except the network namespace.
+      ~w(--unshare-all --share-net --unshare-user --disable-userns --die-with-parent --new-session),
       ~w(--cap-drop ALL --clearenv --hostname sandbox),
       Enum.flat_map(@system, &["--ro-bind-try", &1, &1]),
       Enum.flat_map(box.read, &["--ro-bind", &1, &1]),
       ["--ro-bind", Path.join(box.home, "passwd"), "/etc/passwd"],
       ["--ro-bind", Path.join(box.home, "group"), "/etc/group"],
+      if(File.regular?("/etc/resolv.conf"),
+        do: ["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"],
+        else: []
+      ),
+      if(box.cert,
+        do: [
+          "--dir",
+          "/etc/ssl/certs",
+          "--ro-bind",
+          box.cert,
+          "/etc/ssl/certs/ca-certificates.crt",
+          "--ro-bind",
+          box.cert,
+          "/etc/ssl/certs/ca-bundle.crt"
+        ],
+        else: []
+      ),
       ~w(--proc /proc --dev /dev --tmpfs /tmp --dir /home/agent),
       ["--bind", dir, "/work", "--chdir", "/work"],
       Enum.flat_map(env, fn {name, value} -> ["--setenv", name, value] end)
@@ -233,7 +284,6 @@ defmodule AgentboardRunner.Sandbox do
     cat "$1" 2>/dev/null && echo "can read a file outside"
     (echo x > "$2/x") 2>/dev/null && echo "can write outside"
     cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep AGENTBOARD_ && echo "can read our environment"
-    [ "$(grep -c : /proc/net/dev)" = 1 ] || echo "can reach a network"
     :
     """
 

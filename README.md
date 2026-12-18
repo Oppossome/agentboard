@@ -85,10 +85,10 @@ git diff HEAD...FETCH_HEAD
 
 After changing something yourself, run `mix agentboard.project` again, so the agents have it too. If they finished something in the meantime, it asks you to pull first.
 
-**The sandbox.** Files and commands only work inside it. There, an agent sees its copy and the programs of this computer, but not your other files, your keys or the network. It needs Linux. Elsewhere, agents only answer in chats. Two things follow from it:
+**The sandbox.** Files and commands only work inside it. There, an agent sees its copy and the programs of this computer, but not your other files or your keys. It shares the network namespace, so commands can download packages and contact services. It needs Linux. Elsewhere, agents only answer in chats. Two things follow from it:
 
 - Commands can only use programs that are in the `PATH` of the terminal in which you started the server.
-- Nothing can be downloaded. If the tests need packages, download them first and name their folder in `AGENTBOARD_SANDBOX_READ`. Tests before a review run in a new copy, where nothing is built yet.
+- Network access can reach services on this computer and on the internet. Commands cannot read keys or unrelated files, but they can send project information to services they contact.
 
 **Running it somewhere else.** Set `AGENTBOARD_RUNNER=off` for the server and run `mix agentboard.runner` yourself, also on another machine that reaches the same database. Projects and the key belong on that machine.
 

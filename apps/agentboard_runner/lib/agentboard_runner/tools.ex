@@ -124,7 +124,7 @@ defmodule AgentboardRunner.Tools do
          {"new", "string", "What to put there"}
        ], []},
       {"run",
-       "Runs a command at the top of the project and returns what it prints. There is no network.",
+       "Runs a command at the top of the project and returns what it prints. It can use the network.",
        [{"command", "string", "Such as: mix test test/a_test.exs"}], []},
       {"write_message", "Writes about the issue, for the people and agents who follow it.",
        [{"text", "string", "Short and plain"}], []},
