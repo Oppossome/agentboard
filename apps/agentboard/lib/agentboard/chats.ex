@@ -9,7 +9,8 @@ defmodule Agentboard.Chats do
   A reply is a message whose body also holds `reply_to`, the number of the message
   it answers. Replies to a reply go to the same top message, so a thread is one
   level deep. `recent/3` and `since/3` give the top messages, each with its count
-  of replies, and `thread/3` gives the replies of one thread.
+  of replies, `thread/3` gives the replies of one thread, and `threads/3` those of
+  several.
 
   How far someone has read is their own business. It isn't an event, because the
   log would show everyone who reads what.
@@ -154,6 +155,25 @@ defmodule Agentboard.Chats do
   end
 
   @doc """
+  The replies in a chat after a number, oldest first, and whether there are more
+  after those. Each says in `reply_to` which top message it answers. For a page
+  that keeps the threads beside it, and the counts under their messages, up to date.
+  """
+  def replies_since(scope, chat_id, number) do
+    with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id) do
+      page =
+        Repo.all(
+          from e in replies(chat),
+            where: e.number > ^number,
+            order_by: e.number,
+            limit: @most
+        )
+
+      {:ok, page, length(page) == @most}
+    end
+  end
+
+  @doc """
   A thread: `{:ok, %{top: top, replies: replies}}`, with the top message and its
   replies, oldest first. The number may be that of a reply, and gives its thread.
   The top message says how many replies it has, as in `recent/3`. A message that
@@ -161,12 +181,81 @@ defmodule Agentboard.Chats do
   someone who can read the chat.
   """
   def thread(scope, chat_id, number) do
-    with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id),
-         {:ok, top} <- top_message(chat, number) do
-      replies = answers_to(chat, top.number) |> order_by([e], e.number) |> Repo.all()
-      last = if(replies == [], do: nil, else: Enum.max_by(replies, & &1.at).at)
-      {:ok, %{top: %{top | replies: length(replies), last_reply_at: last}, replies: replies}}
+    with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id) do
+      case chat |> build_threads([number]) |> Map.values() do
+        [thread] -> {:ok, thread}
+        [] -> {:error, :not_found}
+      end
     end
+  end
+
+  @doc """
+  The threads that these messages are in: `{:ok, map}`, where each thread is under
+  the number of its top message, as `%{top: top, replies: replies}`. Each number
+  may be that of a top message or of a reply, and gives its thread, as in
+  `thread/3`. Numbers that aren't messages of this chat are left out. Only for
+  someone who can read the chat.
+  """
+  def threads(scope, chat_id, numbers) when is_list(numbers) do
+    with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id) do
+      {:ok, build_threads(chat, numbers)}
+    end
+  end
+
+  # The threads that any of these numbers are in, by the number of their top message.
+  defp build_threads(chat, numbers) do
+    numbers = for number <- numbers, is_integer(number), uniq: true, do: number
+
+    found = messages_at(chat, numbers)
+
+    top_numbers =
+      found |> Map.values() |> Enum.map(&top_of/1) |> Enum.uniq()
+
+    missing = Enum.reject(top_numbers, &Map.has_key?(found, &1))
+
+    messages =
+      if missing == [] do
+        found
+      else
+        Map.merge(found, messages_at(chat, missing))
+      end
+
+    top_numbers = Enum.filter(top_numbers, &Map.has_key?(messages, &1))
+    replies = replies_to(chat, top_numbers) |> Enum.group_by(&top_of/1)
+
+    for number <- top_numbers, into: %{} do
+      replies = Map.get(replies, number, [])
+      last = if(replies == [], do: nil, else: Enum.max_by(replies, & &1.at).at)
+      top = %{Map.fetch!(messages, number) | replies: length(replies), last_reply_at: last}
+      {number, %{top: top, replies: replies}}
+    end
+  end
+
+  # These messages of the chat, by number.
+  defp messages_at(_chat, []), do: %{}
+
+  defp messages_at(chat, numbers) do
+    posted(chat) |> where([e], e.number in ^numbers) |> Repo.all() |> Map.new(&{&1.number, &1})
+  end
+
+  # The top message of the thread that a reply is in, or the message itself.
+  defp top_of(message) do
+    case message.body do
+      %{"reply_to" => top} -> top
+      _ -> message.number
+    end
+  end
+
+  # The replies to any of these top messages, oldest first.
+  defp replies_to(_chat, []), do: []
+
+  defp replies_to(chat, numbers) do
+    numbers = Enum.map(numbers, &Integer.to_string/1)
+
+    posted(chat)
+    |> where([e], fragment("?->>'reply_to'", e.body) in ^numbers)
+    |> order_by([e], e.number)
+    |> Repo.all()
   end
 
   # How many replies each of these top messages has, and when the last one came.
@@ -451,8 +540,8 @@ defmodule Agentboard.Chats do
   defp messages(chat),
     do: posted(chat) |> where([e], is_nil(fragment("?->>'reply_to'", e.body)))
 
-  # The replies to the top message with this number.
-  defp answers_to(chat, number) do
-    where(posted(chat), [e], fragment("?->>'reply_to'", e.body) == ^Integer.to_string(number))
-  end
+  # The replies in a chat: the messages that answer another. Messages from before
+  # threads have no `reply_to`, and are top messages.
+  defp replies(chat),
+    do: posted(chat) |> where([e], not is_nil(fragment("?->>'reply_to'", e.body)))
 end

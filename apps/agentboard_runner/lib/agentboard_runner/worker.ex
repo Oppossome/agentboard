@@ -18,6 +18,11 @@ defmodule AgentboardRunner.Worker do
   # In bytes. After that, what older tools returned is left out.
   @long 300_000
   @keep 12
+  # Shared by both chat answers: the answer goes in the thread of the message that
+  # mentioned it.
+  @in_thread """
+  Someone mentioned you in a chat. Write the answer to the last message that mentions you, and nothing around it. It will be posted in that message's thread. In the messages, those with in_thread true are the thread, and the rest are the end of the chat before it. Keep it short and plain.\
+  """
 
   @doc """
   Does a run. `box` is `nil` without a sandbox, and then it can only answer, without
@@ -468,13 +473,13 @@ defmodule AgentboardRunner.Worker do
 
   defp answering(nil) do
     """
-    Someone mentioned you in a chat. Write the answer to the last message that mentions you, and nothing around it. Keep it short and plain. Right now you can only write: you can't look anything up, change files or promise work. If that's needed, say they can give you an issue on the board. Say so if you don't know something.\
+    #{@in_thread} Right now you can only write: you can't look anything up, change files or promise work. If that's needed, say they can give you an issue on the board. Say so if you don't know something.\
     """
   end
 
   defp answering(_copy) do
     """
-    Someone mentioned you in a chat. Write the answer to the last message that mentions you, and nothing around it. Keep it short and plain.
+    #{@in_thread}
 
     You can read the project with list_files, read_file and search. Do that when the question is about the code, and look before you say how something works. Name the files you mean. You can't change files, run commands or promise work. If that's needed, say they can give you an issue on the board. Say so if you don't know something, also after looking.\
     """

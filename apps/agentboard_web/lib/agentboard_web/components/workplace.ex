@@ -18,8 +18,8 @@ defmodule AgentboardWeb.Workplace do
     """
   end
 
-  # Two letters, or a letter and a number for coder-1 and coder-2.
-  defp initials(name) do
+  @doc "Two letters, or a letter and a number for coder-1 and coder-2."
+  def initials(name) do
     if name =~ ~r/\d$/,
       do: String.first(name) <> String.last(name),
       else: String.slice(name, 0, 2)
@@ -64,13 +64,18 @@ defmodule AgentboardWeb.Workplace do
       class="m"
       datetime={DateTime.to_iso8601(@at)}
       phx-hook=".LocalTime"
-      phx-update="ignore"
     >
       {Calendar.strftime(@at, "%Y-%m-%d %H:%M UTC")}
     </time>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".LocalTime">
       export default {
         mounted() {
+          this.show()
+        },
+        updated() {
+          this.show()
+        },
+        show() {
           const at = new Date(this.el.dateTime), today = at.toDateString() === new Date().toDateString()
           const time = {hour: "2-digit", minute: "2-digit"}
           this.el.textContent = today

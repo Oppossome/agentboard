@@ -12,6 +12,12 @@ defmodule AgentboardWeb.ChatLiveTest do
     Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
   end
 
+  defp reply(member, space, text, top) do
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(member), general(space).id, id, text, top)
+    Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+  end
+
   defp open(conn, member, space), do: conn |> log_in(member) |> live(~p"/spaces/#{space.id}")
 
   test "what someone says appears for everyone in the space, and nowhere else", %{conn: conn} do
@@ -33,6 +39,29 @@ defmodule AgentboardWeb.ChatLiveTest do
     refute has_element?(theirs, "[data-sent]")
     refute has_element?(theirs, "#chat-empty")
     assert has_element?(elsewhere, "#chat-empty")
+  end
+
+  test "the message box knows who may be mentioned here", %{conn: conn} do
+    lead = person()
+    [dana, coder] = [person(name: "dana"), agent(name: "coder-1")]
+    person(name: "mei")
+    space = space(lead, :private, [dana, coder])
+    {:ok, view, _} = open(conn, lead, space)
+
+    composer = view |> element("#composer") |> render()
+
+    [members] =
+      composer
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#composer")
+      |> LazyHTML.attribute("data-members")
+
+    assert Jason.decode!(members) == [
+             %{"name" => "dana", "kind" => "person", "initials" => "da"},
+             %{"name" => "coder-1", "kind" => "agent", "initials" => "c1"}
+           ]
+
+    assert has_element?(view, "#composer #mentions[role=listbox]")
   end
 
   test "a message whose news got lost comes along with the next one", %{conn: conn} do
@@ -210,6 +239,73 @@ defmodule AgentboardWeb.ChatLiveTest do
     assert has_element?(theirs, ".forme[data-mention]")
   end
 
+  test "a message shows as markdown, while the log keeps the plain text", %{conn: conn} do
+    [lead, dana] = [person(), person(name: "dana")]
+    space = space(lead, :open, [dana])
+    {:ok, view, _} = open(conn, lead, space)
+
+    text =
+      "**`mix format`** and *[link](https://example.com)* for @dana\n\n" <>
+        "- one\n- two\n\n" <>
+        "<script>alert(1)</script> [bad](javascript:alert(1)) ![pic](https://example.com/pic.png)"
+
+    id = Ecto.UUID.generate()
+    view |> element("#composer") |> render_hook("post", %{id: id, text: text})
+    fragment = view |> element("#messages > [data-sent='#{id}'] .said") |> render()
+
+    assert has_element?(view, ".said strong code", "mix format")
+
+    assert has_element?(
+             view,
+             ".said em a[href='https://example.com'][rel='noopener noreferrer']",
+             "link"
+           )
+
+    assert has_element?(view, ".said ul li", "one")
+    assert has_element?(view, ".said .at", "@dana")
+    assert fragment =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+    refute fragment =~ "<script"
+    refute fragment =~ "<img"
+    assert fragment =~ "[bad](javascript:alert(1))"
+    assert fragment =~ "![pic](https://example.com/pic.png)"
+
+    event = Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id))
+    assert event.body["text"] == text
+    assert event.body["mentions"] == ["dana"]
+  end
+
+  test "a reply is shown in its thread", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    top = say(lead, space, "The question")
+    answer = reply(lead, space, "The answer", top)
+    {:ok, view, _} = open(conn, lead, space)
+
+    assert view |> element("#replies-#{top}") |> render() =~ "1 reply"
+    refute has_element?(view, "#messages > #message-#{answer}")
+
+    view |> element("#replies-#{top}") |> render_click()
+    assert_patch(view, ~p"/spaces/#{space.id}/chats/#{general(space).id}?at=#{top}")
+    assert has_element?(view, "#thread #thread-message-#{top}.top", "The question")
+    assert has_element?(view, "#thread #thread-message-#{answer} .said", "The answer")
+  end
+
+  test "opening at a reply shows its thread's top, with the reply marked", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    top = say(lead, space, "The question")
+    for n <- 1..60, do: say(lead, space, "#{n}")
+    answer = reply(lead, space, "The answer", top)
+
+    path = ~p"/spaces/#{space.id}/chats/#{general(space).id}?at=#{answer}"
+    {:ok, view, _} = conn |> log_in(lead) |> live(path)
+
+    assert has_element?(view, "#message-#{top}.msg.here")
+    assert has_element?(view, "#thread-message-#{top}.top")
+    assert has_element?(view, "#thread-message-#{answer}.here .said", "The answer")
+    refute has_element?(view, "#thread-message-#{top}.here")
+  end
+
   test "opening at an old message shows it, with what was around it", %{conn: conn} do
     lead = person()
     space = space(lead)
@@ -232,8 +328,14 @@ defmodule AgentboardWeb.ChatLiveTest do
 
   test "someone who mentions an agent hears why it won't answer", %{conn: conn} do
     lead = person()
-    [awake, asleep] = [agent(name: "ada", model: "a/model"), agent(name: "bob")]
-    space = space(lead, :open, [awake, asleep])
+
+    [awake, other, asleep] = [
+      agent(name: "ada", model: "a/model"),
+      agent(name: "cara", model: "a/model"),
+      agent(name: "bob")
+    ]
+
+    space = space(lead, :open, [awake, other, asleep])
     {:ok, view, _} = open(conn, lead, space)
 
     post = fn text ->
@@ -242,20 +344,168 @@ defmodule AgentboardWeb.ChatLiveTest do
 
     post.("@bob hello")
     assert has_element?(view, ".flash", "No answer without a model yet: bob")
-    post.("@ada hello")
+    post.("@cara hello")
     assert has_element?(view, ".flash", "the program for them isn't ready")
 
     :ok = Agentboard.Desk.seen("r", [], false)
     {:ok, view, _} = open(build_conn(), lead, space)
 
-    view
-    |> element("#composer")
-    |> render_hook("post", %{id: Ecto.UUID.generate(), text: "@ada hi"})
+    id = Ecto.UUID.generate()
+    view |> element("#composer") |> render_hook("post", %{id: id, text: "@ada hi"})
+
+    number =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
 
     refute has_element?(view, ".flash.info")
 
     {_, scope} = Agentboard.Desk.next(runner: "r", projects: [], sandbox: false)
     :ok = Agentboard.Desk.answer(scope, "Hi @#{lead.name}")
-    assert has_element?(view, ".forme .said", "Hi")
+    assert view |> element("#replies-#{number}") |> render() =~ "1 reply"
+
+    view |> element("#replies-#{number}") |> render_click()
+    assert has_element?(view, "#thread-replies .msg.forme .said", "Hi")
+  end
+
+  test "a message's replies show beside the chat, under their count", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(member), chat.id, id, "first back", top)
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    {:ok, view, _} = open(conn, lead, space)
+    assert has_element?(view, "#replies-#{top}")
+    assert view |> element("#replies-#{top}") |> render() =~ "1 reply"
+    assert has_element?(view, "#replies-#{top} time")
+
+    view |> element("#reply-#{top}") |> render_click()
+    assert_patch(view, ~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+    assert has_element?(view, "#thread #thread-message-#{top}")
+    assert has_element?(view, "#thread-message-#{reply} .said", "first back")
+    assert has_element?(view, "#thread-composer")
+
+    view |> element("#close-thread") |> render_click()
+    refute has_element?(view, "#thread")
+  end
+
+  test "new replies come into the open thread and into the count", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+
+    {:ok, view, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
+    assert has_element?(view, "#thread-message-#{top}")
+
+    view
+    |> element("#thread-composer")
+    |> render_hook("post", %{id: Ecto.UUID.generate(), text: "mine", reply_to: top})
+
+    assert has_element?(view, "#thread-replies .said", "mine")
+    assert view |> element("#replies-#{top}") |> render() =~ "1 reply"
+
+    {:ok, _} = Chats.post(scope(member), chat.id, Ecto.UUID.generate(), "theirs", top)
+    assert has_element?(view, "#thread-replies .said", "theirs")
+    assert view |> element("#replies-#{top}") |> render() =~ "2 replies"
+
+    # The time under the count moves with the last reply, so a patch has to reach it.
+    last =
+      Repo.one!(
+        from(e in Event,
+          where: fragment("?->>'reply_to'", e.body) == ^Integer.to_string(top),
+          order_by: [desc: e.number],
+          limit: 1,
+          select: e.at
+        )
+      )
+
+    assert has_element?(view, ~s(#last-reply-#{top}[datetime="#{DateTime.to_iso8601(last)}"]))
+    refute has_element?(view, "#last-reply-#{top}[phx-update]")
+  end
+
+  test "a lost reply comes along with the next top message, into the open thread", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+
+    {:ok, view, _} =
+      conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
+    event = Repo.get_by!(Event, space_id: space.id, number: top)
+    lost = top + 1
+
+    body =
+      Map.merge(event.body, %{
+        "id" => Ecto.UUID.generate(),
+        "text" => "Lost back",
+        "reply_to" => top
+      })
+
+    Repo.insert!(%{event | number: lost, body: body, __meta__: %Event{}.__meta__})
+    Repo.update_all(from(l in "event_logs", where: not is_nil(l.space_id)), inc: [last_number: 1])
+    refute has_element?(view, "#thread-message-#{lost}")
+
+    next = say(lead, space, "Next")
+    assert has_element?(view, "#message-#{top} + #message-#{next}")
+    assert has_element?(view, "#thread-message-#{lost} .said", "Lost back")
+    assert view |> element("#replies-#{top}") |> render() =~ "1 reply"
+  end
+
+  test "a mention in a reply opens its thread, and is seen once on the screen", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(lead), chat.id, id, "@#{member.name} in the thread", top)
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    assert Enum.any?(Chats.mentions(scope(member)), &(&1.message.number == reply))
+
+    {:ok, view, _} =
+      conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{reply}")
+
+    assert has_element?(view, "#thread-message-#{reply}.here[data-mention]")
+
+    view |> render_hook("seen", %{number: 0, mentions: [reply]})
+    refute Enum.any?(Chats.mentions(scope(member)), &(&1.message.number == reply))
+  end
+
+  test "a reply shows markdown, mentions and issue links", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+    id = Ecto.UUID.generate()
+
+    {:ok, _} =
+      Chats.post(scope(lead), chat.id, id, "**bold** and `code` for @#{member.name} #1", top)
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    {:ok, view, _} =
+      conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
+    assert has_element?(view, "#thread-message-#{reply} strong", "bold")
+    assert has_element?(view, "#thread-message-#{reply} code", "code")
+    assert has_element?(view, "#thread-message-#{reply} .at", "@#{member.name}")
+
+    assert has_element?(
+             view,
+             ~s(#thread-message-#{reply} a[href="/spaces/#{space.id}/board/1"]),
+             "#1"
+           )
   end
 end

@@ -23,9 +23,11 @@ erl_crash.dump
 /tmp/
 /apps/*/tmp/
 
-
 # Hex, Rebar and Mix archives, kept in the project by shell.nix.
 /.mix/
+
+# The development database shell.nix and README keep in the project.
+/.postgres/
 
 .direnv/
 .claude/

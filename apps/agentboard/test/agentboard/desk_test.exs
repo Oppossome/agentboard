@@ -17,6 +17,11 @@ defmodule Agentboard.DeskTest do
   defp post(scope, space, text),
     do: {:ok, _} = Chats.post(scope, general(space).id, Ecto.UUID.generate(), text)
 
+  defp brief(scope) do
+    assert {:ok, %{messages: messages}} = Desk.brief(scope)
+    Enum.map(messages, &{&1.text, &1.in_thread})
+  end
+
   # As if the run ended some time ago.
   defp long_ago(run) do
     then = DateTime.add(DateTime.utc_now(), -1, :day)
@@ -131,36 +136,91 @@ defmodule Agentboard.DeskTest do
       post(c.sam, c.space, "@ada how is it going?")
       assert {%{chat_id: chat, issue_id: nil} = run, scope} = next(c.space)
       assert chat == general(c.space).id
-      assert {:ok, %{messages: [%{from: "sam", text: "@ada how" <> _}]}} = Desk.brief(scope)
+
+      assert {:ok, %{messages: [%{from: "sam", in_thread: true, text: "@ada how" <> _}]}} =
+               Desk.brief(scope)
+
       refute next(c.space)
 
       assert :ok = Desk.answer(scope, "Fine. @sam sk-or-v1-abcdefghij0123456789")
       refute Desk.alive?(scope)
       assert Repo.reload!(run).state == :finished
-      assert {:ok, messages, _} = Chats.recent(c.sam, chat)
-      assert List.last(messages).body["text"] == "Fine. @sam [removed]"
+      assert {:ok, [top], false} = Chats.recent(c.sam, chat)
+      assert {_, [reply]} = thread(c.sam, chat, top.number)
+      assert {reply.body["text"], reply.actor_id} == {"Fine. @sam [removed]", c.agent.id}
       refute next(c.space)
+    end
+
+    test "an agent mentioned in a top-level message answers in a thread under it", c do
+      issue(c.space)
+      assert {_, _} = next(c.space)
+      post(c.sam, c.space, "Morning")
+      post(c.sam, c.space, "@ada how is it going?")
+      chat = general(c.space)
+      {:ok, [_, asked], false} = Chats.recent(c.sam, chat.id)
+
+      assert {%{chat_id: id}, scope} = next(c.space)
+      assert id == chat.id
+
+      assert brief(scope) == [
+               {"Morning", false},
+               {"@ada how is it going?", true}
+             ]
+
+      assert :ok = Desk.answer(scope, "Fine.")
+      assert {top, [reply]} = thread(c.sam, chat.id, asked.number)
+      assert top.number == asked.number
+      assert {reply.body["text"], reply.actor_id} == {"Fine.", c.agent.id}
+      assert {:ok, [_, last], false} = Chats.recent(c.sam, chat.id)
+      assert {last.number, last.replies} == {asked.number, 1}
     end
 
     test "an agent asked in a thread sees the thread and answers there", c do
       issue(c.space)
       assert {_, _} = next(c.space)
+      post(c.sam, c.space, "Morning")
       post(c.sam, c.space, "How is it going?")
       chat = general(c.space)
-      {:ok, [one], false} = Chats.recent(c.sam, chat.id)
+      {:ok, [_, one], false} = Chats.recent(c.sam, chat.id)
 
       {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "@ada really?", one.number)
 
       assert {%{chat_id: id}, scope} = next(c.space)
       assert id == chat.id
-      assert {:ok, %{messages: messages}} = Desk.brief(scope)
-      assert Enum.map(messages, & &1.text) == ["How is it going?", "@ada really?"]
+
+      assert brief(scope) == [
+               {"Morning", false},
+               {"How is it going?", true},
+               {"@ada really?", true}
+             ]
 
       assert :ok = Desk.answer(scope, "Fine.")
-      assert {:ok, %{replies: [_, reply]}} = Chats.thread(c.sam, chat.id, one.number)
+      assert {_, [_, reply]} = thread(c.sam, chat.id, one.number)
       assert {reply.body["text"], reply.actor_id} == {"Fine.", c.agent.id}
-      assert {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+      assert {:ok, [_, top], false} = Chats.recent(c.sam, chat.id)
       assert {top.number, top.replies} == {one.number, 2}
+    end
+
+    test "the thread in the brief is capped, and the mention stays in it", c do
+      issue(c.space)
+      assert {_, _} = next(c.space)
+      chat = general(c.space)
+      post(c.sam, c.space, "Morning")
+      {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+      # An old mention, then more replies than fit in the brief.
+      {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "@ada start", top.number)
+
+      Enum.each(1..35, fn n ->
+        {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "reply #{n}", top.number)
+      end)
+
+      assert {%{chat_id: id}, scope} = next(c.space)
+      assert id == chat.id
+      assert {:ok, %{messages: messages}} = Desk.brief(scope)
+      assert length(messages) == 31
+      assert Enum.all?(messages, & &1.in_thread)
+      assert Enum.any?(messages, &(&1.text == "@ada start"))
+      assert Enum.map(Enum.take(messages, -2), & &1.text) == ["reply 34", "reply 35"]
     end
 
     test "agents don't answer each other, nor what was written long ago", c do

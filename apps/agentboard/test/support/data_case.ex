@@ -19,6 +19,10 @@ defmodule Agentboard.DataCase do
   use Boundary, top_level?: true, check: [in: false, out: false]
   use ExUnit.CaseTemplate
 
+  import ExUnit.Assertions
+
+  alias Agentboard.Chats
+
   using do
     quote do
       alias Agentboard.Repo
@@ -41,6 +45,12 @@ defmodule Agentboard.DataCase do
   def setup_sandbox(tags) do
     pid = Ecto.Adapters.SQL.Sandbox.start_owner!(Agentboard.Repo, shared: not tags[:async])
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+  end
+
+  @doc "The top message and the replies of a thread, for tests."
+  def thread(scope, chat_id, number) do
+    assert {:ok, %{top: top, replies: replies}} = Chats.thread(scope, chat_id, number)
+    {top, replies}
   end
 
   @doc """

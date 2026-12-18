@@ -141,10 +141,11 @@ defmodule AgentboardRunner.PlanTest do
 
     assert %{kind: :answer, state: :finished} = run = work(c)
     assert {:ok, plans} = Plans.in_chat(c.sam, general(c.space).id)
-    {:ok, messages, _} = Chats.recent(c.sam, general(c.space).id)
-    assert %{parts: [%{"title" => "A cart"}], run_id: id} = plans[List.last(messages).number]
+    {:ok, [top], false} = Chats.recent(c.sam, general(c.space).id)
+    {:ok, %{replies: [reply]}} = Chats.thread(c.sam, general(c.space).id, top.number)
+    assert %{parts: [%{"title" => "A cart"}], run_id: id} = plans[reply.number]
     assert id == run.id
-    assert List.last(messages).body["text"] == "Look at it below."
+    assert reply.body["text"] == "Look at it below."
   end
 
   test "someone who never says anything in the chat gives up", c do

@@ -301,6 +301,43 @@ defmodule Agentboard.ChatsTest do
       end
     end
 
+    test "several threads are found by their top message or by a reply in them", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, _} = say(lead, space, "Two")
+      {:ok, [one, two], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(member, chat, "One, a", one.number)
+      {:ok, _} = reply(lead, chat, "One, b", one.number)
+      {:ok, _} = reply(member, chat, "Two, a", two.number)
+      {:ok, %{replies: [two_reply]}} = Chats.thread(scope(lead), chat.id, two.number)
+
+      assert {:ok, threads} =
+               Chats.threads(scope(lead), chat.id, [
+                 one.number,
+                 one.number,
+                 two_reply.number,
+                 1_000_000,
+                 nil
+               ])
+
+      assert Enum.sort(Map.keys(threads)) == [one.number, two.number]
+      assert texts(threads[one.number].replies) == ["One, a", "One, b"]
+      assert threads[one.number].top.number == one.number
+      assert threads[one.number].top.replies == 2
+
+      assert threads[one.number].top.last_reply_at ==
+               List.last(threads[one.number].replies).at
+
+      assert threads[two.number].top.number == two.number
+      assert threads[two.number].top.replies == 1
+      assert texts(threads[two.number].replies) == ["Two, a"]
+      assert hd(threads[two.number].replies).number == two_reply.number
+    end
+
     test "a thread is found by its top message or by a reply in it, and nothing else", %{
       lead: lead,
       space: space
@@ -351,6 +388,42 @@ defmodule Agentboard.ChatsTest do
       {:ok, _} = say(lead, space, "Three")
       assert [%{chat_id: id, count: 1}] = Chats.unread(scope(member))
       assert id == chat.id
+    end
+
+    test "the replies after a number, oldest first, for a page that follows them", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(member, chat, "Two", one.number)
+      {:ok, _} = reply(lead, chat, "Three", one.number)
+      {:ok, _} = say(member, space, "Four")
+      {:ok, _} = reply(member, chat, "Five", one.number)
+
+      assert {:ok, [two, three, five], false} =
+               Chats.replies_since(scope(lead), chat.id, one.number)
+
+      assert texts([two, three, five]) == ["Two", "Three", "Five"]
+
+      assert Enum.map([two, three, five], & &1.body["reply_to"]) ==
+               [one.number, one.number, one.number]
+
+      # "Four" is a top message, and is no reply.
+      assert {:ok, [five], false} = Chats.replies_since(scope(lead), chat.id, three.number)
+      assert texts([five]) == ["Five"]
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), chat.id, five.number)
+
+      # Only in the chat asked about, and only for those who can read it.
+      {:ok, beta} = Chats.create(scope(lead), space.id, %{name: "Beta"})
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), beta.id, 0)
+
+      closed = space(lead, :private)
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), general(closed).id, 0)
+      assert {:error, :not_found} = Chats.replies_since(scope(person()), general(closed).id, 0)
+      assert {:error, :forbidden} = Chats.replies_since(nil, chat.id, 0)
     end
 
     test "a mention in a reply reaches the inbox with its thread", %{
