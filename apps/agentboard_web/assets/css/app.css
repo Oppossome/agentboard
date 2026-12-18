@@ -223,6 +223,21 @@ div.num button:disabled { opacity: .35; }
 .msg > div { flex: 1; min-width: 0; }
 .ab .said { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .at { color: var(--accent); }
+/* A message is markdown. Its blocks sit close, and it stays plain text while it waits. */
+.msg .said { white-space: normal; }
+.waiting .said { white-space: pre-wrap; }
+.msg .said > :first-child { margin-top: 0; }
+.msg .said > :last-child { margin-bottom: 0; }
+.msg .said p, .msg .said ul, .msg .said ol, .msg .said blockquote, .msg .said pre { margin: 0 0 8px; }
+.msg .said ul, .msg .said ol { padding-left: 22px; }
+.msg .said li > :last-child, .msg .said blockquote > :last-child { margin-bottom: 0; }
+.msg .said li + li { margin-top: 2px; }
+.msg .said blockquote { padding-left: 10px; border-left: 3px solid var(--line-2); color: var(--muted); }
+.msg .said code { padding: 1px 4px; border-radius: 4px; background: var(--soft); }
+.msg .said pre { max-height: 60dvh; overflow: auto; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); white-space: pre-wrap; }
+.msg .said pre code { padding: 0; background: none; }
+.msg .said a { color: var(--accent); }
+.msg .said .at { font-weight: 600; }
 /* It mentions you. The one that was opened from the inbox stands out more. */
 .forme { margin: 0 -12px; padding: 9px 12px; border-radius: 10px; background: var(--soft); }
 .here { box-shadow: inset 3px 0 0 var(--accent); }

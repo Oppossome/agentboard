@@ -295,10 +295,13 @@ defmodule AgentboardWeb.ChatBrowserTest do
   end
 
   defp number_of(id) do
-    Repo.one!(from e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number)
+    Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
   end
 
-  test "a reply is in the thread, and counted under the message for both", %{page: page, other: other} do
+  test "a reply is in the thread, and counted under the message for both", %{
+    page: page,
+    other: other
+  } do
     say(page, "Root")
     wait_for(page, ["Root"])
     root = root_of(page)
@@ -308,12 +311,25 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.type(page, "First back")
     Browser.enter(page)
     thread_said_is(page, ["Root", "First back"])
-    Browser.wait(page, "document.querySelector('#replies-#{root}').textContent.includes('1 reply')")
-    Browser.wait(other, "document.querySelector('#replies-#{root}')?.textContent.includes('1 reply')")
+
+    Browser.wait(
+      page,
+      "document.querySelector('#replies-#{root}').textContent.includes('1 reply')"
+    )
+
+    Browser.wait(
+      other,
+      "document.querySelector('#replies-#{root}')?.textContent.includes('1 reply')"
+    )
+
     assert thread_draft(page) == ""
   end
 
-  test "a reply from someone else comes into the open thread at once", %{page: page, space: space, dana: dana} do
+  test "a reply from someone else comes into the open thread at once", %{
+    page: page,
+    space: space,
+    dana: dana
+  } do
     say(page, "Root")
     wait_for(page, ["Root"])
     root = root_of(page)
@@ -321,7 +337,11 @@ defmodule AgentboardWeb.ChatBrowserTest do
 
     {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "From dana", root)
     thread_said_is(page, ["Root", "From dana"])
-    Browser.wait(page, "document.querySelector('#replies-#{root}').textContent.includes('1 reply')")
+
+    Browser.wait(
+      page,
+      "document.querySelector('#replies-#{root}').textContent.includes('1 reply')"
+    )
   end
 
   test "a thread draft is kept when the page is loaded again", %{page: page} do
@@ -332,7 +352,12 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.type(page, "Not yet")
 
     Browser.eval(page, "location.reload()")
-    Browser.wait(page, "window.samePage === undefined && document.querySelector('#thread-composer textarea')")
+
+    Browser.wait(
+      page,
+      "window.samePage === undefined && document.querySelector('#thread-composer textarea')"
+    )
+
     # The box is there before it is ready, and the draft comes back with it.
     Browser.wait(page, "document.querySelector('#thread-composer textarea').value === 'Not yet'")
     assert thread_draft(page) == "Not yet"
@@ -391,7 +416,12 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.type(page, "For two")
     Browser.enter(page)
     thread_said_is(page, ["Two", "For two"])
-    Browser.wait(page, "document.querySelector('#replies-#{second}').textContent.includes('1 reply')")
+
+    Browser.wait(
+      page,
+      "document.querySelector('#replies-#{second}').textContent.includes('1 reply')"
+    )
+
     refute Browser.eval(page, "Boolean(document.querySelector('#replies-#{first}'))")
 
     Browser.eval(page, "document.querySelector('#reply-#{first}').click()")
@@ -413,10 +443,15 @@ defmodule AgentboardWeb.ChatBrowserTest do
     root = root_of(page)
 
     for i <- 1..12 do
-      {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Reply #{i}", root)
+      {:ok, _} =
+        Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Reply #{i}", root)
     end
 
-    Browser.wait(page, "document.querySelector('#replies-#{root}')?.textContent.includes('12 replies')")
+    Browser.wait(
+      page,
+      "document.querySelector('#replies-#{root}')?.textContent.includes('12 replies')"
+    )
+
     open_thread(page, root)
     Browser.wait(page, "document.querySelectorAll('#thread-replies .msg').length === 13")
     Browser.eval(page, "document.querySelector('#thread-composer textarea').focus()")
@@ -448,10 +483,15 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.eval(page, "document.querySelector('#menu-chat-#{beta.id}').click()")
     Browser.wait(page, "location.pathname.endsWith('/chats/#{beta.id}')")
 
-    {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Root of the thread")
+    {:ok, _} =
+      Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Root of the thread")
+
     root = latest(space, dana)
     id = Ecto.UUID.generate()
-    {:ok, _} = Chats.post(scope(dana), general(space).id, id, "@#{sam.name} look in the thread", root)
+
+    {:ok, _} =
+      Chats.post(scope(dana), general(space).id, id, "@#{sam.name} look in the thread", root)
+
     reply = number_of(id)
 
     Browser.wait(page, "document.querySelector('#rail-inbox .num')")
@@ -460,11 +500,13 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.eval(page, "document.querySelector('[id^=mention-].row').click()")
 
     Browser.wait(page, "document.querySelector('#thread-message-#{reply}.here')")
+
     Browser.wait(page, """
     (() => { const m = document.querySelector('#thread-message-#{reply}'); if (!m) return false
     const a = m.getBoundingClientRect(), b = document.querySelector('#thread-talk').getBoundingClientRect()
     return a.top >= b.top && a.bottom <= b.bottom })()
     """)
+
     Browser.wait(page, "!document.querySelector('#rail-inbox .num')")
   end
 
@@ -486,7 +528,11 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 2")
     assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.person')")
     assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.agent')")
-    refute Browser.eval(page, "!!document.querySelector('#mentions [role=option][data-name=mei]')")
+
+    refute Browser.eval(
+             page,
+             "!!document.querySelector('#mentions [role=option][data-name=mei]')"
+           )
 
     # Arrows move through the list; Escape closes it.
     assert Browser.eval(
@@ -502,13 +548,19 @@ defmodule AgentboardWeb.ChatBrowserTest do
     )
 
     Browser.press(page, "ArrowUp")
-    Browser.wait(page, "document.querySelector('#mentions [role=option]').getAttribute('aria-selected') === 'true'")
+
+    Browser.wait(
+      page,
+      "document.querySelector('#mentions [role=option]').getAttribute('aria-selected') === 'true'"
+    )
+
     Browser.press(page, "Escape")
     Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 0")
 
     # Typing on narrows it down; Tab picks without sending.
     Browser.type(page, "ad")
     Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 1")
+
     assert Browser.eval(page, "document.querySelector('#mentions [role=option]').dataset.kind") ==
              "agent"
 
@@ -532,6 +584,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.enter(page)
     wait_for(page, ["@#{dana.name} hi"])
     wait_for(other, ["@#{dana.name} hi"])
+
     assert Browser.eval(page, "document.querySelector('#messages .said .at')?.textContent") ==
              "@#{dana.name}"
 

@@ -15,6 +15,7 @@ defmodule AgentboardWeb.ChatLive do
   import AgentboardWeb.SpaceParts
   import AgentboardWeb.PlanParts, only: [plan: 1]
   alias Agentboard.{Chats, Events, Issues, Plans, Runs, Spaces}
+  alias AgentboardWeb.Markdown
   alias AgentboardWeb.PlanParts
 
   # The numbers that an event can have.
@@ -55,7 +56,9 @@ defmodule AgentboardWeb.ChatLive do
   # opens beside the chat; a message that is a reply shows in the thread of it.
   defp open(%{assigns: %{at: nil}} = socket), do: assign(socket, here: nil, thread: nil)
 
-  defp open(%{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket) do
+  defp open(
+         %{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket
+       ) do
     if beside?(thread, at) do
       socket
     else
@@ -279,7 +282,10 @@ defmodule AgentboardWeb.ChatLive do
   defp show_tops(socket, _tops), do: socket
 
   # The thread beside the chat, when a reply came into it.
-  defp reopen(%{assigns: %{thread: %{top: %{number: top}}, chat: chat, current_scope: scope}} = socket, tops) do
+  defp reopen(
+         %{assigns: %{thread: %{top: %{number: top}}, chat: chat, current_scope: scope}} = socket,
+         tops
+       ) do
     if top in tops do
       case Chats.thread(scope, chat.id, top) do
         {:ok, thread} -> assign(socket, thread: thread)
@@ -463,7 +469,11 @@ defmodule AgentboardWeb.ChatLive do
           <div
             :for={{id, message} <- @streams.messages}
             id={id}
-            class={["msg", mine?(message, @current_scope) && "forme", message.number == @here && "here"]}
+            class={[
+              "msg",
+              mine?(message, @current_scope) && "forme",
+              message.number == @here && "here"
+            ]}
             data-number={message.number}
             data-mention={mine?(message, @current_scope)}
             data-sent={message.actor.id == @current_scope.member.id && message.body["id"]}
@@ -493,7 +503,8 @@ defmodule AgentboardWeb.ChatLive do
                   patch={thread_path(@space, @chat, message.number)}
                 >
                   {ngettext("1 reply", "%{count} replies", message.replies)}
-                  <span class="m">· <.time id={"last-reply-#{message.number}"} at={message.last_reply_at} /></span>
+                  <span class="m">·
+                  <.time id={"last-reply-#{message.number}"} at={message.last_reply_at} /></span>
                 </.link>
               </div>
             </div>
@@ -1011,7 +1022,8 @@ defmodule AgentboardWeb.ChatLive do
         role="listbox"
         aria-label={gettext("Members")}
         hidden
-      ></div>
+      >
+      </div>
       <textarea
         name="text"
         class="entry"
@@ -1098,7 +1110,8 @@ defmodule AgentboardWeb.ChatLive do
                 >
                   <span>
                     {ngettext("1 reply", "%{count} replies", @thread.top.replies)}
-                    <span class="m">· <.time id={"thread-last-reply-#{message.number}"} at={@thread.top.last_reply_at} /></span>
+                    <span class="m">·
+                    <.time id={"thread-last-reply-#{message.number}"} at={@thread.top.last_reply_at} /></span>
                   </span>
                 </div>
               </div>
@@ -1143,7 +1156,7 @@ defmodule AgentboardWeb.ChatLive do
         >{gettext("Make an issue")}</.button>
       </span>
     </div>
-    <div class="said" phx-no-format>{Phoenix.HTML.raw(rich(@message.body, @space))}</div>
+    <div class="said" phx-no-format>{raw(said(@message.body, @space))}</div>
     <.link
       :if={issue = @made[@message.number]}
       class="link"
@@ -1165,124 +1178,16 @@ defmodule AgentboardWeb.ChatLive do
 
   defp mine?(message, scope), do: scope.member.name in (message.body["mentions"] || [])
 
-  # The text of a message: escaped first, then the few styles the chats use, the
-  # names of who was told, and links to issues by their number.
-  defp rich(%{"text" => text} = body, space) do
-    {text, tokens} = text |> to_string() |> html_string() |> protect_code([])
-
-    {text, tokens} = protect_links(text, tokens)
-
-    text =
-      text
-      |> bold()
-      |> italic()
-      |> struck()
-
-    {text, tokens} = mentions(text, body["mentions"] || [], tokens)
-    {text, tokens} = issue_links(text, space, tokens)
-
-    restore(text, tokens)
+  # The text of a message as markdown. The names of who was told stand out, and
+  # issue numbers link to the board.
+  defp said(%{"text" => text} = body, space) do
+    Markdown.to_html(to_string(text),
+      mentions: body["mentions"] || [],
+      issues: [space: space.id, prefix: space.prefix]
+    )
   end
 
-  defp rich(_, _), do: ""
-
-  defp html_string(text) do
-    text
-    |> String.replace("&", "&amp;")
-    |> String.replace("<", "&lt;")
-    |> String.replace(">", "&gt;")
-    |> String.replace("\"", "&quot;")
-    |> String.replace("'", "&#39;")
-  end
-
-  defp protect_code(text, tokens) do
-    {text, tokens} =
-      protect_matches(text, ~r/```([\s\S]*?)```/u, tokens, fn _full, [inner] ->
-        "<pre><code>#{inner}</code></pre>"
-      end)
-
-    protect_matches(text, ~r/`([^`\n]+)`/u, tokens, fn _full, [inner] ->
-      "<code>#{inner}</code>"
-    end)
-  end
-
-  defp protect_links(text, tokens) do
-    protect_matches(text, ~r/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/u, tokens, fn _full, [label, url] ->
-      ~s(<a href="#{url}" target="_blank" rel="noopener noreferrer">#{label}</a>)
-    end)
-  end
-
-  defp protect_matches(text, pattern, tokens, build) do
-    case Regex.scan(pattern, text, return: :index) do
-      [] ->
-        {text, tokens}
-
-      matches ->
-        {parts, tokens, at} =
-          Enum.reduce(matches, {[], tokens, 0}, fn [{start, len} | groups], {parts, tokens, at} ->
-            before = :binary.part(text, at, start - at)
-            full = :binary.part(text, start, len)
-
-            inner =
-              Enum.map(groups, fn {group_at, group_size} ->
-                :binary.part(text, group_at, group_size)
-              end)
-
-            key = "\u{E000}#{length(tokens)}\u{E001}"
-            token = {key, build.(full, inner)}
-            {[key, before | parts], [token | tokens], start + len}
-          end)
-
-        tail = :binary.part(text, at, byte_size(text) - at)
-        {IO.iodata_to_binary(Enum.reverse(parts, [tail])), tokens}
-    end
-  end
-
-  defp restore(text, tokens) do
-    Enum.reduce(tokens, text, fn {key, html}, text -> String.replace(text, key, html) end)
-  end
-
-  defp bold(text) do
-    text = Regex.replace(~r/\*\*(.+?)\*\*/us, text, fn _, inner -> "<strong>#{inner}</strong>" end)
-    Regex.replace(~r/__(.+?)__/us, text, fn _, inner -> "<strong>#{inner}</strong>" end)
-  end
-
-  defp italic(text) do
-    text = Regex.replace(~r/(?<!\*)\*([^*\n]+?)\*(?!\*)/u, text, fn _, inner -> "<em>#{inner}</em>" end)
-    Regex.replace(~r/(?<![\w_])_([^_\n]+?)_(?![\w_])/u, text, fn _, inner -> "<em>#{inner}</em>" end)
-  end
-
-  defp struck(text), do: Regex.replace(~r/~~(.+?)~~/us, text, fn _, inner -> "<del>#{inner}</del>" end)
-
-  defp mentions(text, [], tokens), do: {text, tokens}
-
-  defp mentions(text, names, tokens) do
-    pattern = ~r/(?<![\w@.\/-])@(?:#{names |> Enum.map(&Regex.escape/1) |> Enum.join("|")})(?!\w|-\w)/iu
-
-    protect_matches(text, pattern, tokens, fn full, _names ->
-      ~s(<b class="at">#{full}</b>)
-    end)
-  end
-
-  defp issue_links(text, space, tokens) do
-    {text, tokens} =
-      protect_matches(text, ~r/(?<![\w&\/])#(\d+)/u, tokens, fn full, [number] ->
-        issue_link(space, number, full)
-      end)
-
-    if prefix = space.prefix do
-      pattern = ~r/(?<![\w\/-])#{Regex.escape(prefix)}-(\d+)\b/u
-
-      protect_matches(text, pattern, tokens, fn full, [number] ->
-        issue_link(space, number, full)
-      end)
-    else
-      {text, tokens}
-    end
-  end
-
-  defp issue_link(space, number, text),
-    do: ~s(<a class="link" href="/spaces/#{space.id}/board/#{number}">#{text}</a>)
+  defp said(_, _), do: ""
 
   defp readers(:open), do: gettext("Everyone in the organisation can read this.")
   defp readers(_), do: gettext("Only they can read this.")

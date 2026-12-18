@@ -19,6 +19,6 @@ pkgs.mkShell {
     export MIX_HOME=$PWD/.mix HEX_HOME=$PWD/.mix/hex
     export ELIXIR_MAKE_CACHE_DIR=$PWD/.mix/cache
     # The development database lives in the project too. psql, initdb and pg_ctl read these.
-    export PGDATA=$PWD/.postgres PGHOST=localhost PGUSER=postgres
+    export PGDATA=$PWD/.postgres PGHOST=127.0.0.1 PGUSER=postgres
   '';
 }

@@ -239,6 +239,41 @@ defmodule AgentboardWeb.ChatLiveTest do
     assert has_element?(theirs, ".forme[data-mention]")
   end
 
+  test "a message shows as markdown, while the log keeps the plain text", %{conn: conn} do
+    [lead, dana] = [person(), person(name: "dana")]
+    space = space(lead, :open, [dana])
+    {:ok, view, _} = open(conn, lead, space)
+
+    text =
+      "**`mix format`** and *[link](https://example.com)* for @dana\n\n" <>
+        "- one\n- two\n\n" <>
+        "<script>alert(1)</script> [bad](javascript:alert(1)) ![pic](https://example.com/pic.png)"
+
+    id = Ecto.UUID.generate()
+    view |> element("#composer") |> render_hook("post", %{id: id, text: text})
+    fragment = view |> element("#messages > [data-sent='#{id}'] .said") |> render()
+
+    assert has_element?(view, ".said strong code", "mix format")
+
+    assert has_element?(
+             view,
+             ".said em a[href='https://example.com'][rel='noopener noreferrer']",
+             "link"
+           )
+
+    assert has_element?(view, ".said ul li", "one")
+    assert has_element?(view, ".said .at", "@dana")
+    assert fragment =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+    refute fragment =~ "<script"
+    refute fragment =~ "<img"
+    assert fragment =~ "[bad](javascript:alert(1))"
+    assert fragment =~ "![pic](https://example.com/pic.png)"
+
+    event = Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id))
+    assert event.body["text"] == text
+    assert event.body["mentions"] == ["dana"]
+  end
+
   test "a reply is shown in its thread", %{conn: conn} do
     lead = person()
     space = space(lead)
@@ -293,8 +328,14 @@ defmodule AgentboardWeb.ChatLiveTest do
 
   test "someone who mentions an agent hears why it won't answer", %{conn: conn} do
     lead = person()
-    [awake, asleep] = [agent(name: "ada", model: "a/model"), agent(name: "bob")]
-    space = space(lead, :open, [awake, asleep])
+
+    [awake, other, asleep] = [
+      agent(name: "ada", model: "a/model"),
+      agent(name: "cara", model: "a/model"),
+      agent(name: "bob")
+    ]
+
+    space = space(lead, :open, [awake, other, asleep])
     {:ok, view, _} = open(conn, lead, space)
 
     post = fn text ->
@@ -303,7 +344,7 @@ defmodule AgentboardWeb.ChatLiveTest do
 
     post.("@bob hello")
     assert has_element?(view, ".flash", "No answer without a model yet: bob")
-    post.("@ada hello")
+    post.("@cara hello")
     assert has_element?(view, ".flash", "the program for them isn't ready")
 
     :ok = Agentboard.Desk.seen("r", [], false)
@@ -332,7 +373,9 @@ defmodule AgentboardWeb.ChatLiveTest do
     top = say(lead, space, "root")
     id = Ecto.UUID.generate()
     {:ok, _} = Chats.post(scope(member), chat.id, id, "first back", top)
-    reply = Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
 
     {:ok, view, _} = open(conn, lead, space)
     assert has_element?(view, "#replies-#{top}")
@@ -376,11 +419,12 @@ defmodule AgentboardWeb.ChatLiveTest do
     # The time under the count moves with the last reply, so a patch has to reach it.
     last =
       Repo.one!(
-        from e in Event,
+        from(e in Event,
           where: fragment("?->>'reply_to'", e.body) == ^Integer.to_string(top),
           order_by: [desc: e.number],
           limit: 1,
           select: e.at
+        )
       )
 
     assert has_element?(view, ~s(#last-reply-#{top}[datetime="#{DateTime.to_iso8601(last)}"]))
@@ -392,11 +436,20 @@ defmodule AgentboardWeb.ChatLiveTest do
     space = space(lead, :private, [member])
     chat = general(space)
     top = say(lead, space, "root")
-    {:ok, view, _} = conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
+    {:ok, view, _} =
+      conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
 
     event = Repo.get_by!(Event, space_id: space.id, number: top)
     lost = top + 1
-    body = Map.merge(event.body, %{"id" => Ecto.UUID.generate(), "text" => "Lost back", "reply_to" => top})
+
+    body =
+      Map.merge(event.body, %{
+        "id" => Ecto.UUID.generate(),
+        "text" => "Lost back",
+        "reply_to" => top
+      })
+
     Repo.insert!(%{event | number: lost, body: body, __meta__: %Event{}.__meta__})
     Repo.update_all(from(l in "event_logs", where: not is_nil(l.space_id)), inc: [last_number: 1])
     refute has_element?(view, "#thread-message-#{lost}")
@@ -414,10 +467,15 @@ defmodule AgentboardWeb.ChatLiveTest do
     top = say(lead, space, "root")
     id = Ecto.UUID.generate()
     {:ok, _} = Chats.post(scope(lead), chat.id, id, "@#{member.name} in the thread", top)
-    reply = Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
     assert Enum.any?(Chats.mentions(scope(member)), &(&1.message.number == reply))
 
-    {:ok, view, _} = conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{reply}")
+    {:ok, view, _} =
+      conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{reply}")
+
     assert has_element?(view, "#thread-message-#{reply}.here[data-mention]")
 
     view |> render_hook("seen", %{number: 0, mentions: [reply]})
@@ -430,13 +488,24 @@ defmodule AgentboardWeb.ChatLiveTest do
     chat = general(space)
     top = say(lead, space, "root")
     id = Ecto.UUID.generate()
-    {:ok, _} = Chats.post(scope(lead), chat.id, id, "**bold** and `code` for @#{member.name} #1", top)
-    reply = Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
 
-    {:ok, view, _} = conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+    {:ok, _} =
+      Chats.post(scope(lead), chat.id, id, "**bold** and `code` for @#{member.name} #1", top)
+
+    reply =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+
+    {:ok, view, _} =
+      conn |> log_in(member) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
     assert has_element?(view, "#thread-message-#{reply} strong", "bold")
     assert has_element?(view, "#thread-message-#{reply} code", "code")
     assert has_element?(view, "#thread-message-#{reply} .at", "@#{member.name}")
-    assert has_element?(view, ~s(#thread-message-#{reply} a[href="/spaces/#{space.id}/board/1"]), "#1")
+
+    assert has_element?(
+             view,
+             ~s(#thread-message-#{reply} a[href="/spaces/#{space.id}/board/1"]),
+             "#1"
+           )
   end
 end

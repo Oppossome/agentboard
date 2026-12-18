@@ -260,6 +260,8 @@ defmodule AgentboardWeb.PlanningLiveTest do
       {:ok, _} = Chats.post(scope(c.dana), chat.id, Ecto.UUID.generate(), "@pam write it down")
       :ok = Desk.answer(next(c), "Like this?", {"Two things", @parts})
       [plan] = Plans.waiting(scope(c.dana))
+      at_path = "#{path}?at=#{plan.message_number}"
+      render_patch(view, at_path)
       assert has_element?(view, "#plan-#{plan.id}", "Two things")
       refute has_element?(view, "#again-#{plan.id}")
 
@@ -270,7 +272,7 @@ defmodule AgentboardWeb.PlanningLiveTest do
                "#plan-#{plan.id}[href='#{path}?at=#{plan.message_number}']"
              )
 
-      {:ok, visitor, _} = live(log_in(build_conn(), person()), path)
+      {:ok, visitor, _} = live(log_in(build_conn(), person()), at_path)
       assert has_element?(visitor, "#plan-#{plan.id}")
       refute has_element?(visitor, "#approve-#{plan.id}")
 

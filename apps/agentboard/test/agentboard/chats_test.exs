@@ -407,6 +407,7 @@ defmodule Agentboard.ChatsTest do
                Chats.replies_since(scope(lead), chat.id, one.number)
 
       assert texts([two, three, five]) == ["Two", "Three", "Five"]
+
       assert Enum.map([two, three, five], & &1.body["reply_to"]) ==
                [one.number, one.number, one.number]
 
