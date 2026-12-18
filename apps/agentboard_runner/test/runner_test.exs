@@ -347,6 +347,7 @@ defmodule AgentboardRunner.RunnerTest do
         assert [%{"function" => %{"name" => "propose_issues"}}] = request["tools"]
         [_, user] = request["messages"]
         assert user["content"] =~ "@ada how is it?"
+        assert user["content"] =~ ~s("in_thread": true)
         assert user["content"] =~ issue.ref
         says("Good, thanks.")
       end
@@ -355,8 +356,11 @@ defmodule AgentboardRunner.RunnerTest do
     {run, scope} = Desk.next(runner: "r", projects: [], sandbox: false)
     Worker.run(run, scope, c.home, nil)
     assert %{state: :finished} = Repo.reload!(run)
-    {:ok, messages, _} = Chats.recent(c.sam, general(c.space).id)
-    assert %{actor: %{name: "ada"}, body: %{"text" => "Good, thanks."}} = List.last(messages)
+    chat = general(c.space)
+    {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+    assert %{body: %{"text" => "@ada how is it?"}} = top
+    assert {_, [reply]} = thread(c.sam, chat.id, top.number)
+    assert %{actor: %{name: "ada"}, body: %{"text" => "Good, thanks."}} = reply
   end
 
   test "an agent reads the project to answer, and changes nothing", c do
@@ -380,12 +384,41 @@ defmodule AgentboardRunner.RunnerTest do
     ])
 
     assert %{kind: :answer, state: :finished} = work(c)
-    {:ok, messages, _} = Chats.recent(c.sam, general(c.space).id)
-    assert List.last(messages).body["text"] == "No, add.sh subtracts."
+    chat = general(c.space)
+    {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+    assert {_, [reply]} = thread(c.sam, chat.id, top.number)
+    assert reply.body["text"] == "No, add.sh subtracts."
     assert Enum.any?(log(c), &(&1.kind == :read))
     # Its copy is gone, and the project is the same.
     assert [] = Project.reviews(c.home)
     assert git(c, ~w(show HEAD:add.sh)) == "echo $(($1 - $2))"
+  end
+
+  test "an agent mentioned in a reply answers in that thread and sees the chat", c do
+    chat = general(c.space)
+    {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "How is it going?")
+    {:ok, [top], false} = Chats.recent(c.sam, chat.id)
+    {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "Morning, by the way.")
+    {:ok, _} = Chats.post(c.sam, chat.id, Ecto.UUID.generate(), "@ada really?", top.number)
+
+    script([
+      fn request ->
+        [_, user] = request["messages"]
+        content = user["content"]
+        assert content =~ "How is it going?"
+        assert content =~ "Morning, by the way."
+        assert content =~ "@ada really?"
+        assert content =~ ~s("in_thread": true)
+        assert content =~ ~s("in_thread": false)
+        says("Yes, really.")
+      end
+    ])
+
+    assert %{kind: :answer, state: :finished} = work(c)
+    assert {_, [_, reply]} = thread(c.sam, chat.id, top.number)
+    assert %{actor: %{name: "ada"}, body: %{"text" => "Yes, really."}} = reply
+    {:ok, [first, _], false} = Chats.recent(c.sam, chat.id)
+    assert {first.number, first.replies} == {top.number, 2}
   end
 
   test "an agent doesn't read the project where agents may not touch files", c do

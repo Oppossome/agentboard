@@ -28,6 +28,10 @@ defmodule Agentboard.Desk do
   # After so many failures in a row, someone else has to look at it.
   @most_failures 3
   @wait_minutes 2
+  # The brief shows the last so many top-level messages and the last so many replies
+  # of the thread it answers in.
+  @most_messages 30
+  @most_thread 30
   @longest_wait 60
   @most_text 2_000
   @most_details 50_000
@@ -659,7 +663,8 @@ defmodule Agentboard.Desk do
   @doc """
   What an agent needs to know to start. For an issue that is the issue, its stage, what was
   found the last time, and what was written about it. For a review also the `commit`, and
-  all that was found before. For an answer, the end of the chat.
+  all that was found before. For an answer, the end of the chat and the thread it answers
+  in, marked with `in_thread`.
 
   Whoever can propose issues also learns who works here, in `workers`, and what became of
   what it proposed before, in `plan`.
@@ -784,12 +789,22 @@ defmodule Agentboard.Desk do
   defp about_chat(scope, run, brief) do
     with {:ok, chat} <- Chats.get(scope, run.chat_id),
          {:ok, messages, _} <- Chats.recent(scope, run.chat_id, before: run.message_number + 1) do
-      # When it was mentioned in a thread, what was said there, up to the mention.
+      # The end of the chat and the thread it answers in, with that thread marked.
+      thread = thread(scope, run)
+      in_thread = MapSet.new(thread, & &1.number)
+
       messages =
-        (messages ++ thread_before(scope, run))
+        (Enum.take(messages, -@most_messages) ++ thread)
+        |> Enum.uniq_by(& &1.number)
         |> Enum.sort_by(& &1.number)
-        |> Enum.take(-30)
-        |> Enum.map(&%{from: &1.actor.name, kind: &1.actor.kind, text: &1.body["text"]})
+        |> Enum.map(fn message ->
+          %{
+            from: message.actor.name,
+            kind: message.actor.kind,
+            in_thread: MapSet.member?(in_thread, message.number),
+            text: message.body["text"]
+          }
+        end)
 
       {:ok,
        Map.merge(brief, %{
@@ -802,13 +817,25 @@ defmodule Agentboard.Desk do
     end
   end
 
-  # The replies of the thread the mention is in, up to and including it. Nothing for
-  # a mention that is a top message: its replies came after it.
-  defp thread_before(scope, run) do
+  # The messages of the thread the mention is in that go into the brief: the top
+  # message and its last replies, with the mention when it is older than those.
+  defp thread(scope, run) do
     case Chats.thread(scope, run.chat_id, run.message_number) do
-      {:ok, %{replies: replies}} -> Enum.take_while(replies, &(&1.number <= run.message_number))
+      {:ok, %{top: top, replies: replies}} -> [top | kept_replies(replies, run)]
       _ -> []
     end
+  end
+
+  defp kept_replies(replies, run) do
+    kept = Enum.take(replies, -@most_thread)
+    mention = Enum.find(replies, &(&1.number == run.message_number))
+
+    replies =
+      if mention && not Enum.any?(kept, &(&1.number == mention.number)),
+        do: [mention | Enum.take(kept, -(@most_thread - 1))],
+        else: kept
+
+    Enum.sort_by(replies, & &1.number)
   end
 
   # What it needs to write down what they talk about as issues, if it may.
@@ -1181,9 +1208,9 @@ defmodule Agentboard.Desk do
   end
 
   @doc """
-  Answers in the chat where the agent was mentioned, in the thread when it was
-  mentioned in one. That ends the run. With `draft`, as `{why, parts}`, it proposes
-  these issues, for a person to approve.
+  Answers in the chat where the agent was mentioned, in the thread it was mentioned
+  in or under the message when that was a top message. That ends the run. With
+  `draft`, as `{why, parts}`, it proposes these issues, for a person to approve.
   """
   def answer(scope, text, draft \\ nil) when is_binary(text) do
     run = run(scope)
@@ -1197,10 +1224,11 @@ defmodule Agentboard.Desk do
     end
   end
 
-  # The top message of the thread the mention is in, or nothing for a top message.
+  # The top message of the thread the mention is in. A mention that is a top message
+  # starts a thread under it.
   defp thread_of(scope, run) do
     case Chats.thread(scope, run.chat_id, run.message_number) do
-      {:ok, %{top: top}} when top.number != run.message_number -> top.number
+      {:ok, %{top: top}} -> top.number
       _ -> nil
     end
   end

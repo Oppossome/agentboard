@@ -12,6 +12,12 @@ defmodule AgentboardWeb.ChatLiveTest do
     Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
   end
 
+  defp reply(member, space, text, top) do
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(member), general(space).id, id, text, top)
+    Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
+  end
+
   defp open(conn, member, space), do: conn |> log_in(member) |> live(~p"/spaces/#{space.id}")
 
   test "what someone says appears for everyone in the space, and nowhere else", %{conn: conn} do
@@ -210,6 +216,34 @@ defmodule AgentboardWeb.ChatLiveTest do
     assert has_element?(theirs, ".forme[data-mention]")
   end
 
+  test "a reply is shown in its thread", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    top = say(lead, space, "The question")
+    answer = reply(lead, space, "The answer", top)
+    {:ok, view, _} = open(conn, lead, space)
+
+    assert has_element?(view, "#message-#{top} .thread #message-#{answer}.reply", "The answer")
+    assert has_element?(view, "#message-#{top} .thread-head", "1 reply")
+    refute has_element?(view, "#messages > #message-#{answer}")
+  end
+
+  test "opening at a reply shows its thread's top, with the reply marked", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    top = say(lead, space, "The question")
+    for n <- 1..60, do: say(lead, space, "#{n}")
+    answer = reply(lead, space, "The answer", top)
+
+    path = ~p"/spaces/#{space.id}/chats/#{general(space).id}?at=#{answer}"
+    {:ok, view, _} = conn |> log_in(lead) |> live(path)
+
+    assert has_element?(view, "#message-#{top}.msg")
+    assert has_element?(view, "#message-#{top} .thread-head", "1 reply")
+    assert has_element?(view, "#message-#{top} .thread #message-#{answer}.here", "The answer")
+    refute has_element?(view, "#message-#{top}.here")
+  end
+
   test "opening at an old message shows it, with what was around it", %{conn: conn} do
     lead = person()
     space = space(lead)
@@ -248,14 +282,16 @@ defmodule AgentboardWeb.ChatLiveTest do
     :ok = Agentboard.Desk.seen("r", [], false)
     {:ok, view, _} = open(build_conn(), lead, space)
 
-    view
-    |> element("#composer")
-    |> render_hook("post", %{id: Ecto.UUID.generate(), text: "@ada hi"})
+    id = Ecto.UUID.generate()
+    view |> element("#composer") |> render_hook("post", %{id: id, text: "@ada hi"})
+
+    number =
+      Repo.one!(from(e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number))
 
     refute has_element?(view, ".flash.info")
 
     {_, scope} = Agentboard.Desk.next(runner: "r", projects: [], sandbox: false)
     :ok = Agentboard.Desk.answer(scope, "Hi @#{lead.name}")
-    assert has_element?(view, ".forme .said", "Hi")
+    assert has_element?(view, "#message-#{number} .thread .reply.forme .said", "Hi")
   end
 end

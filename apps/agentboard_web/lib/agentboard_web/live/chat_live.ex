@@ -36,7 +36,8 @@ defmodule AgentboardWeb.ChatLive do
         earlier?: false,
         empty?: true,
         made: %{},
-        plans: %{}
+        plans: %{},
+        threads: %{}
       )
       |> stream_configure(:messages, dom_id: &"message-#{&1.number}")
       |> load()
@@ -79,12 +80,7 @@ defmodule AgentboardWeb.ChatLive do
   defp chat(chats, id), do: Enum.find(chats, &(&1.id == id))
 
   defp load_messages(%{assigns: %{current_scope: scope, chat: chat, at: at}} = socket) do
-    {opts, last} =
-      case had(socket) do
-        nil when at != nil -> {[before: at], at - 1}
-        nil -> {[], 0}
-        from -> {[from: from], 0}
-      end
+    {opts, last} = open_at(socket, scope, chat.id, at)
 
     socket = load_made(socket)
 
@@ -98,6 +94,7 @@ defmodule AgentboardWeb.ChatLive do
             first: number(List.first(messages))
           )
           |> assign(last: number(List.last(messages)) || last)
+          |> load_threads(messages)
           |> stream(:messages, messages, reset: true)
 
         # What came before the one to open at is here. Now that one and everything after it.
@@ -105,6 +102,25 @@ defmodule AgentboardWeb.ChatLive do
 
       {:error, _} ->
         leave_hidden(socket)
+    end
+  end
+
+  # Where the page starts: at the message the address names, or where the page was.
+  # A reply opens at its thread's top, with the reply itself marked.
+  defp open_at(socket, scope, chat, at) do
+    case had(socket) do
+      nil when at != nil ->
+        case Chats.thread(scope, chat, at) do
+          {:ok, %{top: %{number: ^at}}} -> {[before: at], at - 1}
+          {:ok, %{top: top}} -> {[before: top.number + 1], top.number}
+          {:error, _} -> {[before: at], at - 1}
+        end
+
+      nil ->
+        {[], 0}
+
+      from ->
+        {[from: from], 0}
     end
   end
 
@@ -130,9 +146,13 @@ defmodule AgentboardWeb.ChatLive do
     with {:ok, made} <- Issues.from_messages(scope, chat.id),
          {:ok, plans} <- Plans.in_chat(scope, chat.id) do
       changed = changed(assigns.made, made) ++ changed(assigns.plans, plans)
-      shown = Enum.filter(changed, &(assigns.first && &1 in assigns.first..assigns.last//1))
       socket = assign(socket, made: made, plans: plans)
-      Enum.reduce(Enum.uniq(shown), socket, &show_again(&2, &1))
+
+      if assigns.first do
+        show_again(socket, Enum.uniq(changed))
+      else
+        socket
+      end
     else
       {:error, _} -> leave_hidden(socket)
     end
@@ -148,15 +168,59 @@ defmodule AgentboardWeb.ChatLive do
   defp seen(nil), do: nil
   defp seen(%{id: id} = record), do: {id, Map.get(record, :version), Map.get(record, :state)}
 
-  defp show_again(%{assigns: assigns} = socket, number) do
-    case Chats.recent(assigns.current_scope, assigns.chat.id, before: number + 1) do
-      {:ok, messages, _} ->
-        stream_insert(socket, :messages, List.last(messages), update_only: true)
+  # Shows these messages again with what belongs under them now: their threads, their
+  # issues or plans.
+  defp show_again(%{redirected: true} = socket, _numbers), do: socket
+  defp show_again(socket, []), do: socket
 
-      {:error, _} ->
+  defp show_again(%{assigns: assigns} = socket, numbers) do
+    case Chats.threads(assigns.current_scope, assigns.chat.id, numbers) do
+      {:ok, threads} ->
+        Enum.reduce(threads, socket, fn {_number, %{top: top, replies: replies}}, socket ->
+          if shown?(assigns, top.number) do
+            socket
+            |> assign(threads: put_thread(socket.assigns.threads, top.number, replies))
+            |> stream_insert(:messages, top, update_only: true)
+          else
+            socket
+          end
+        end)
+
+      _ ->
         socket
     end
   end
+
+  defp shown?(%{first: nil}, _number), do: false
+  defp shown?(%{first: first, last: last}, number), do: number in first..last//1
+
+  # The replies of the messages on the page, by the number of their top message.
+  defp load_threads(
+         %{assigns: %{current_scope: scope, chat: chat, threads: threads}} = socket,
+         messages
+       ) do
+    numbers = for message <- messages, message.replies > 0, do: message.number
+
+    if numbers == [] do
+      socket
+    else
+      threads =
+        case Chats.threads(scope, chat.id, numbers) do
+          {:ok, found} ->
+            Enum.reduce(found, threads, fn {number, %{replies: replies}}, acc ->
+              put_thread(acc, number, replies)
+            end)
+
+          {:error, _} ->
+            threads
+        end
+
+      assign(socket, threads: threads)
+    end
+  end
+
+  defp put_thread(threads, number, []), do: Map.delete(threads, number)
+  defp put_thread(threads, number, replies), do: Map.put(threads, number, replies)
 
   # Asks for everything after the last one, also when the news of one got lost.
   defp catch_up(%{assigns: assigns} = socket) do
@@ -169,6 +233,7 @@ defmodule AgentboardWeb.ChatLive do
           socket
           |> assign(empty?: false, last: number(List.last(messages)))
           |> assign(first: assigns.first || number(hd(messages)))
+          |> load_threads(messages)
           |> stream(:messages, messages)
 
         if more?, do: catch_up(socket), else: socket
@@ -208,6 +273,7 @@ defmodule AgentboardWeb.ChatLive do
         {:noreply,
          socket
          |> assign(earlier?: earlier?, first: number(List.first(messages)) || assigns.first)
+         |> load_threads(messages)
          |> stream(:messages, Enum.reverse(messages), at: 0)}
 
       {:error, _} ->
@@ -300,8 +366,8 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   @impl true
-  def handle_info({:agentboard, {:event, _, _}}, socket),
-    do: {:noreply, socket |> catch_up() |> load_made()}
+  def handle_info({:agentboard, {:event, _, number}}, socket),
+    do: {:noreply, socket |> catch_up() |> load_made() |> show_again([number])}
 
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}
 
@@ -354,29 +420,45 @@ defmodule AgentboardWeb.ChatLive do
           >
             <.face member={message.actor} />
             <div>
-              <div class="by">
-                <b>{message.actor.name}</b> <.time id={"#{id}-at"} at={message.at} />
-                <span :if={:work in @space.may && !@made[message.number]} class="tools">
-                  <.button
-                    class="btn small make-issue"
-                    phx-click="make-issue"
-                    phx-value-number={message.number}
-                  >{gettext("Make an issue")}</.button>
-                </span>
-              </div>
-              <p class="said" phx-no-format><%= for part <- parts(message.body) do %><b :if={part.name} class="at">{part.text}</b><%= if !part.name do %>{part.text}<% end %><% end %></p>
-              <.link
-                :if={issue = @made[message.number]}
-                class="link"
-                navigate={~p"/spaces/#{@space.id}/board/#{issue.number}"}
-              >{issue.ref} {issue.title}</.link>
-              <.plan
-                :if={plan = @plans[message.number]}
-                plan={plan}
-                me={@current_scope.member.id}
-                may?={:work in @space.may}
+              <.said_message
+                message={message}
+                id={id}
+                space={@space}
+                made={@made}
+                plans={@plans}
                 workers={@workers}
+                current_scope={@current_scope}
               />
+              <div :if={replies = @threads[message.number]} class="thread">
+                <div class="thread-head m">
+                  {ngettext("%{count} reply", "%{count} replies", length(replies))}
+                </div>
+                <div
+                  :for={reply <- replies}
+                  id={"message-#{reply.number}"}
+                  class={[
+                    "msg",
+                    "reply",
+                    mine?(reply, @current_scope) && "forme",
+                    reply.number == @at && "here"
+                  ]}
+                  data-number={reply.number}
+                  data-mention={mine?(reply, @current_scope)}
+                >
+                  <.face member={reply.actor} />
+                  <div>
+                    <.said_message
+                      message={reply}
+                      id={"message-#{reply.number}"}
+                      space={@space}
+                      made={@made}
+                      plans={@plans}
+                      workers={@workers}
+                      current_scope={@current_scope}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -489,7 +571,7 @@ defmodule AgentboardWeb.ChatLive do
             this.frame = requestAnimationFrame(() => this.check())
           }
           this.changes = new MutationObserver(this.look)
-          this.changes.observe(this.messages, {childList: true})
+          this.changes.observe(this.messages, {childList: true, subtree: true})
           this.talk.addEventListener("scroll", this.look, {passive: true})
           document.addEventListener("visibilitychange", this.look)
           this.look()
@@ -607,6 +689,43 @@ defmodule AgentboardWeb.ChatLive do
         }
       }
     </script>
+    """
+  end
+
+  # What one message says, with the issue and plan that belong to it.
+  attr :message, :map, required: true
+  attr :id, :string, required: true
+  attr :space, :map, required: true
+  attr :made, :map, required: true
+  attr :plans, :map, required: true
+  attr :workers, :list, required: true
+  attr :current_scope, :map, required: true
+
+  defp said_message(assigns) do
+    ~H"""
+    <div class="by">
+      <b>{@message.actor.name}</b> <.time id={"#{@id}-at"} at={@message.at} />
+      <span :if={:work in @space.may && !@made[@message.number]} class="tools">
+        <.button
+          class="btn small make-issue"
+          phx-click="make-issue"
+          phx-value-number={@message.number}
+        >{gettext("Make an issue")}</.button>
+      </span>
+    </div>
+    <p class="said" phx-no-format><%= for part <- parts(@message.body) do %><b :if={part.name} class="at">{part.text}</b><%= if !part.name do %>{part.text}<% end %><% end %></p>
+    <.link
+      :if={issue = @made[@message.number]}
+      class="link"
+      navigate={~p"/spaces/#{@space.id}/board/#{issue.number}"}
+    >{issue.ref} {issue.title}</.link>
+    <.plan
+      :if={plan = @plans[@message.number]}
+      plan={plan}
+      me={@current_scope.member.id}
+      may?={:work in @space.may}
+      workers={@workers}
+    />
     """
   end
 

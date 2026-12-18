@@ -188,6 +188,7 @@ defmodule Agentboard.AccessTest do
       {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
       {Chats, :post, 5} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello", 1),
       {Chats, :thread, 3} => &Chats.thread(&1, chat(&2), 1),
+      {Chats, :threads, 3} => &Chats.threads(&1, chat(&2), [1]),
       {Chats, :seen, 3} => &Chats.seen(&1, chat(&2), 1),
       {Chats, :seen, 4} => &Chats.seen(&1, chat(&2), 1, [1]),
       {Epics, :list, 2} => &Epics.list(&1, &2.id),

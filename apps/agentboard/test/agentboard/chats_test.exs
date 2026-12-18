@@ -301,6 +301,43 @@ defmodule Agentboard.ChatsTest do
       end
     end
 
+    test "several threads are found by their top message or by a reply in them", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, _} = say(lead, space, "Two")
+      {:ok, [one, two], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(member, chat, "One, a", one.number)
+      {:ok, _} = reply(lead, chat, "One, b", one.number)
+      {:ok, _} = reply(member, chat, "Two, a", two.number)
+      {:ok, %{replies: [two_reply]}} = Chats.thread(scope(lead), chat.id, two.number)
+
+      assert {:ok, threads} =
+               Chats.threads(scope(lead), chat.id, [
+                 one.number,
+                 one.number,
+                 two_reply.number,
+                 1_000_000,
+                 nil
+               ])
+
+      assert Enum.sort(Map.keys(threads)) == [one.number, two.number]
+      assert texts(threads[one.number].replies) == ["One, a", "One, b"]
+      assert threads[one.number].top.number == one.number
+      assert threads[one.number].top.replies == 2
+
+      assert threads[one.number].top.last_reply_at ==
+               List.last(threads[one.number].replies).at
+
+      assert threads[two.number].top.number == two.number
+      assert threads[two.number].top.replies == 1
+      assert texts(threads[two.number].replies) == ["Two, a"]
+      assert hd(threads[two.number].replies).number == two_reply.number
+    end
+
     test "a thread is found by its top message or by a reply in it, and nothing else", %{
       lead: lead,
       space: space

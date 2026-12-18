@@ -313,7 +313,9 @@ defmodule Agentboard.PlansTest do
       assert [{message, plan}] = Map.to_list(plans)
       # The card belongs to that message.
       {:ok, messages, _} = Chats.recent(c.kim, general(c.space).id)
-      assert List.last(messages).number == message
+      assert [top] = messages
+      {:ok, %{replies: [reply]}} = Chats.thread(c.kim, general(c.space).id, top.number)
+      assert reply.number == message
       # Whoever mentioned it is asked.
       assert [%{issue: nil, chat: %{name: "General"}}] = Plans.waiting(c.kim)
       assert {:error, :invalid} = Plans.again(c.kim, plan.id, plan.version, "Smaller")
