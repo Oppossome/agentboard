@@ -390,6 +390,41 @@ defmodule Agentboard.ChatsTest do
       assert id == chat.id
     end
 
+    test "the replies after a number, oldest first, for a page that follows them", %{
+      lead: lead,
+      member: member,
+      space: space
+    } do
+      chat = general(space)
+      {:ok, _} = say(lead, space, "One")
+      {:ok, [one], false} = Chats.recent(scope(lead), chat.id)
+      {:ok, _} = reply(member, chat, "Two", one.number)
+      {:ok, _} = reply(lead, chat, "Three", one.number)
+      {:ok, _} = say(member, space, "Four")
+      {:ok, _} = reply(member, chat, "Five", one.number)
+
+      assert {:ok, [two, three, five], false} =
+               Chats.replies_since(scope(lead), chat.id, one.number)
+
+      assert texts([two, three, five]) == ["Two", "Three", "Five"]
+      assert Enum.map([two, three, five], & &1.body["reply_to"]) ==
+               [one.number, one.number, one.number]
+
+      # "Four" is a top message, and is no reply.
+      assert {:ok, [five], false} = Chats.replies_since(scope(lead), chat.id, three.number)
+      assert texts([five]) == ["Five"]
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), chat.id, five.number)
+
+      # Only in the chat asked about, and only for those who can read it.
+      {:ok, beta} = Chats.create(scope(lead), space.id, %{name: "Beta"})
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), beta.id, 0)
+
+      closed = space(lead, :private)
+      assert {:ok, [], false} = Chats.replies_since(scope(lead), general(closed).id, 0)
+      assert {:error, :not_found} = Chats.replies_since(scope(person()), general(closed).id, 0)
+      assert {:error, :forbidden} = Chats.replies_since(nil, chat.id, 0)
+    end
+
     test "a mention in a reply reaches the inbox with its thread", %{
       lead: lead,
       space: space

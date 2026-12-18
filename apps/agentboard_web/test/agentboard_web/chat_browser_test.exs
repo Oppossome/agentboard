@@ -4,7 +4,10 @@ defmodule AgentboardWeb.ChatBrowserTest do
   `mix precommit`, or with `mix test --only browser` in `apps/agentboard_web`.
   """
   use AgentboardWeb.BrowserCase
+  import Ecto.Query
   alias Agentboard.{Chats, Spaces}
+  alias Agentboard.Events.Event
+  alias Agentboard.Repo
   alias AgentboardWeb.{BadLine, Browser}
 
   # Waiting for the connection to come back. LiveView notices silence after two
@@ -43,6 +46,32 @@ defmodule AgentboardWeb.ChatBrowserTest do
   defp said(page), do: texts(page, "#messages")
   defp waiting(page), do: texts(page, "#waiting")
   defp draft(page), do: Browser.eval(page, "document.querySelector('#composer textarea').value")
+  defp thread_said(page), do: texts(page, "#thread-replies")
+  defp thread_waiting(page), do: texts(page, "#thread-waiting")
+
+  defp thread_draft(page),
+    do: Browser.eval(page, "document.querySelector('#thread-composer textarea')?.value")
+
+  defp thread_said_is(page, texts, seconds \\ 10) do
+    Browser.wait(
+      page,
+      "JSON.stringify([...document.querySelectorAll('#thread-replies .said')].map(p => p.textContent)) === #{inspect(Jason.encode!(texts))}",
+      seconds
+    )
+  end
+
+  defp root_of(page) do
+    Browser.eval(
+      page,
+      "Number(document.querySelector('#messages [id^=reply-]').id.split('-')[1])"
+    )
+  end
+
+  defp open_thread(page, root) do
+    Browser.eval(page, "document.querySelector('#reply-#{root}').click()")
+    Browser.wait(page, "document.querySelector('#thread-composer textarea')")
+    Browser.eval(page, "document.querySelector('#thread-composer textarea').focus()")
+  end
 
   defp texts(page, where) do
     Browser.eval(page, "[...document.querySelectorAll('#{where} .said')].map(p => p.textContent)")
@@ -258,6 +287,185 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.wait(page, "#{unread} === '1'")
     Browser.eval(page, "document.querySelector('#talk').scrollTop = 1e6")
     Browser.wait(page, "!#{unread}")
+  end
+
+  defp latest(space, member) do
+    {:ok, messages, _} = Chats.recent(scope(member), general(space).id)
+    messages |> Enum.max_by(& &1.number) |> Map.fetch!(:number)
+  end
+
+  defp number_of(id) do
+    Repo.one!(from e in Event, where: fragment("?->>'id'", e.body) == ^id, select: e.number)
+  end
+
+  test "a reply is in the thread, and counted under the message for both", %{page: page, other: other} do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+    open_thread(page, root)
+    thread_said_is(page, ["Root"])
+
+    Browser.type(page, "First back")
+    Browser.enter(page)
+    thread_said_is(page, ["Root", "First back"])
+    Browser.wait(page, "document.querySelector('#replies-#{root}').textContent.includes('1 reply')")
+    Browser.wait(other, "document.querySelector('#replies-#{root}')?.textContent.includes('1 reply')")
+    assert thread_draft(page) == ""
+  end
+
+  test "a reply from someone else comes into the open thread at once", %{page: page, space: space, dana: dana} do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+    open_thread(page, root)
+
+    {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "From dana", root)
+    thread_said_is(page, ["Root", "From dana"])
+    Browser.wait(page, "document.querySelector('#replies-#{root}').textContent.includes('1 reply')")
+  end
+
+  test "a thread draft is kept when the page is loaded again", %{page: page} do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+    open_thread(page, root)
+    Browser.type(page, "Not yet")
+
+    Browser.eval(page, "location.reload()")
+    Browser.wait(page, "window.samePage === undefined && document.querySelector('#thread-composer textarea')")
+    # The box is there before it is ready, and the draft comes back with it.
+    Browser.wait(page, "document.querySelector('#thread-composer textarea').value === 'Not yet'")
+    assert thread_draft(page) == "Not yet"
+    assert Browser.eval(page, "location.search") == "?at=#{root}"
+  end
+
+  test "a reply during a cut connection waits, then goes in the thread", %{
+    page: page,
+    proxy: line,
+    space: space,
+    dana: dana
+  } do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+    open_thread(page, root)
+
+    BadLine.set(line, :cut)
+    Browser.wait(page, "!liveSocket.isConnected()")
+    Browser.type(page, "While away")
+    Browser.enter(page)
+    assert thread_waiting(page) == ["While away"]
+
+    {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "From dana", root)
+    BadLine.set(line, :good)
+    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected')", @back)
+    thread_said_is(page, ["Root", "From dana", "While away"], @back)
+    assert thread_waiting(page) == []
+    assert thread_draft(page) == ""
+    assert same_page?(page)
+  end
+
+  test "another thread in the open panel keeps its own draft and reply target", %{page: page} do
+    say(page, "One")
+    wait_for(page, ["One"])
+    first = root_of(page)
+    say(page, "Two")
+    wait_for(page, ["One", "Two"])
+
+    second =
+      Browser.eval(
+        page,
+        "(() => { const roots = document.querySelectorAll('#messages [id^=reply-]'); return Number(roots[roots.length - 1].id.split('-')[1]) })()"
+      )
+
+    open_thread(page, first)
+    Browser.type(page, "For one")
+
+    # Open another thread while the panel is still open.
+    Browser.eval(page, "document.querySelector('#reply-#{second}').click()")
+    thread_said_is(page, ["Two"])
+    Browser.wait(page, "document.querySelector('#thread-composer textarea').value === ''")
+    assert thread_waiting(page) == []
+
+    Browser.eval(page, "document.querySelector('#thread-composer textarea').focus()")
+    Browser.type(page, "For two")
+    Browser.enter(page)
+    thread_said_is(page, ["Two", "For two"])
+    Browser.wait(page, "document.querySelector('#replies-#{second}').textContent.includes('1 reply')")
+    refute Browser.eval(page, "Boolean(document.querySelector('#replies-#{first}'))")
+
+    Browser.eval(page, "document.querySelector('#reply-#{first}').click()")
+    thread_said_is(page, ["One"])
+    Browser.wait(page, "document.querySelector('#thread-composer textarea').value === 'For one'")
+    assert thread_waiting(page) == []
+    Browser.eval(page, "document.querySelector('#thread-composer textarea').focus()")
+    Browser.enter(page)
+    thread_said_is(page, ["One", "For one"])
+  end
+
+  test "a reply sent in a long thread is scrolled into view", %{
+    page: page,
+    space: space,
+    dana: dana
+  } do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+
+    for i <- 1..12 do
+      {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Reply #{i}", root)
+    end
+
+    Browser.wait(page, "document.querySelector('#replies-#{root}')?.textContent.includes('12 replies')")
+    open_thread(page, root)
+    Browser.wait(page, "document.querySelectorAll('#thread-replies .msg').length === 13")
+    Browser.eval(page, "document.querySelector('#thread-composer textarea').focus()")
+    Browser.type(page, "Last word")
+    Browser.enter(page)
+
+    thread_said_is(page, ["Root"] ++ Enum.map(1..12, &"Reply #{&1}") ++ ["Last word"])
+
+    Browser.wait(
+      page,
+      """
+      (() => {
+        const box = document.querySelector('#thread-talk').getBoundingClientRect()
+        const last = [...document.querySelectorAll('#thread-replies .said')].pop().getBoundingClientRect()
+        return last.top >= box.top && last.bottom <= box.bottom
+      })()
+      """
+    )
+  end
+
+  test "a mention in a reply leads from the inbox into its thread", %{
+    page: page,
+    space: space,
+    dana: dana,
+    sam: sam
+  } do
+    {:ok, beta} = Chats.create(scope(dana), space.id, %{name: "Beta"})
+    Browser.wait(page, "document.querySelector('#menu-chat-#{beta.id}')")
+    Browser.eval(page, "document.querySelector('#menu-chat-#{beta.id}').click()")
+    Browser.wait(page, "location.pathname.endsWith('/chats/#{beta.id}')")
+
+    {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Root of the thread")
+    root = latest(space, dana)
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(scope(dana), general(space).id, id, "@#{sam.name} look in the thread", root)
+    reply = number_of(id)
+
+    Browser.wait(page, "document.querySelector('#rail-inbox .num')")
+    Browser.eval(page, "document.querySelector('#rail-inbox').click()")
+    Browser.wait(page, "document.querySelector('[id^=mention-].row')")
+    Browser.eval(page, "document.querySelector('[id^=mention-].row').click()")
+
+    Browser.wait(page, "document.querySelector('#thread-message-#{reply}.here')")
+    Browser.wait(page, """
+    (() => { const m = document.querySelector('#thread-message-#{reply}'); if (!m) return false
+    const a = m.getBoundingClientRect(), b = document.querySelector('#thread-talk').getBoundingClientRect()
+    return a.top >= b.top && a.bottom <= b.bottom })()
+    """)
+    Browser.wait(page, "!document.querySelector('#rail-inbox .num')")
   end
 
   test "typing @ suggests members, and picking one mentions them", %{

@@ -185,6 +185,7 @@ defmodule Agentboard.AccessTest do
       {Chats, :recent, 2} => &Chats.recent(&1, chat(&2)),
       {Chats, :recent, 3} => &Chats.recent(&1, chat(&2), before: 9),
       {Chats, :since, 3} => &Chats.since(&1, chat(&2), 0),
+      {Chats, :replies_since, 3} => &Chats.replies_since(&1, chat(&2), 0),
       {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
       {Chats, :post, 5} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello", 1),
       {Chats, :thread, 3} => &Chats.thread(&1, chat(&2), 1),

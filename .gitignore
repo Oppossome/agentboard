@@ -23,6 +23,9 @@ erl_crash.dump
 /tmp/
 /apps/*/tmp/
 
+# Local Postgres data started by the test setup.
+/.postgres/
+
 
 # Hex, Rebar and Mix archives, kept in the project by shell.nix.
 /.mix/

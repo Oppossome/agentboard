@@ -64,13 +64,18 @@ defmodule AgentboardWeb.Workplace do
       class="m"
       datetime={DateTime.to_iso8601(@at)}
       phx-hook=".LocalTime"
-      phx-update="ignore"
     >
       {Calendar.strftime(@at, "%Y-%m-%d %H:%M UTC")}
     </time>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".LocalTime">
       export default {
         mounted() {
+          this.show()
+        },
+        updated() {
+          this.show()
+        },
+        show() {
           const at = new Date(this.el.dateTime), today = at.toDateString() === new Date().toDateString()
           const time = {hour: "2-digit", minute: "2-digit"}
           this.el.textContent = today

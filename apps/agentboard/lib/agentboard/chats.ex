@@ -155,6 +155,25 @@ defmodule Agentboard.Chats do
   end
 
   @doc """
+  The replies in a chat after a number, oldest first, and whether there are more
+  after those. Each says in `reply_to` which top message it answers. For a page
+  that keeps the threads beside it, and the counts under their messages, up to date.
+  """
+  def replies_since(scope, chat_id, number) do
+    with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id) do
+      page =
+        Repo.all(
+          from e in replies(chat),
+            where: e.number > ^number,
+            order_by: e.number,
+            limit: @most
+        )
+
+      {:ok, page, length(page) == @most}
+    end
+  end
+
+  @doc """
   A thread: `{:ok, %{top: top, replies: replies}}`, with the top message and its
   replies, oldest first. The number may be that of a reply, and gives its thread.
   The top message says how many replies it has, as in `recent/3`. A message that
@@ -520,4 +539,9 @@ defmodule Agentboard.Chats do
   # threads have no `reply_to`, and are top messages too.
   defp messages(chat),
     do: posted(chat) |> where([e], is_nil(fragment("?->>'reply_to'", e.body)))
+
+  # The replies in a chat: the messages that answer another. Messages from before
+  # threads have no `reply_to`, and are top messages.
+  defp replies(chat),
+    do: posted(chat) |> where([e], not is_nil(fragment("?->>'reply_to'", e.body)))
 end
