@@ -65,7 +65,7 @@ defmodule Agentboard.ReviewTest do
       assert run.member_id == c.rex.id
       assert {:ok, %{files: :read, commands: :any, ask: []}} = Desk.tools(scope)
       assert {:ok, brief} = Desk.brief(scope)
-      assert %{commit: commit, by: "ada", earlier: []} = brief
+      assert %{commit: commit, by: "ada", earlier: [], brought_together: false} = brief
       assert commit == String.duplicate("a", 40)
 
       assert {:error, :no_problems} = Desk.reviewed(scope, {:failed, []})
@@ -177,6 +177,11 @@ defmodule Agentboard.ReviewTest do
       # It has to pass both checks again, because it's another commit.
       build(c.space, "b")
       {%{kind: :review}, scope} = next(c.space)
+
+      # Whoever checks it is told that it had to be brought together with something else.
+      assert {:ok, %{brought_together: true, earlier: earlier}} = Desk.brief(scope)
+      assert %{by: "the merge", version: 1, problems: ["It doesn't fit"]} = List.last(earlier)
+
       {:ok, _} = Desk.reviewed(scope, {:passed, "Fine"})
       assert %{issue: %{stage: "final", waiting: :review}} = now(c)
     end

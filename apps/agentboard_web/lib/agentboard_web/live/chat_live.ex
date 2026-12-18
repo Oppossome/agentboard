@@ -696,12 +696,13 @@ defmodule AgentboardWeb.ChatLive do
           this.arrivalsFor = document.querySelector(this.messagesSelector)
           if (this.arrivalsFor) this.arrivals.observe(this.arrivalsFor, {childList: true})
 
-          // The panel stays open when another thread is opened beside the chat.
+          // The panel stays open when another thread is opened beside the chat, and its
+          // body stays the same element.
           if (this.threadBody) {
             this.watch = new MutationObserver(() => this.retarget())
             this.watch.observe(this.threadBody, {
               attributes: true,
-              attributeFilter: ["id", "data-reply", "data-keep", "data-members"]
+              attributeFilter: ["data-reply", "data-keep", "data-members"]
             })
           }
         },
@@ -1072,7 +1073,7 @@ defmodule AgentboardWeb.ChatLive do
         >{gettext("Close")}</.link>
       </div>
       <div
-        id={"thread-body-#{@thread.top.number}"}
+        id="thread-body"
         class="thread-body"
         data-reply={@thread.top.number}
         data-keep={"thread:#{@current_scope.member.id}:#{@chat.id}:#{@thread.top.number}"}

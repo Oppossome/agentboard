@@ -765,20 +765,30 @@ defmodule Agentboard.Desk do
 
   defp to_review(issue, change) do
     earlier =
-      for %{how: how} = r when how != :merge <- issue.results do
+      for r <- issue.results do
         %{
           version: r.version,
           stage: r.stage_name,
           passed: r.passed,
           skipped: r.skipped,
-          by: if(how == :tests, do: "the tests", else: r.member.name),
+          by: checked_by(r),
           problems: r.problems,
           summary: r.summary
         }
       end
 
-    %{commit: change.commit, by: change.member_id |> member_name(), earlier: earlier}
+    %{
+      commit: change.commit,
+      by: change.member_id |> member_name(),
+      earlier: earlier,
+      # After any earlier version, because what was brought together is still in this one.
+      brought_together: Enum.any?(issue.results, &(&1.how == :merge))
+    }
   end
+
+  defp checked_by(%{how: :tests}), do: "the tests"
+  defp checked_by(%{how: :merge}), do: "the merge"
+  defp checked_by(result), do: result.member.name
 
   defp member_name(id), do: Repo.one!(from m in Member, where: m.id == ^id, select: m.name)
 

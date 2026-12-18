@@ -222,6 +222,33 @@ defmodule AgentboardRunner.RoundTest do
       assert git(c, ~w(show main:add.sh)) == "echo one and two"
     end
 
+    test "are checked by someone who knows that they had to be brought together", c do
+      both(c, write("add.sh", "echo one\n"), write("add.sh", "echo two\n"))
+      assert {:merge, nil} = step(c)
+      use_workflow(c, "Build and review")
+
+      script([
+        uses([write("add.sh", "echo two\n"), hand_in()]),
+        fn request ->
+          content = List.last(request["messages"])["content"]
+          assert content =~ "nothing of either side got lost"
+          assert content =~ ~s("by": "the merge")
+          assert content =~ "changed the same lines in the meantime, in add.sh"
+          uses({"show_changes", %{}})
+        end,
+        fn request ->
+          # What the first one wrote is gone, and that can be seen.
+          assert [changes] = results(request)
+          assert changes =~ "-echo one\n+echo two"
+          uses({"send_back", %{problems: ["echo one is gone"]}})
+        end
+      ])
+
+      assert {:work, _} = step(c)
+      assert {:review, _} = step(c)
+      assert %{stage: "build"} = now(c, 2)
+    end
+
     test "come back if the tests only fail together", c do
       tests = "[ ! -e one ] || [ ! -e two ] || { echo not both; exit 1; }"
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{tests: tests})

@@ -46,7 +46,6 @@ defmodule AgentboardWeb.ChatBrowserTest do
   defp said(page), do: texts(page, "#messages")
   defp waiting(page), do: texts(page, "#waiting")
   defp draft(page), do: Browser.eval(page, "document.querySelector('#composer textarea').value")
-  defp thread_said(page), do: texts(page, "#thread-replies")
   defp thread_waiting(page), do: texts(page, "#thread-waiting")
 
   defp thread_draft(page),

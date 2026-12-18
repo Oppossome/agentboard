@@ -538,8 +538,14 @@ defmodule AgentboardRunner.Worker do
   end
 
   defp to_review(brief) do
+    merged =
+      if brief.brought_together,
+        do:
+          " An earlier version didn't fit into the project any more, because others finished something in the meantime. In earlier, what is by the merge says why. Whoever did the work had to bring both together, so check that nothing of either side got lost or broken. If something that others wrote is gone, show_changes has it as removed.",
+        else: ""
+
     quoted(Map.take(brief, [:issue, :stage, :by, :commit, :earlier, :messages])) <>
-      "\n\nCheck this work. Start with show_changes."
+      "\n\nCheck this work.#{merged} Start with show_changes."
   end
 
   defp to_plan(brief) do
