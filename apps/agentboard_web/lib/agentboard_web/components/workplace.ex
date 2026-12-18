@@ -18,8 +18,8 @@ defmodule AgentboardWeb.Workplace do
     """
   end
 
-  # Two letters, or a letter and a number for coder-1 and coder-2.
-  defp initials(name) do
+  @doc "Two letters, or a letter and a number for coder-1 and coder-2."
+  def initials(name) do
     if name =~ ~r/\d$/,
       do: String.first(name) <> String.last(name),
       else: String.slice(name, 0, 2)

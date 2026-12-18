@@ -4,7 +4,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
   `mix precommit`, or with `mix test --only browser` in `apps/agentboard_web`.
   """
   use AgentboardWeb.BrowserCase
-  alias Agentboard.Chats
+  alias Agentboard.{Chats, Spaces}
   alias AgentboardWeb.{BadLine, Browser}
 
   # Waiting for the connection to come back. LiveView notices silence after two
@@ -258,5 +258,75 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.wait(page, "#{unread} === '1'")
     Browser.eval(page, "document.querySelector('#talk').scrollTop = 1e6")
     Browser.wait(page, "!#{unread}")
+  end
+
+  test "typing @ suggests members, and picking one mentions them", %{
+    page: page,
+    other: other,
+    sam: sam,
+    dana: dana,
+    space: space
+  } do
+    Browser.wait(page, "liveSocket.isConnected()")
+    # A member of the space who is an agent, and someone who isn't in it at all.
+    ada = agent(name: "ada")
+    {:ok, _} = Spaces.bring_in(scope(sam), space.id, ada.id)
+    person(name: "mei")
+
+    # People and agents of this space, each marked. Nobody else.
+    Browser.type(page, "@")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 2")
+    assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.person')")
+    assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.agent')")
+    refute Browser.eval(page, "!!document.querySelector('#mentions [role=option][data-name=mei]')")
+
+    # Arrows move through the list; Escape closes it.
+    assert Browser.eval(
+             page,
+             "document.querySelector('#mentions [role=option]').getAttribute('aria-selected')"
+           ) == "true"
+
+    Browser.press(page, "ArrowDown")
+
+    Browser.wait(
+      page,
+      "document.querySelectorAll('#mentions [role=option]')[1].getAttribute('aria-selected') === 'true'"
+    )
+
+    Browser.press(page, "ArrowUp")
+    Browser.wait(page, "document.querySelector('#mentions [role=option]').getAttribute('aria-selected') === 'true'")
+    Browser.press(page, "Escape")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 0")
+
+    # Typing on narrows it down; Tab picks without sending.
+    Browser.type(page, "ad")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 1")
+    assert Browser.eval(page, "document.querySelector('#mentions [role=option]').dataset.kind") ==
+             "agent"
+
+    Browser.press(page, "Tab")
+    Browser.wait(page, "document.querySelector('#composer textarea').value === '@ada '")
+    assert said(page) == []
+
+    # Enter picks too, and doesn't send while the list is open.
+    Browser.eval(page, """
+    (() => { const b = document.querySelector('#composer textarea')
+    b.value = ''; b.dispatchEvent(new Event('input')) })()
+    """)
+
+    Browser.type(page, "@")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 2")
+    Browser.enter(page)
+    Browser.wait(page, "document.querySelector('#composer textarea').value === '@#{dana.name} '")
+    assert said(page) == []
+
+    Browser.type(page, "hi")
+    Browser.enter(page)
+    wait_for(page, ["@#{dana.name} hi"])
+    wait_for(other, ["@#{dana.name} hi"])
+    assert Browser.eval(page, "document.querySelector('#messages .said .at')?.textContent") ==
+             "@#{dana.name}"
+
+    assert saved(sam, space) == ["@#{dana.name} hi"]
   end
 end

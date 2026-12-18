@@ -62,15 +62,30 @@ defmodule AgentboardWeb.ChatLive do
          {:ok, chats} <- Chats.list(scope, id),
          {:ok, workers} <- Issues.workers(scope, id),
          %{} = chat <- chat(chats, socket.assigns.chat_id) do
-      assign(socket,
-        page_title: "#{chat.name} · #{space.name}",
-        space: space,
-        chats: chats,
-        chat: chat,
-        count: length(members),
-        names: Map.new(members, &{&1.id, &1.name}),
-        workers: for(w <- workers, do: {w.name, w.id})
-      )
+      # Anyone who can read the space may know everyone in it, so the members are
+      # just those there, without the writer.
+      mentionable =
+        for m <- members,
+            m.id != scope.member.id,
+            do: %{name: m.name, kind: m.kind, initials: initials(m.name)}
+
+      socket =
+        assign(socket,
+          page_title: "#{chat.name} · #{space.name}",
+          space: space,
+          chats: chats,
+          chat: chat,
+          count: length(members),
+          names: Map.new(members, &{&1.id, &1.name}),
+          workers: for(w <- workers, do: {w.name, w.id}),
+          mentionable: mentionable
+        )
+
+      if connected?(socket) do
+        push_event(socket, "mentionable", %{members: mentionable})
+      else
+        socket
+      end
     else
       _ -> leave_hidden(socket)
     end
@@ -473,7 +488,17 @@ defmodule AgentboardWeb.ChatLive do
         phx-hook=".Composer"
         phx-update="ignore"
         data-keep={"chat:#{@current_scope.member.id}:#{@chat.id}"}
+        data-members={Jason.encode!(@mentionable)}
+        data-person={gettext("Person")}
+        data-agent={gettext("Agent")}
       >
+        <div
+          id="mentions"
+          class="mentions"
+          role="listbox"
+          aria-label={gettext("Members")}
+          hidden
+        ></div>
         <textarea
           name="text"
           class="entry"
@@ -483,7 +508,7 @@ defmodule AgentboardWeb.ChatLive do
           placeholder={gettext("Message %{chat}, or mention someone with @", chat: @chat.name)}
         ></textarea>
         <%!-- Not a submit button: before the page is ready, that would load it again. --%>
-        <button type="button" class="btn primary">{gettext("Send")}</button>
+        <button id="send" type="button" class="btn primary">{gettext("Send")}</button>
         <template>
           <div class="msg waiting">
             <.face member={@current_scope.member} />
@@ -615,6 +640,11 @@ defmodule AgentboardWeb.ChatLive do
         mounted() {
           this.box = this.el.querySelector("textarea")
           this.list = document.getElementById("waiting")
+          this.suggestions = this.el.querySelector("#mentions")
+          this.members = []
+          this.options = []
+          this.selected = 0
+          this.readMembers()
           let kept = {}
           try { kept = JSON.parse(sessionStorage.getItem(this.el.dataset.keep)) || {} } catch {}
           this.waiting = kept.waiting || []
@@ -623,13 +653,15 @@ defmodule AgentboardWeb.ChatLive do
             this.box.value = [kept.draft, this.box.value].filter(Boolean).join("\n")
           }
 
-          this.box.addEventListener("input", () => this.save())
-          this.box.addEventListener("keydown", e => {
-            if (e.key !== "Enter" || e.shiftKey || e.isComposing) return
-            e.preventDefault()
-            this.send()
+          this.handleEvent("mentionable", ({members}) => {
+            this.members = members || []
+            if (document.activeElement === this.box) this.suggest()
           })
-          this.el.querySelector("button").addEventListener("click", () => {
+          this.box.addEventListener("input", () => { this.save(); this.suggest() })
+          this.box.addEventListener("keydown", e => this.key(e))
+          this.box.addEventListener("click", () => this.close())
+          this.box.addEventListener("blur", () => this.close())
+          this.el.querySelector("#send").addEventListener("click", () => {
             this.send()
             this.box.focus()
           })
@@ -642,9 +674,129 @@ defmodule AgentboardWeb.ChatLive do
           this.save()
         },
         reconnected() { this.settle(); this.waiting.forEach(m => this.push(m)) },
-        destroyed() { this.arrivals.disconnect(); this.list.replaceChildren() },
+        destroyed() {
+          this.close()
+          this.arrivals.disconnect()
+          this.list.replaceChildren()
+        },
+
+        readMembers() {
+          try { this.members = JSON.parse(this.el.dataset.members) || [] } catch { this.members = [] }
+        },
+        key(e) {
+          if (this.isOpen()) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault()
+              this.move(e.key === "ArrowDown" ? 1 : -1)
+              return
+            }
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+              e.preventDefault()
+              this.pick(this.selected)
+              return
+            }
+            if (e.key === "Tab" && !e.shiftKey && !e.isComposing) {
+              e.preventDefault()
+              this.pick(this.selected)
+              return
+            }
+            if (e.key === "Escape") {
+              e.preventDefault()
+              this.close()
+              return
+            }
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") this.close()
+          }
+          if (e.key !== "Enter" || e.shiftKey || e.isComposing) return
+          e.preventDefault()
+          this.send()
+        },
+        // The @name being typed before the caret, if there is one.
+        mention() {
+          const before = this.box.value.slice(0, this.box.selectionStart)
+          const m = before.match(/(?:^|[^\w@.\/-])@([a-z0-9-]*)$/i)
+          if (!m) return null
+          return {query: m[1], start: before.length - m[1].length - 1}
+        },
+        suggest() {
+          const mention = this.mention()
+          if (!mention) { this.close(); return }
+          const query = mention.query.toLowerCase()
+          const options = this.members
+            .filter(m => m.name.toLowerCase().includes(query))
+            .sort((a, b) =>
+              Number(!a.name.toLowerCase().startsWith(query)) -
+              Number(!b.name.toLowerCase().startsWith(query)))
+          if (!options.length) { this.close(); return }
+          const changed = options.length !== this.options.length ||
+            options.some((m, i) => !this.options[i] || this.options[i].name !== m.name)
+          this.options = options
+          this.selected = changed ? 0 : Math.min(this.selected, options.length - 1)
+          this.render()
+          this.suggestions.hidden = false
+        },
+        close() {
+          this.options = []
+          this.selected = 0
+          if (!this.suggestions) return
+          this.suggestions.hidden = true
+          this.suggestions.replaceChildren()
+        },
+        isOpen() { return this.options.length > 0 && !this.suggestions.hidden },
+        move(by) {
+          if (!this.options.length) return
+          const count = this.options.length
+          this.selected = (this.selected + by + count) % count
+          this.render()
+          const item = this.suggestions.children[this.selected]
+          if (item) item.scrollIntoView({block: "nearest"})
+        },
+        pick(index) {
+          const mention = this.mention()
+          const member = this.options[index]
+          if (!mention || !member) { this.close(); return }
+          const value = this.box.value
+          let end = this.box.selectionStart
+          while (end < value.length && /[a-z0-9-]/i.test(value[end])) end++
+          const before = value.slice(0, mention.start)
+          const insert = "@" + member.name + " "
+          this.box.value = before + insert + value.slice(end)
+          const caret = (before + insert).length
+          this.box.setSelectionRange(caret, caret)
+          this.close()
+          this.save()
+          this.box.focus()
+        },
+        render() {
+          this.suggestions.replaceChildren(...this.options.map((member, i) => {
+            const item = document.createElement("button")
+            item.type = "button"
+            item.className = "mention"
+            item.setAttribute("role", "option")
+            item.setAttribute("aria-selected", i === this.selected ? "true" : "false")
+            item.dataset.name = member.name
+            item.dataset.kind = member.kind
+            const face = document.createElement("span")
+            face.className = "face " + member.kind
+            face.setAttribute("aria-hidden", "true")
+            face.textContent = member.initials
+            const name = document.createElement("b")
+            name.textContent = "@" + member.name
+            const kind = document.createElement("span")
+            kind.className = "m"
+            kind.textContent =
+              member.kind === "agent" ? this.el.dataset.agent : this.el.dataset.person
+            item.append(face, name, kind)
+            item.addEventListener("mousedown", e => {
+              e.preventDefault()
+              this.pick(i)
+            })
+            return item
+          }))
+        },
 
         send() {
+          this.close()
           const text = this.box.value.trim()
           if (!text) return
           const message = {id: newId(), text}

@@ -41,6 +41,29 @@ defmodule AgentboardWeb.ChatLiveTest do
     assert has_element?(elsewhere, "#chat-empty")
   end
 
+  test "the message box knows who may be mentioned here", %{conn: conn} do
+    lead = person()
+    [dana, coder] = [person(name: "dana"), agent(name: "coder-1")]
+    person(name: "mei")
+    space = space(lead, :private, [dana, coder])
+    {:ok, view, _} = open(conn, lead, space)
+
+    composer = view |> element("#composer") |> render()
+
+    [members] =
+      composer
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#composer")
+      |> LazyHTML.attribute("data-members")
+
+    assert Jason.decode!(members) == [
+             %{"name" => "dana", "kind" => "person", "initials" => "da"},
+             %{"name" => "coder-1", "kind" => "agent", "initials" => "c1"}
+           ]
+
+    assert has_element?(view, "#composer #mentions[role=listbox]")
+  end
+
   test "a message whose news got lost comes along with the next one", %{conn: conn} do
     lead = person()
     space = space(lead)

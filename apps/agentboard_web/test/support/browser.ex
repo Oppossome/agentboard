@@ -85,6 +85,23 @@ defmodule AgentboardWeb.Browser do
     :ok
   end
 
+  @doc "Presses a key that isn't text, such as ArrowDown, Tab or Escape."
+  def press(page, key) do
+    {code, number} =
+      case key do
+        "ArrowDown" -> {"ArrowDown", 40}
+        "ArrowUp" -> {"ArrowUp", 38}
+        "Tab" -> {"Tab", 9}
+        "Escape" -> {"Escape", 27}
+        _ -> raise ArgumentError, "unknown key: #{key}"
+      end
+
+    key = %{key: key, code: code, windowsVirtualKeyCode: number}
+    command(page, "Input.dispatchKeyEvent", Map.put(key, :type, "rawKeyDown"))
+    command(page, "Input.dispatchKeyEvent", Map.put(key, :type, "keyUp"))
+    :ok
+  end
+
   defp command({browser, session}, method, params), do: call(browser, session, method, params)
 
   defp call(browser, session, method, params) do
