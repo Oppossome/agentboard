@@ -20,11 +20,11 @@ defmodule Agentboard.Spaces.Role do
   @type t :: %__MODULE__{}
 
   @longest 24
-  @member [:work, :post, :review, :arrange_chats]
+  @member [:work, :post, :review, :call_meetings, :arrange_chats]
   @maintainer @member ++
                 [:take_back, :manage_members, :change_workflow, :change_settings, :skip_review]
 
-  @agent [:work, :post, :review]
+  @agent [:work, :post, :review, :call_meetings]
 
   @primary_key false
   schema "roles" do

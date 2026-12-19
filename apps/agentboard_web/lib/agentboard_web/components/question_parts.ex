@@ -1,7 +1,11 @@
 defmodule AgentboardWeb.QuestionParts do
-  @moduledoc "What an agent asks, and the answers to pick from."
+  @moduledoc """
+  What members ask each other, and the answers to pick from. Every page that shows a
+  question sends `answer`, `pass-question` and `typing`, and gives the first two to `act/3`.
+  """
   use AgentboardWeb, :html
   alias Agentboard.Issues.Question
+  alias Agentboard.Questions
 
   @doc "The question in words. Those that agentboard asks for an agent are the same each time."
   def asks(%{kind: :command}), do: gettext("May I run a command that isn't on the list?")
@@ -9,35 +13,125 @@ defmodule AgentboardWeb.QuestionParts do
   def asks(%{kind: :work}), do: gettext("May I take this issue?")
   def asks(%{text: text}), do: text
 
+  @doc "Where a question is shown."
+  def question_path(%{issue: %{number: number}} = q),
+    do: ~p"/spaces/#{q.space_id}/board/#{number}"
+
+  def question_path(%{meeting_id: id} = q) when id != nil,
+    do: ~p"/spaces/#{q.space_id}/meetings/#{id}"
+
+  def question_path(q),
+    do: ~p"/spaces/#{q.space_id}/chats/#{q.chat_id}?at=#{q.message_number}"
+
+  @doc "Who asks about what, in words. Needs the space as well."
+  def asked_about(%{issue: %{} = issue} = q) do
+    gettext("%{name} asks about %{ref} %{title} in %{space}",
+      name: q.member.name,
+      ref: issue.ref,
+      title: issue.title,
+      space: q.space.name
+    )
+  end
+
+  def asked_about(%{meeting: %{title: title}} = q) do
+    gettext("The meeting “%{title}” in %{space} couldn't agree",
+      title: title,
+      space: q.space.name
+    )
+  end
+
+  def asked_about(q) do
+    gettext("%{name} asks in %{space}, %{chat}",
+      name: q.member.name,
+      space: q.space.name,
+      chat: q.chat.name
+    )
+  end
+
+  @doc "The questions that are open, each with everyone who could answer it, people first."
+  def with_able(scope, questions) do
+    for %{state: :open} = q <- questions,
+        {:ok, people} <- [Questions.people(scope, q.id)],
+        {:ok, agents} <- [Questions.agents(scope, q.id)],
+        do: {q, people ++ agents}
+  end
+
+  @doc """
+  Does what someone chose. Returns `{:ok, done}` for `done/3`, `{:error, reason}`, or
+  `:nothing` if they chose nothing.
+  """
+  def act(scope, "answer", %{"answer" => %{"question" => id, "text" => text}}),
+    do: answered(Questions.answer(scope, id, text))
+
+  def act(scope, "answer", %{"question" => id, "answer" => value}),
+    do: answered(Questions.answer(scope, id, read(value)))
+
+  def act(scope, "pass-question", %{"question" => id, "to" => to}), do: pass(scope, id, to)
+
+  def act(scope, "pass-question", %{"to" => to}) do
+    case Map.to_list(to) do
+      [{_, ""}] -> :nothing
+      [{id, to}] -> pass(scope, id, to)
+    end
+  end
+
+  defp answered({:ok, question}), do: {:ok, {:answered, question}}
+  defp answered(error), do: error
+
+  defp pass(scope, id, to) do
+    with {:ok, _} <- Questions.give(scope, id, to), do: {:ok, {:passed, to}}
+  end
+
+  defp read(value) when value in ~w(once always no yes), do: String.to_existing_atom(value)
+  defp read(value), do: {:option, String.to_integer(value)}
+
+  @doc "What was done, in words. `names` has the name of each member by its id."
+  def done({:answered, %{meeting_id: id}}, _, _) when id != nil,
+    do: gettext("It's settled, and the meeting goes on")
+
+  def done({:answered, %{automation: nil, member_id: id}}, names, _),
+    do: gettext("%{name} has your answer", name: names[id])
+
+  def done({:answered, _}, _, _), do: gettext("The work goes on with your answer")
+  def done({:passed, me}, _, me), do: gettext("It's for you now")
+  def done({:passed, id}, names, _), do: gettext("%{name} was asked", name: names[id])
+
   attr :question, :map, required: true
   attr :me, :string, required: true
-  attr :people, :list, required: true, doc: "who may answer it"
+  attr :able, :list, required: true, doc: "who could answer it, see `with_able/2`"
   attr :form, :map, required: true
 
   @doc "A question that waits for an answer."
   def question(assigns) do
-    %{question: question, people: people, me: me} = assigns
+    %{question: question, able: able, me: me, form: form} = assigns
 
     assigns =
       assign(assigns,
         mine?: question.to_id == me,
-        could?: Enum.any?(people, &(&1.id == me)),
-        others: for(p <- people, p.id not in [me, question.to_id], do: {p.name, p.id})
+        could?: question.member_id != me and Enum.any?(able, &(&1.id == me)),
+        pass?: me in [question.to_id, question.member_id],
+        others:
+          for(
+            m <- able,
+            m.id not in [me, question.to_id, question.member_id],
+            do: {name(m), m.id}
+          ),
+        # There can be several questions. What someone types is for one of them.
+        form:
+          if(form.params["question"] == question.id, do: form, else: to_form(%{}, as: :answer))
       )
 
     ~H"""
     <section id={"question-#{@question.id}"} class="box">
-      <p class="m">
-        {gettext("%{name} asks, and waits for the answer", name: @question.member.name)}
-      </p>
+      <p class="m">{who_asks(@question)}</p>
       <b class="said">{asks(@question)}</b>
       <pre :if={@question.words != []} class="cmdbox" phx-no-format>{Enum.join(@question.words, " ")}</pre>
       <p :if={@question.why != ""} class="said">{@question.why}</p>
 
-      <div :if={@mine?} id="answers">
+      <div :if={@mine?} class="answers">
         <button
           :for={{value, title, text, first?} <- options(@question)}
-          id={"answer-#{value}"}
+          id={"answer-#{value}-#{@question.id}"}
           type="button"
           class="opt"
           phx-click="answer"
@@ -51,14 +145,15 @@ defmodule AgentboardWeb.QuestionParts do
         <.form
           :if={@question.kind == :question}
           for={@form}
-          id="own-answer"
-          class="stack"
+          id={"own-answer-#{@question.id}"}
+          class="own-answer stack"
           phx-change="typing"
           phx-submit="answer"
         >
           <input type="hidden" name="answer[question]" value={@question.id} />
           <.input
             field={@form[:text]}
+            id={"own-answer-text-#{@question.id}"}
             label={
               if @question.options == [],
                 do: gettext("Your answer"),
@@ -69,46 +164,64 @@ defmodule AgentboardWeb.QuestionParts do
             required
           />
           <div class="acts">
-            <.button id="send-answer" class="btn small">{gettext("Answer")}</.button>
+            <.button class="btn small">{gettext("Answer")}</.button>
           </div>
         </.form>
-        <p class="m"><.due question={@question} /></p>
-        <.pick
-          :if={@others != []}
-          id="pass-question"
-          event="pass-question"
-          name={"to[#{@question.id}]"}
-          saved=""
-          options={[{gettext("Someone else knows better…"), ""} | @others]}
-          label={gettext("Pass it on")}
-        />
       </div>
 
       <div :if={!@mine?}>
         {gettext("Waiting for %{name}.", name: @question.to.name)}
         <.button
           :if={@could?}
-          id="answer-myself"
-          class="btn small"
+          class="btn small myself"
           phx-click="pass-question"
           phx-value-question={@question.id}
           phx-value-to={@me}
         >{gettext("Answer it myself")}</.button>
-        <p class="m"><.due question={@question} /></p>
       </div>
+      <p :if={@question.due || @question.holds} class="m"><.due question={@question} /></p>
+      <.pick
+        :if={@pass? && @others != []}
+        id={"pass-question-#{@question.id}"}
+        event="pass-question"
+        name={"to[#{@question.id}]"}
+        saved=""
+        options={[{gettext("Someone else knows better…"), ""} | @others]}
+        label={gettext("Pass it on")}
+      />
     </section>
     """
   end
+
+  @doc "The name of a member to choose. It says which ones are agents."
+  def name(%{kind: :agent, name: name}), do: gettext("%{name}, an agent", name: name)
+  def name(%{name: name}), do: name
+
+  defp who_asks(%{meeting_id: id}) when id != nil,
+    do: gettext("The meeting couldn't agree on this, and waits for the answer")
+
+  defp who_asks(%{automation: automation}) when automation != nil,
+    do: gettext("An automation asks, and the work waits for the answer")
+
+  defp who_asks(%{holds: true} = q),
+    do: gettext("%{name} asks, and waits for the answer", name: q.member.name)
+
+  defp who_asks(q),
+    do: gettext("%{name} asks. No work waits for the answer.", name: q.member.name)
 
   attr :question, :map, required: true
 
   defp due(assigns) do
     ~H"""
-    <%= if @question.due do %>
-      {gettext("Without an answer, what the agent recommends counts from")}
-      <.time id={"due-#{@question.id}"} at={@question.due} />
-    <% else %>
-      {gettext("It waits for an answer. Silence never allows anything.")}
+    <%= cond do %>
+      <% @question.due && @question.to.kind == :agent -> %>
+        {gettext("Without an answer, a person is asked at")}
+        <.time id={"due-#{@question.id}"} at={@question.due} />
+      <% @question.due -> %>
+        {gettext("Without an answer, what the agent recommends counts from")}
+        <.time id={"due-#{@question.id}"} at={@question.due} />
+      <% true -> %>
+        {gettext("It waits for an answer. Silence never allows anything.")}
     <% end %>
     """
   end
@@ -148,14 +261,15 @@ defmodule AgentboardWeb.QuestionParts do
     do: question |> options() |> Enum.find_value(&(elem(&1, 0) == question.answer && elem(&1, 1)))
 
   attr :questions, :list, required: true
+  attr :id, :string, default: "answered"
 
   @doc "The questions that were answered already."
-  def answered(assigns) do
+  def answered_questions(assigns) do
     assigns =
       assign(assigns, :done, for(%{state: :answered} = q <- assigns.questions, do: q))
 
     ~H"""
-    <section :if={@done != []} id="answered">
+    <section :if={@done != []} id={@id}>
       <h4>{gettext("Questions")}</h4>
       <div :for={q <- Enum.reverse(@done)} id={"answered-#{q.id}"} class="round">
         <div>
@@ -177,7 +291,52 @@ defmodule AgentboardWeb.QuestionParts do
     """
   end
 
-  @doc "Reads what a button sent, for `Agentboard.Questions.answer/3`."
-  def read(value) when value in ~w(once always no yes), do: String.to_existing_atom(value)
-  def read(value), do: {:option, String.to_integer(value)}
+  attr :form, :map, required: true
+  attr :able, :list, required: true, doc: "who can be asked"
+
+  @doc "Asks someone. The page gets `typing`, `ask-someone` and `asking-someone`."
+  def ask_form(assigns) do
+    ~H"""
+    <.form
+      for={@form}
+      id="ask-form"
+      class="box stack"
+      phx-change="typing"
+      phx-submit="ask-someone"
+    >
+      <.input
+        field={@form[:text]}
+        type="textarea"
+        rows="3"
+        label={gettext("What do you want to know?")}
+        maxlength="2000"
+        required
+        phx-mounted={JS.focus()}
+      />
+      <.input
+        field={@form[:member]}
+        type="select"
+        label={gettext("Who knows it?")}
+        options={for m <- @able, do: {name(m), m.id}}
+      />
+      <span class="d">
+        {gettext(
+          "The answer comes to your inbox, and nothing waits for it. An agent only gives advice. If it can't answer, a person is asked."
+        )}
+      </span>
+      <div class="acts">
+        <.button id="send-question" class="btn small primary">{gettext("Ask")}</.button>
+        <.button type="button" class="btn small" phx-click="asking-someone">{gettext("Cancel")}</.button>
+      </div>
+    </.form>
+    """
+  end
+
+  @doc "Who someone can ask in a space. Nobody if their role doesn't let them."
+  def able(scope, space_id) do
+    case Questions.able(scope, space_id) do
+      {:ok, able} -> able
+      {:error, _} -> []
+    end
+  end
 end

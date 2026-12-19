@@ -6,7 +6,8 @@ defmodule AgentboardWeb.BoardLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.{Happened, IssueParts, PlanningParts, RunParts, SpaceParts}
-  import AgentboardWeb.QuestionParts, only: [answered: 1, question: 1]
+  import AgentboardWeb.QuestionParts, only: [answered_questions: 1, ask_form: 1, question: 1]
+  import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_results: 1]
   import AgentboardWeb.PlanParts, only: [plan: 1]
   alias Agentboard.{Chats, Epics, Events, Issues, Plans, Questions, Runs, Spaces, Workflow}
   alias AgentboardWeb.{PlanParts, QuestionParts}
@@ -39,6 +40,7 @@ defmodule AgentboardWeb.BoardLive do
             editing?: false,
             dropping?: false,
             planning?: false,
+            askable: nil,
             last: 0,
             first: 0,
             sent: socket.assigns.sent + 1,
@@ -54,6 +56,7 @@ defmodule AgentboardWeb.BoardLive do
      |> assign(again: to_form(%{}, as: :again), preset: Map.take(params, ["parent", "epic"]))
      |> assign(message: to_form(%{}, as: :message), back: to_form(%{}, as: :back))
      |> assign(skip: to_form(%{}, as: :skip), answer: to_form(%{}, as: :answer))
+     |> assign(ask: to_form(%{}, as: :ask))
      |> open(params["number"])}
   end
 
@@ -134,7 +137,7 @@ defmodule AgentboardWeb.BoardLive do
       {:ok, open} ->
         socket
         |> assign(page_title: "#{open.issue.ref} #{open.issue.title}", open: open)
-        |> assign(asking: asking(assigns.current_scope, open.issue))
+        |> assign(asking: QuestionParts.with_able(assigns.current_scope, open.issue.questions))
         |> load_history()
 
       {:error, _} ->
@@ -142,13 +145,6 @@ defmodule AgentboardWeb.BoardLive do
         |> put_flash(:error, gettext("That issue doesn't exist."))
         |> push_navigate(to: ~p"/spaces/#{assigns.id}/board")
     end
-  end
-
-  # Each question that is open, with who may answer it.
-  defp asking(scope, issue) do
-    for %{state: :open} = q <- issue.questions,
-        {:ok, people} <- [Questions.people(scope, q.id)],
-        do: {q, people}
   end
 
   # All of it the first time, and later only what is new.
@@ -405,24 +401,30 @@ defmodule AgentboardWeb.BoardLive do
     act(socket, &Issues.skip_review(&1, &2.id, number(turn), reason), &moved(&1, socket))
   end
 
-  def handle_event("answer", %{"answer" => %{"question" => id, "text" => text}}, socket),
-    do:
-      act(socket, fn scope, _ -> Questions.answer(scope, id, text) end, &answered_by(&1, socket))
-
-  def handle_event("answer", %{"question" => id, "answer" => value}, socket) do
-    answer = QuestionParts.read(value)
-    act(socket, fn scope, _ -> Questions.answer(scope, id, answer) end, &answered_by(&1, socket))
-  end
-
-  def handle_event("pass-question", %{"question" => id, "to" => to}, socket),
-    do: pass_question(socket, id, to)
-
-  def handle_event("pass-question", %{"to" => to}, socket) do
-    case Map.to_list(to) do
-      [{_, ""}] -> {:noreply, socket}
-      [{id, member_id}] -> pass_question(socket, id, member_id)
+  def handle_event(event, params, %{assigns: %{names: names, current_scope: scope}} = socket)
+      when event in ~w(answer pass-question) do
+    case QuestionParts.act(scope, event, params) do
+      :nothing -> {:noreply, socket}
+      done -> act(socket, fn _, _ -> done end, &QuestionParts.done(&1, names, scope.member.id))
     end
   end
+
+  # Who can be asked is only read when someone wants to.
+  def handle_event("asking-someone", params, %{assigns: assigns} = socket) do
+    able = if params["on"] == "true", do: QuestionParts.able(assigns.current_scope, assigns.id)
+    {:noreply, assign(socket, askable: able, ask: to_form(%{}, as: :ask))}
+  end
+
+  def handle_event("ask-someone", %{"ask" => %{"member" => id, "text" => text}}, socket) do
+    act(
+      socket,
+      &Questions.ask(&1, {:issue, &2.id}, id, text),
+      fn _ -> gettext("%{name} was asked", name: socket.assigns.names[id]) end
+    )
+  end
+
+  def handle_event("typing", %{"ask" => params}, socket),
+    do: {:noreply, assign(socket, :ask, to_form(params, as: :ask))}
 
   def handle_event("typing", %{"answer" => params}, socket),
     do: {:noreply, assign(socket, :answer, to_form(params, as: :answer))}
@@ -485,23 +487,12 @@ defmodule AgentboardWeb.BoardLive do
     end
   end
 
-  defp pass_question(socket, id, member_id) do
-    act(socket, fn scope, _ -> Questions.give(scope, id, member_id) end, fn _ ->
-      gave(socket, member_id)
-    end)
-  end
-
   defp gave(%{assigns: assigns}, member_id) do
     name = Enum.find_value(assigns.members, &(&1.id == member_id && &1.name))
 
     if member_id == assigns.current_scope.member.id,
       do: gettext("It's for you now"),
       else: gettext("%{name} was asked", name: name)
-  end
-
-  defp answered_by(question, socket) do
-    name = Enum.find_value(socket.assigns.members, &(&1.id == question.member_id && &1.name))
-    gettext("%{name} has your answer", name: name)
   end
 
   defp act(%{assigns: assigns} = socket, change, message) do
@@ -511,7 +502,7 @@ defmodule AgentboardWeb.BoardLive do
          socket
          |> assign(sending_back?: false, back: to_form(%{}, as: :back))
          |> assign(skipping?: false, skip: to_form(%{}, as: :skip), dropping?: false)
-         |> assign(answer: to_form(%{}, as: :answer))
+         |> assign(answer: to_form(%{}, as: :answer), askable: nil)
          |> put_flash(:info, message.(issue))
          |> again()}
 
@@ -784,6 +775,7 @@ defmodule AgentboardWeb.BoardLive do
             sent_back={i.id in @board.sent_back}
             skipped={i.id in @board.skipped}
             asking={i.id in @board.asking}
+            meeting={i.id in @board.meeting}
             waits={Map.get(@board.waits, i.id, [])}
             parts={@board.parts[i.id]}
             plan={@board.plans[i.id]}
@@ -875,6 +867,8 @@ defmodule AgentboardWeb.BoardLive do
       kinds: assigns.open.kinds,
       asking: assigns.asking,
       answer: assigns.answer,
+      askable: assigns.askable,
+      ask: assigns.ask,
       workflow: assigns.board.workflow,
       space: assigns.space,
       back: assigns.back,
@@ -920,8 +914,10 @@ defmodule AgentboardWeb.BoardLive do
   attr :issue, :map, required: true
   attr :stage, :map, required: true
   attr :kinds, :list, required: true
-  attr :asking, :list, required: true, doc: "each open question, with who may answer it"
+  attr :asking, :list, required: true, doc: "each open question, with who could answer it"
   attr :answer, :map, required: true
+  attr :askable, :any, required: true, doc: "who can be asked something, while someone does that"
+  attr :ask, :map, required: true
   attr :workflow, :map, required: true
   attr :space, :map, required: true
   attr :back, :map, required: true
@@ -972,7 +968,8 @@ defmodule AgentboardWeb.BoardLive do
       <b>{gettext("Nobody will do this")}</b>
       <p class="said">{@issue.dropped}</p>
     </div>
-    <.question :for={{q, people} <- @asking} question={q} people={people} me={@me} form={@answer} />
+    <.meeting_now :for={m <- @issue.meetings} :if={m.state == :open} meeting={m} />
+    <.question :for={{q, able} <- @asking} question={q} able={able} me={@me} form={@answer} />
     <.plan
       :if={@open.plan && @open.plan.state == :open}
       plan={@open.plan}
@@ -1204,6 +1201,19 @@ defmodule AgentboardWeb.BoardLive do
       form={@skip}
     />
 
+    <div :if={@may? && !@askable} class="acts">
+      <.button id="asking-someone" class="btn small" phx-click="asking-someone" phx-value-on="true">{gettext(
+        "Ask someone…"
+      )}</.button>
+      <.button
+        :if={:call_meetings in @space.may && !Enum.any?(@issue.meetings, &(&1.state == :open))}
+        id="call-meeting"
+        class="btn small"
+        navigate={~p"/spaces/#{@space.id}/meetings/new?issue=#{@issue.number}"}
+      >{gettext("Call a meeting")}</.button>
+    </div>
+    <.ask_form :if={@may? && @askable} form={@ask} able={@askable} />
+
     <.parts
       parts={@open.parts}
       issue={@issue}
@@ -1228,7 +1238,8 @@ defmodule AgentboardWeb.BoardLive do
       may?={@may?}
     />
     <.dropping :if={@may?} open?={@dropping?} form={@drop} parts?={@open.parts != []} />
-    <.answered questions={@issue.questions} />
+    <.answered_questions questions={@issue.questions} />
+    <.meeting_results meetings={@issue.meetings} />
     <.rounds results={@issue.results} />
     <.what_changed changes={@issue.changes} />
     """
@@ -1294,19 +1305,25 @@ defmodule AgentboardWeb.BoardLive do
     """
   end
 
-  # The agent whose turn it is. Not while it waits for an answer.
-  defp working_agent(%{asking: [_ | _]}), do: nil
+  # The agent whose turn it is. Not while the work waits for an answer or a meeting.
+  defp working_agent(%{asking: asking, issue: issue} = at) do
+    held? =
+      Enum.any?(asking, fn {q, _} -> q.holds end) or
+        Enum.any?(issue.meetings, &(&1.state == :open))
 
-  defp working_agent(%{issue: %{waiting: :review, reviewer: %{kind: :agent} = agent}}), do: agent
-  defp working_agent(%{issue: %{waiting: waiting}}) when waiting != nil, do: nil
+    if not held?, do: whose_turn(at)
+  end
 
-  defp working_agent(%{
+  defp whose_turn(%{issue: %{waiting: :review, reviewer: %{kind: :agent} = agent}}), do: agent
+  defp whose_turn(%{issue: %{waiting: waiting}}) when waiting != nil, do: nil
+
+  defp whose_turn(%{
          stage: %{type: :work},
          issue: %{claim: %{member: %{kind: :agent} = agent}}
        }),
        do: agent
 
-  defp working_agent(_), do: nil
+  defp whose_turn(_), do: nil
 
   attr :issue, :map, required: true
   attr :workflow, :map, required: true

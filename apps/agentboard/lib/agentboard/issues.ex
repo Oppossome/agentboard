@@ -20,6 +20,7 @@ defmodule Agentboard.Issues do
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Plan}
   alias Agentboard.Issues.{Question, Result, Words}
+  alias Agentboard.Meetings.Meeting
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
@@ -80,6 +81,7 @@ defmodule Agentboard.Issues do
          sent_back: sent_back(open, workflow),
          skipped: skipped(open ++ finished),
          asking: asking(space),
+         meeting: meeting(space),
          waits: Order.waits_for(space.id),
          parts: parts(space),
          plans: plans(space)
@@ -103,7 +105,18 @@ defmodule Agentboard.Issues do
   end
 
   defp asking(space) do
-    from(q in Question.open(), where: q.space_id == ^space.id, select: q.issue_id)
+    Repo.all(
+      from q in Question.open(),
+        join: m in assoc(q, :to),
+        where: q.space_id == ^space.id and not is_nil(q.issue_id) and q.holds,
+        where: m.kind == :person,
+        select: q.issue_id
+    )
+    |> MapSet.new()
+  end
+
+  defp meeting(space) do
+    from(m in Meeting.open(), where: m.space_id == ^space.id, select: m.issue_id)
     |> Repo.all()
     |> MapSet.new()
   end
@@ -168,7 +181,8 @@ defmodule Agentboard.Issues do
           claim: :member,
           changes: :member,
           results: :member,
-          questions: [:member, :to, :answered_by]
+          questions: [:member, :to, :answered_by, :given_by],
+          meetings: [:by, :turn_of, seats: :member]
         ])
 
       c = Moves.context(space, actor)
@@ -236,6 +250,23 @@ defmodule Agentboard.Issues do
           order_by: i.updated_at
       )
       |> Repo.preload([:space, claim: :member])
+    end)
+  end
+
+  @doc """
+  The issues where this member let someone else review or decide, and that still wait for
+  them, oldest first.
+  """
+  def passed_on(scope) do
+    with_actor(scope, fn actor ->
+      Repo.all(
+        from [issue: i] in Moves.query(),
+          join: s in subquery(Policy.own_spaces(actor)),
+          on: s.id == i.space_id,
+          where: i.waiting in [:review, :stuck] and i.passed_on_by_id == ^actor.id,
+          order_by: i.updated_at
+      )
+      |> Repo.preload([:space, :reviewer])
     end)
   end
 
@@ -708,7 +739,7 @@ defmodule Agentboard.Issues do
         true ->
           body = %{"asked" => member.name}
           {issue, events} = Moves.give_review(c, issue, member, body, issue.waiting)
-          {:ok, issue, events}
+          {:ok, Moves.follow_review(issue, c.actor), events}
       end
     end)
   end

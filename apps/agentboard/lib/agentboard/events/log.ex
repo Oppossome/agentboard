@@ -160,7 +160,9 @@ defmodule Agentboard.Events.Log do
         "claim.",
         "run.",
         "plan.",
-        "epic."
+        "epic.",
+        "question.",
+        "meeting."
       ])
 
   defp members(space_id) do

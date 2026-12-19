@@ -7,7 +7,8 @@ defmodule AgentboardWeb.IssueParts do
   attr :type, :atom, required: true, doc: "the type of the stage it's in"
   attr :sent_back, :boolean, required: true
   attr :skipped, :boolean, required: true
-  attr :asking, :boolean, default: false, doc: "whether an agent waits for an answer"
+  attr :asking, :boolean, default: false, doc: "whether the work waits for a person's answer"
+  attr :meeting, :boolean, default: false, doc: "whether there is a meeting about it"
   attr :open, :boolean, required: true
   attr :to, :string, required: true
   attr :waits, :list, default: [], doc: "the names of open issues that come first"
@@ -46,6 +47,8 @@ defmodule AgentboardWeb.IssueParts do
             <span class="chip warn">{gettext("Plan to approve")}</span>
           <% @plan == :asked -> %>
             <span class="chip">{gettext("Plan is made")}</span>
+          <% @meeting -> %>
+            <span class="chip">{gettext("In a meeting")}</span>
           <% @issue.waiting == :stuck -> %>
             <span class="chip warn">{gettext("Failed too often")}</span>
           <% @issue.waiting == :tests -> %>

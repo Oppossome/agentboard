@@ -18,6 +18,17 @@ defmodule AgentboardRunner.Tools do
   # Whoever checks work ends with one of these, and whoever does it with one of those.
   @checks ~w(show_changes approve send_back pass_on)
   @works ~w(write_message tick hand_in give_back)
+  # And these end the others.
+  @ends %{
+    "answer" => :advise,
+    "leave_to_a_person" => :advise,
+    "speak" => :turn,
+    "propose_result" => :turn,
+    "agree" => :turn,
+    "let_a_person_decide" => :turn,
+    "speak_up" => :listen,
+    "stay_silent" => :listen
+  }
   @asks %{
     "ask" => :question,
     "ask_for_command" => :command,
@@ -28,7 +39,8 @@ defmodule AgentboardRunner.Tools do
   def may(c) do
     with {:ok, may} <- Desk.tools(c.scope) do
       list? = match?(%{issue: %{checklist: [_ | _]}}, c.brief)
-      may = Map.merge(may, %{kind: c.kind, checklist?: list?})
+      # There's something to compare with, if work was handed in.
+      may = Map.merge(may, %{kind: c.kind, checklist?: list?, compare?: c.base != nil})
       nothing = %{files: :none, commands: :none, once: [], ask: may.ask -- [:files, :command]}
       {:ok, if(c.copy, do: may, else: Map.merge(may, nothing))}
     end
@@ -144,12 +156,24 @@ defmodule AgentboardRunner.Tools do
        "Gives the issue back if you can't finish it, so someone else can take it. Your work on it ends with this.",
        [{"reason", "string", "What you tried, and what is missing"}], []},
       {"ask",
-       "Asks a person something you can't decide or find out yourself. Your work stops here and goes on after the answer, so only ask what matters.",
+       "Asks someone something you can't decide or find out yourself. Your work stops here and goes on after the answer, so only ask what matters.",
        [
          {"question", "string", "One short question"},
          {"why", "string", "What they need to know to answer it"},
          {"options", "list",
           "Up to 6 answers to pick from, the one you recommend first. If nobody answers for hours, that one can count"}
+       ],
+       [
+         {"who", "string",
+          "The name of a person or an agent in workers who knows this best. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, the person who knows best is asked"}
+       ]},
+      {"call_meeting",
+       "Calls a meeting with other agents about this issue, when one answer isn't enough: there is more than one good way, or you disagree with what was found. Agents speak one after the other until all want the same. Your work stops here and goes on with the results.",
+       [
+         {"title", "string", "What it should settle, in a few words"},
+         {"why", "string", "What they need to know. They don't see your copy of the project"},
+         {"agenda", "list", "Up to 10 questions, each with one result. Few are better"},
+         {"with", "list", "The names of those who should come, at least one other agent"}
        ], []},
       {"ask_for_command",
        "Asks a person whether you may run a command that isn't allowed. Your work stops here and goes on after the answer.",
@@ -171,7 +195,28 @@ defmodule AgentboardRunner.Tools do
           "Each problem, where it is and what's wrong. All of them, not only the first"}
        ], []},
       {"pass_on", "Lets a person check it, if you can't. Your review ends with this.",
-       [{"reason", "string", "Why you can't"}], []}
+       [{"reason", "string", "Why you can't"}], []},
+      {"answer", "Answers the question. You're finished with this.",
+       [{"text", "string", "Short and plain. Say what you looked at, and how sure you are"}], []},
+      {"leave_to_a_person",
+       "Lets a person answer instead, if you don't know or it isn't yours to decide. You're finished with this.",
+       [{"reason", "string", "What you found, and why you can't answer it"}], []},
+      {"speak", "Says something in the meeting. Your turn ends with this.",
+       [{"text", "string", "Short and plain, about the point that it's about now"}], []},
+      {"propose_result",
+       "Proposes a result for the point that it's about now. It counts when every agent here agrees. Your turn ends with this.",
+       [
+         {"result", "string",
+          "The result itself, so clear that someone who wasn't there can follow it"}
+       ], []},
+      {"agree", "Agrees to the proposal as it is. Your turn ends with this.", [],
+       [{"text", "string", "Only if something has to be said about it"}]},
+      {"let_a_person_decide",
+       "Lets a person decide about this point, if you can't agree or it isn't yours to decide. Your turn ends with this.",
+       [{"why", "string", "What the choices are, and what speaks for each"}], []},
+      {"speak_up", "Posts this under their last message. You're finished with this.",
+       [{"text", "string", "Short, plain and useful"}], []},
+      {"stay_silent", "Says nothing. You're finished with this.", [], []}
     ]
   end
 
@@ -200,7 +245,9 @@ defmodule AgentboardRunner.Tools do
   defp allowed?(name, may) when name in @reads, do: may.files in [:read, :change]
   defp allowed?(name, may) when name in @writes, do: may.files == :change
   defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
-  defp allowed?("show_changes", may), do: may.kind == :review and may.files == :read
+  defp allowed?("show_changes", may), do: may.compare? and may.files == :read
+  defp allowed?("call_meeting", may), do: may.meet
+  defp allowed?(name, may) when is_map_key(@ends, name), do: @ends[name] == may.kind
   defp allowed?("tick", may), do: may.kind == :work and may.checklist?
   defp allowed?("propose_split", may), do: may.kind in [:work, :plan]
   defp allowed?(name, may) when name in @checks, do: may.kind == :review
@@ -325,8 +372,15 @@ defmodule AgentboardRunner.Tools do
       kind: :question,
       text: args["question"],
       why: args["why"],
-      options: args["options"]
+      options: args["options"],
+      who: if(String.trim(args["who"] || "") != "", do: args["who"])
     })
+  end
+
+  defp do_call("call_meeting", args, c, _) do
+    %{"title" => title, "why" => why, "agenda" => items, "with" => names} = args
+    meeting = %{title: title, why: why, items: items, with: names}
+    ended(c, Desk.call_meeting(c.scope, meeting), "Called a meeting: " <> title, why)
   end
 
   defp do_call("ask_for_command", %{"command" => command, "why" => why}, c, may) do
@@ -347,6 +401,34 @@ defmodule AgentboardRunner.Tools do
 
   defp do_call("ask_to_change_files", %{"plan" => plan}, c, _),
     do: ask(c, %{kind: :files, text: "May I change files for this issue?", why: plan})
+
+  ## What others asked, meetings and listening
+
+  defp do_call("answer", %{"text" => text}, c, _),
+    do: ended(c, Desk.advise(c.scope, text), "Answered", text)
+
+  defp do_call("leave_to_a_person", %{"reason" => reason}, c, _),
+    do: ended(c, Desk.pass_question(c.scope, reason), "Left it to a person", reason)
+
+  defp do_call("speak", %{"text" => text}, c, _),
+    do: ended(c, Desk.speak(c.scope, :said, text), "Spoke", text)
+
+  defp do_call("propose_result", %{"result" => text}, c, _),
+    do: ended(c, Desk.speak(c.scope, :proposed, text), "Proposed a result", text)
+
+  defp do_call("agree", args, c, _) do
+    text = args["text"] || ""
+    ended(c, Desk.speak(c.scope, :agreed, text), "Agreed", text)
+  end
+
+  defp do_call("let_a_person_decide", %{"why" => why}, c, _),
+    do: ended(c, Desk.let_decide(c.scope, why), "Left it to a person", why)
+
+  defp do_call("speak_up", %{"text" => text}, c, _),
+    do: ended(c, Desk.speak_up(c.scope, text), "Spoke up", text)
+
+  defp do_call("stay_silent", _, c, _),
+    do: ended(c, Desk.stay_silent(c.scope), "Had nothing to add", nil)
 
   ## A review
 
@@ -369,15 +451,15 @@ defmodule AgentboardRunner.Tools do
   end
 
   defp do_call("approve", %{"summary" => summary}, c, _),
-    do: review(c, Desk.reviewed(c.scope, {:passed, summary}), "Approved it", summary)
+    do: ended(c, Desk.reviewed(c.scope, {:passed, summary}), "Approved it", summary)
 
   defp do_call("send_back", %{"problems" => problems}, c, _) do
     text = Enum.map_join(problems, "\n", &("- " <> &1))
-    review(c, Desk.reviewed(c.scope, {:failed, problems}), "Sent it back", text)
+    ended(c, Desk.reviewed(c.scope, {:failed, problems}), "Sent it back", text)
   end
 
   defp do_call("pass_on", %{"reason" => reason}, c, _),
-    do: review(c, Desk.pass_on(c.scope, reason), "Left it to a person", reason)
+    do: ended(c, Desk.pass_on(c.scope, reason), "Left it to a person", reason)
 
   ## The issue
 
@@ -451,13 +533,13 @@ defmodule AgentboardRunner.Tools do
     end
   end
 
-  # Whoever was asked has to look at the same commit, so `Agentboard.Desk` may refuse it.
-  defp review(c, {:ok, _}, text, details) do
+  # `Agentboard.Desk` refuses what isn't asked any more, such as a review of an old commit.
+  defp ended(c, refused, _, _) when elem(refused, 0) == :error, do: refused(c, refused)
+
+  defp ended(c, _, text, details) do
     Desk.step(c.scope, :did, text, details)
     :end
   end
-
-  defp review(c, refused, _, _), do: refused(c, refused)
 
   defp ask(c, question) do
     case Desk.ask(c.scope, question) do
@@ -484,7 +566,11 @@ defmodule AgentboardRunner.Tools do
   defp why(:invalid), do: "something is empty, too long or too much."
   defp why(:no_problems), do: "list what is wrong."
   defp why(:nobody), do: "nobody here can decide about it."
-  defp why(:moved), do: "the issue moved in the meantime."
+  defp why(:moved), do: "something changed in the meantime."
+  defp why(:no_other_agent), do: "a meeting needs another agent that can work."
+  defp why(:no_proposal), do: "there is no proposal to agree to."
+  defp why(:there_already), do: "there is a meeting about it already."
+  defp why({:not_here, name}), do: "there is nobody called #{name} here who can do that."
 
   defp why(%Ecto.Changeset{errors: errors}),
     do: Enum.map_join(errors, ", ", fn {_, {t, _}} -> t end)

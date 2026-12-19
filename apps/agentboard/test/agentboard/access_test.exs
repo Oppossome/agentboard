@@ -13,6 +13,7 @@ defmodule Agentboard.AccessTest do
     Events,
     Issues,
     Jobs,
+    Meetings,
     Members,
     Permissions,
     Plans,
@@ -101,6 +102,40 @@ defmodule Agentboard.AccessTest do
     end
   end
 
+  # A meeting in the space, called by the lead, or again the same wrong id.
+  defp meeting(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      _ ->
+        agent = agent()
+
+        meeting =
+          Repo.insert!(%Meetings.Meeting{
+            space_id: space.id,
+            by_id: space.lead_id,
+            title: "Colors",
+            items: [%{"text" => "Which?"}],
+            most: 12
+          })
+
+        for {id, n} <- [{space.lead_id, 0}, {agent.id, 1}],
+            do:
+              Repo.insert!(%Meetings.Seat{
+                meeting_id: meeting.id,
+                member_id: id,
+                position: n,
+                answer: :joined
+              })
+
+        meeting.id
+    end
+  end
+
+  defp agenda(space),
+    do: %{"title" => "Colors", "items" => ["Which?"], "members" => [space.lead_id]}
+
   # An epic of the space, and a plan for that issue, or again the same wrong id.
   defp epic(space) do
     case issue(space) do
@@ -188,6 +223,7 @@ defmodule Agentboard.AccessTest do
       {Chats, :replies_since, 3} => &Chats.replies_since(&1, chat(&2), 0),
       {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
       {Chats, :post, 5} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello", 1),
+      {Chats, :speak_up, 5} => &Chats.speak_up(&1, chat(&2), Ecto.UUID.generate(), "Hello", nil),
       {Chats, :thread, 3} => &Chats.thread(&1, chat(&2), 1),
       {Chats, :threads, 3} => &Chats.threads(&1, chat(&2), [1]),
       {Chats, :seen, 3} => &Chats.seen(&1, chat(&2), 1),
@@ -233,6 +269,22 @@ defmodule Agentboard.AccessTest do
       {Issues, :drop, 3} => &Issues.drop(&1, issue(&2), "No"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
       {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
+      {Meetings, :list, 2} => &Meetings.list(&1, &2.id),
+      {Meetings, :now, 2} => &Meetings.now(&1, &2.id),
+      {Meetings, :in_chat, 2} => &Meetings.in_chat(&1, chat(&2)),
+      {Meetings, :get, 2} => &Meetings.get(&1, meeting(&2)),
+      {Meetings, :able, 2} => &Meetings.able(&1, &2.id),
+      {Meetings, :call, 3} => &Meetings.call(&1, &2.id, agenda(&2)),
+      {Meetings, :answer, 3} => &Meetings.answer(&1, meeting(&2), :joined),
+      {Meetings, :say, 4} => &Meetings.say(&1, meeting(&2), Ecto.UUID.generate(), "Hello"),
+      {Meetings, :settle, 4} => &Meetings.settle(&1, meeting(&2), 1, "Blue"),
+      {Meetings, :finish, 2} => &Meetings.finish(&1, meeting(&2)),
+      {Meetings, :close, 2} => &Meetings.close(&1, meeting(&2)),
+      {Questions, :able, 2} => &Questions.able(&1, &2.id),
+      {Questions, :agents, 2} => &Questions.agents(&1, question(&2)),
+      {Questions, :ask, 4} => &Questions.ask(&1, {:issue, issue(&2)}, &2.lead_id, "Why?"),
+      {Questions, :close, 2} => &Questions.close(&1, question(&2)),
+      {Questions, :in_chat, 2} => &Questions.in_chat(&1, chat(&2)),
       {Questions, :people, 2} => &Questions.people(&1, question(&2)),
       {Questions, :answer, 3} => &Questions.answer(&1, question(&2), {:option, 1}),
       {Questions, :give, 3} => &Questions.give(&1, question(&2), &2.lead_id),
@@ -293,6 +345,9 @@ defmodule Agentboard.AccessTest do
       {Issues, :waiting, 1} => &Issues.waiting/1,
       {Issues, :notices, 1} => &Issues.notices/1,
       {Plans, :waiting, 1} => &Plans.waiting/1,
+      {Issues, :passed_on, 1} => &Issues.passed_on/1,
+      {Meetings, :waiting, 1} => &Meetings.waiting/1,
+      {Questions, :asked, 1} => &Questions.asked/1,
       {Questions, :waiting, 1} => &Questions.waiting/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
@@ -316,6 +371,7 @@ defmodule Agentboard.AccessTest do
             Events,
             Issues,
             Jobs,
+            Meetings,
             Members,
             Plans,
             Questions,
@@ -397,6 +453,12 @@ defmodule Agentboard.AccessTest do
           :delete_role,
           :skip_review,
           :post,
+          :speak_up,
+          :able,
+          :call,
+          :say,
+          :settle,
+          :close,
           :seen,
           :create,
           :change,
@@ -473,6 +535,9 @@ defmodule Agentboard.AccessTest do
           :decide,
           :ask_someone,
           :answer,
+          :call,
+          :say,
+          :settle,
           :drop,
           :ask,
           :approve,
@@ -536,9 +601,11 @@ defmodule Agentboard.AccessTest do
   # for everyone in it.
   @needs %{
     work: ~w(create_issue create_from_message claim give renew change_kind write answer
-             edit tick wait_for drop finish reopen change_plan ask approve decline again)a,
+             edit tick wait_for drop finish reopen change_plan ask approve decline again
+             able meeting_settle)a,
     take_back: ~w(stop)a,
-    post: ~w(post)a,
+    post: ~w(post meeting_say)a,
+    call_meetings: ~w(meeting_call meeting_able)a,
     review: ~w(decide ask_someone)a,
     arrange_chats: ~w(create change archive bring_back)a,
     manage_members: ~w(let_in bring_in remove)a,
@@ -589,6 +656,8 @@ defmodule Agentboard.AccessTest do
         name = if module in [Epics, Plans] and name == :change, do: :change_plan, else: name
         # Only a person lets someone else answer.
         name = if {module, name} == {Questions, :give}, do: :answer, else: name
+        # A meeting has rules of its own for some of these words.
+        name = if module == Meetings, do: :"meeting_#{name}", else: name
         needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
 
         allowed? =
@@ -602,7 +671,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->
@@ -617,10 +686,10 @@ defmodule Agentboard.AccessTest do
     {:ok, roles} = Spaces.roles(scope(lead), space(lead).id)
     roles = Map.new(roles, &{&1.key, &1.permissions})
     assert Map.keys(roles) == ~w(agent lead maintainer member)
-    assert roles["agent"] == [:work, :post, :review]
+    assert roles["agent"] == [:work, :post, :review, :call_meetings]
     assert roles["lead"] == Permissions.space()
     assert roles["lead"] -- roles["maintainer"] == [:manage_roles]
-    assert roles["member"] == ~w(work post review arrange_chats)a
+    assert roles["member"] == ~w(work post review call_meetings arrange_chats)a
   end
 
   defp dump(id), do: Ecto.UUID.dump!(id)

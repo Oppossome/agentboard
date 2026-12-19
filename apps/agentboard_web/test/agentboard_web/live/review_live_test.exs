@@ -104,13 +104,13 @@ defmodule AgentboardWeb.ReviewLiveTest do
 
     {:ok, theirs, _} = live(c.as_dana, c.path)
     assert has_element?(theirs, "#question-#{question.id}", "Waiting for sam")
-    refute has_element?(theirs, "#answer-1")
+    refute has_element?(theirs, "button[phx-value-answer='1']")
     render_click(theirs, "answer", %{"question" => question.id, "answer" => "1"})
     assert [_] = Questions.waiting(scope(c.sam))
 
     {:ok, view, _} = live(c.as_sam, c.path)
     refute has_element?(view, "#agent-now")
-    view |> element("#answer-2") |> render_click()
+    view |> element("button[phx-value-answer='2']") |> render_click()
     refute has_element?(view, "#question-#{question.id}")
     assert has_element?(view, "#answered-#{question.id}", "Red")
     assert has_element?(theirs, "#answered-#{question.id}", "Red")
@@ -121,17 +121,21 @@ defmodule AgentboardWeb.ReviewLiveTest do
     question = ask(c, @which)
     {:ok, view, _} = live(c.as_sam, c.path)
     {:ok, theirs, _} = live(c.as_dana, c.path)
-    view |> form("#pass-question", to: %{question.id => c.dana.id}) |> render_change()
-    refute has_element?(view, "#answer-1")
-    assert has_element?(theirs, "#answer-1")
 
-    view |> element("#answer-myself") |> render_click()
-    assert has_element?(view, "#answer-1")
-    theirs |> element("#answer-myself") |> render_click()
+    view
+    |> form("#pass-question-#{question.id}", to: %{question.id => c.dana.id})
+    |> render_change()
 
-    theirs |> form("#own-answer", answer: %{text: "Gre"}) |> render_change()
-    assert has_element?(theirs, "#own-answer input[value=Gre]")
-    theirs |> form("#own-answer", answer: %{text: "Green"}) |> render_submit()
+    refute has_element?(view, "button[phx-value-answer='1']")
+    assert has_element?(theirs, "button[phx-value-answer='1']")
+
+    view |> element("button.myself") |> render_click()
+    assert has_element?(view, "button[phx-value-answer='1']")
+    theirs |> element("button.myself") |> render_click()
+
+    theirs |> form(".own-answer", answer: %{text: "Gre"}) |> render_change()
+    assert has_element?(theirs, ".own-answer input[value=Gre]")
+    theirs |> form(".own-answer", answer: %{text: "Green"}) |> render_submit()
     assert has_element?(view, "#answered-#{question.id}", "Green")
     assert has_element?(view, "#answered-#{question.id}", "dana")
   end
@@ -143,8 +147,8 @@ defmodule AgentboardWeb.ReviewLiveTest do
     question = ask(c, @command)
     {:ok, view, _} = live(c.as_sam, c.path)
     assert has_element?(view, "#question-#{question.id} .cmdbox", "make all")
-    refute has_element?(view, "#own-answer")
-    view |> element("#answer-always") |> render_click()
+    refute has_element?(view, ".own-answer")
+    view |> element("button[phx-value-answer=always]") |> render_click()
     {:ok, {settings, _}} = Spaces.settings(scope(c.sam), c.space.id)
     assert settings.command_list == ["make all"]
     assert has_element?(view, "#answered-#{question.id}", "Always allow it here")

@@ -7,7 +7,7 @@ defmodule AgentboardWeb.Auth do
   use Gettext, backend: AgentboardWeb.Gettext
   import Phoenix.Controller
   import Plug.Conn
-  alias Agentboard.{Accounts, Chats, Events, Issues, Plans, Questions, Runs, Spaces}
+  alias Agentboard.{Accounts, Chats, Events, Issues, Meetings, Plans, Questions, Runs, Spaces}
   alias Phoenix.LiveView
 
   @doc "Puts the scope of the logged-in member in `current_scope`, or `nil`."
@@ -65,8 +65,10 @@ defmodule AgentboardWeb.Auth do
 
     * `spaces` - those the member is in, with how much is new in each
     * `unread` - the same for each chat, by its id
-    * `inbox` - what needs the member, as lists: `questions` and `plans` of agents, `requests` to join,
-      `reviews` of issues, `notices` about issues and `mentions`
+    * `inbox` - what needs the member, as lists: `questions`, `plans` of agents, `requests` to join,
+      `reviews` of issues, `meetings` to join or that ended, `answers` to what they asked, `notices`
+      about issues and `mentions`
+    * `asked` - what waits for others: `questions` and `issues` that they passed on
     * `running` - how many agents are running
 
   Pages get `{:agentboard, message}` as well, to read again what they show, except for
@@ -109,6 +111,7 @@ defmodule AgentboardWeb.Auth do
 
   defp rail(scope) do
     unread = Chats.unread(scope)
+    {answers, open} = scope |> Questions.asked() |> Enum.split_with(&(&1.state == :answered))
     in_space = Enum.group_by(unread, & &1.space_id, & &1.count)
 
     %{
@@ -121,9 +124,12 @@ defmodule AgentboardWeb.Auth do
         plans: Plans.waiting(scope),
         requests: Spaces.requests(scope),
         reviews: Issues.waiting(scope),
+        meetings: Meetings.waiting(scope),
+        answers: answers,
         notices: Issues.notices(scope),
         mentions: Chats.mentions(scope)
-      }
+      },
+      asked: %{questions: open, issues: Issues.passed_on(scope)}
     }
   end
 

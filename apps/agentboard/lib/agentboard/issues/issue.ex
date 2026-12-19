@@ -51,6 +51,8 @@ defmodule Agentboard.Issues.Issue do
     belongs_to :space, Agentboard.Spaces.Space
     belongs_to :by, Member
     belongs_to :reviewer, Member
+    # The person who let the reviewer decide in their place, and follows it.
+    belongs_to :passed_on_by, Member
     belongs_to :epic, Agentboard.Issues.Epic
     # The issue that this one is a part of.
     belongs_to :parent, __MODULE__
@@ -62,6 +64,7 @@ defmodule Agentboard.Issues.Issue do
     has_one :claim, Claim, where: [ended_at: nil]
     has_many :claims, Claim, preload_order: [asc: :number]
     has_many :questions, Agentboard.Issues.Question, preload_order: [asc: :inserted_at]
+    has_many :meetings, Agentboard.Meetings.Meeting, preload_order: [asc: :inserted_at]
     has_many :results, Result, preload_order: [asc: :inserted_at]
     timestamps()
   end

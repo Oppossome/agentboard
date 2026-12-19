@@ -7,6 +7,8 @@ defmodule Agentboard.Chats.Chat do
   schema "chats" do
     field :name, :string
     field :purpose, :string, default: ""
+    # Whether agents may say something here without being mentioned. That costs money.
+    field :speak_up, :boolean, default: false
     field :archived_at, :utc_datetime_usec
     belongs_to :space, Agentboard.Spaces.Space
     timestamps()
@@ -24,7 +26,8 @@ defmodule Agentboard.Chats.Chat do
 
   def changeset(chat, attrs) do
     # The name of General stays, so it isn't read from the form.
-    fields = if chat.id && general?(chat), do: [:purpose], else: [:name, :purpose]
+    fields =
+      if chat.id && general?(chat), do: [:purpose, :speak_up], else: [:name, :purpose, :speak_up]
 
     chat
     |> cast(attrs, fields)

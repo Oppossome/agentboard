@@ -8,9 +8,10 @@ defmodule AgentboardWeb.Happened do
   attr :event, :map, required: true
 
   def happened(assigns) do
-    {before, link, rest} = around(event_text(assigns.event), assigns.event.body["ref"])
+    {name, to} = about(assigns.event)
+    {before, link, rest} = around(event_text(assigns.event), name)
     said = said(assigns.event)
-    assigns = assign(assigns, before: before, link: link, rest: rest, said: said)
+    assigns = assign(assigns, before: before, link: link, to: to, rest: rest, said: said)
 
     ~H"""
     <div id={@id} class="item">
@@ -20,14 +21,24 @@ defmodule AgentboardWeb.Happened do
           <b>{if @event.actor, do: @event.actor.name, else: gettext("agentboard")}</b>
           <.time id={"#{@id}-at"} at={@event.at} />
         </div>
-        <p phx-no-format>{@before}<.link :if={@link} class="link" navigate={~p"/spaces/#{@event.space_id}/board/#{@event.body["number"]}"}>{@link}</.link>{@rest}</p>
+        <p phx-no-format>{@before}<.link :if={@link} class="link" navigate={@to}>{@link}</.link>{@rest}</p>
         <p :if={@said} class="said">{@said}</p>
       </div>
     </div>
     """
   end
 
-  # The name of the issue in the text becomes a link.
+  # What an event is about, as it's called in the text, and where that is.
+  defp about(%{body: %{"meeting" => id, "title" => title}} = event),
+    do: {title, ~p"/spaces/#{event.space_id}/meetings/#{id}"}
+
+  defp about(%{kind: "question." <> _, body: %{"chat" => id, "name" => name}} = event),
+    do: {name, ~p"/spaces/#{event.space_id}/chats/#{id}?at=#{event.body["message"]}"}
+
+  defp about(%{body: body} = event),
+    do: {body["ref"], ~p"/spaces/#{event.space_id}/board/#{body["number"] || 0}"}
+
+  # That name in the text becomes a link.
   defp around(text, nil), do: {text, nil, ""}
 
   defp around(text, ref) do
@@ -43,8 +54,18 @@ defmodule AgentboardWeb.Happened do
        when kind in ["issue.failed", "issue.not_merged"],
        do: Enum.join(list, "\n")
 
-  defp said(%{kind: "issue.asked", body: body}), do: asks(question(body))
-  defp said(%{kind: "issue.answered", body: body}), do: answer_text(body)
+  defp said(%{kind: kind, body: body}) when kind in ["issue.asked", "question.asked"],
+    do: asks(question(body))
+
+  defp said(%{kind: kind, body: body}) when kind in ["issue.answered", "question.answered"],
+    do: answer_text(body)
+
+  defp said(%{kind: "meeting.settled", body: %{"item" => item, "result" => result}}),
+    do: "#{item}\n#{result}"
+
+  defp said(%{kind: "meeting.ended", body: %{"results" => results}}) do
+    Enum.map_join(results, "\n", &"#{&1["text"]} #{&1["result"] || gettext("Not settled")}")
+  end
 
   defp said(%{kind: kind, body: %{"reason" => reason}})
        when kind in [
@@ -52,6 +73,8 @@ defmodule AgentboardWeb.Happened do
               "run.paused",
               "run.failed",
               "issue.review_given",
+              "issue.question_given",
+              "question.given",
               "issue.dropped",
               "plan.declined",
               "plan.sent_back",
@@ -219,6 +242,21 @@ defmodule AgentboardWeb.Happened do
       "issue.question_given" ->
         gettext("%{name} answers the question about %{ref}", name: body["asked"], ref: ref)
 
+      "question.asked" ->
+        gettext("Asked %{name} something in %{place}", name: body["asked"], place: place(body))
+
+      "question.answered" ->
+        gettext("Answered a question in %{place}", place: place(body))
+
+      "question.given" ->
+        gettext("%{name} answers the question in %{place}",
+          name: body["asked"],
+          place: place(body)
+        )
+
+      "meeting." <> what ->
+        meeting_text(what, ref, body)
+
       "run.paused" ->
         paused_text(ref)
 
@@ -256,6 +294,37 @@ defmodule AgentboardWeb.Happened do
         kind
     end
   end
+
+  # A meeting, or the chat of a message.
+  defp place(body), do: body["title"] || body["name"]
+
+  defp meeting_text("called", ref, %{"title" => title, "with" => names}) do
+    names = Enum.join(names, ", ")
+
+    if ref,
+      do:
+        gettext("Called the meeting %{title} about %{ref}, with %{names}",
+          title: title,
+          ref: ref,
+          names: names
+        ),
+      else: gettext("Called the meeting %{title}, with %{names}", title: title, names: names)
+  end
+
+  defp meeting_text("joined", _, %{"title" => title, "answer" => "joined"}),
+    do: gettext("Joined the meeting %{title}", title: title)
+
+  defp meeting_text("joined", _, %{"title" => title}),
+    do: gettext("Reads the minutes of the meeting %{title}", title: title)
+
+  defp meeting_text("settled", _, %{"title" => title, "by" => nil}),
+    do: gettext("All agents agreed in the meeting %{title}", title: title)
+
+  defp meeting_text("settled", _, %{"title" => title}),
+    do: gettext("Settled something in the meeting %{title}", title: title)
+
+  defp meeting_text(_, _, %{"title" => title}),
+    do: gettext("The meeting %{title} is over", title: title)
 
   defp given_text(ref, %{"waited" => true, "member" => name}),
     do: gettext("%{ref} doesn't wait any more, and %{name} has it now", ref: ref, name: name)
@@ -354,6 +423,8 @@ defmodule AgentboardWeb.Happened do
 
   defp answered_text(ref, _), do: gettext("Answered the question about %{ref}", ref: ref)
 
+  defp failed_text(_, "advise"), do: gettext("Couldn't answer a question")
+  defp failed_text(_, "turn"), do: gettext("Couldn't speak in a meeting")
   defp failed_text(nil, _), do: gettext("Couldn't answer")
   defp failed_text(ref, "tests"), do: gettext("Couldn't run the tests of %{ref}", ref: ref)
   defp failed_text(ref, "merge"), do: gettext("Couldn't merge %{ref}", ref: ref)
@@ -504,6 +575,23 @@ defmodule AgentboardWeb.Happened do
 
   defp chat_text(name, %{"field" => "purpose", "new" => new}),
     do: gettext("Changed what the chat %{chat} is for: %{purpose}", chat: name, purpose: new)
+
+  defp chat_text(name, %{"field" => "speak_up", "new" => new}) do
+    if to_string(new) == "true",
+      do: gettext("Agents may speak up in the chat %{chat}", chat: name),
+      else: gettext("Agents only answer in the chat %{chat} when mentioned", chat: name)
+  end
+
+  defp change_text(%{"field" => "speak", "new" => "0"}),
+    do: gettext("Agents don't speak up here any more")
+
+  defp change_text(%{"field" => "speak", "new" => new}) do
+    ngettext(
+      "An agent can speak up once a day",
+      "An agent can speak up %{count} times a day",
+      String.to_integer(new)
+    )
+  end
 
   defp change_text(%{"field" => "access", "old" => old, "new" => new}) do
     gettext("Changed who can join from “%{old}” to “%{new}”", old: access(old), new: access(new))

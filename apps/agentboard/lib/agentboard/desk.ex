@@ -10,7 +10,8 @@ defmodule Agentboard.Desk do
 
   Nothing has to be put in a queue. An agent has something to do when it has an issue in a
   stage for work, when it was asked to check or to split one, when a person mentioned it, or
-  when it's free and an issue is Ready. The most urgent one comes first.
+  when it's free and an issue is Ready. The most urgent one comes first. While it works, it
+  also answers questions, and speaks in a meeting when it's its turn.
 
   Testing what was handed in and merging it is nobody's work in particular. The runner does
   that by itself, in a run without a member. Its scope only works here.
@@ -19,7 +20,7 @@ defmodule Agentboard.Desk do
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.{Chats, Issues, Policy, Repo, Scope, Workflow}
+  alias Agentboard.{Chats, Issues, Meetings, Policy, Repo, Scope, Workflow}
 
   alias Agentboard.Issues.{
     Asking,
@@ -34,6 +35,7 @@ defmodule Agentboard.Desk do
     Words
   }
 
+  alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.{Job, Member}
   alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Step}
   alias Agentboard.Spaces.{Settings, Space}
@@ -47,7 +49,11 @@ defmodule Agentboard.Desk do
   @most_thread 30
   @longest_wait 60
   @most_text 2_000
+  # An agent listens once people are quiet for so long, and not long after that.
+  @quiet_minutes 2
+  @stale_minutes 60
   @most_details 50_000
+  @most_advice 2_000
 
   ## The runner
 
@@ -103,7 +109,8 @@ defmodule Agentboard.Desk do
 
     agents = Enum.filter(agents, &(Cost.today(member_id: &1.id) < &1.budget))
 
-    Enum.find_value(agents, &reply(&1, opts)) ||
+    # What others wait for, then its own work, and then what nobody asked for.
+    Enum.find_value(agents, &(reply(&1, opts) || give_advice(&1, opts) || take_turn(&1, opts))) ||
       if(opts[:sandbox],
         do:
           agents
@@ -111,7 +118,7 @@ defmodule Agentboard.Desk do
           |> Enum.find_value(
             &(review(&1, opts) || plan(&1, opts) || go_on(&1, opts) || take(&1, opts))
           )
-      )
+      ) || Enum.find_value(agents, &overhear(&1, opts))
   end
 
   ## Tests and merges
@@ -194,7 +201,7 @@ defmodule Agentboard.Desk do
   defp working?(agent) do
     Repo.exists?(
       from r in Run,
-        where: r.member_id == ^agent.id and r.state == :running and r.kind != :answer
+        where: r.member_id == ^agent.id and r.state == :running and r.kind not in ^Run.beside()
     )
   end
 
@@ -240,6 +247,133 @@ defmodule Agentboard.Desk do
     end)
   end
 
+  # What someone asked it. Also while it works, or two agents could wait for each other.
+  defp give_advice(agent, opts) do
+    Repo.all(
+      from q in Question.open(),
+        where: q.to_id == ^agent.id,
+        order_by: q.inserted_at,
+        preload: :space
+    )
+    |> Enum.find_value(fn question ->
+      if :post in Policy.permissions(agent, question.space) and afford?(question.space) and
+           rested?(agent, question, :advise) do
+        about = %{kind: :advise, question_id: question.id, issue_id: question.issue_id}
+
+        start(agent, question.space, about, opts, fn _ ->
+          case Repo.get!(Question, question.id) do
+            %{state: :open, to_id: id} when id == agent.id -> {:ok, []}
+            _ -> {:error, :moved}
+          end
+        end)
+      end
+    end)
+  end
+
+  # When it's its turn in a meeting.
+  defp take_turn(agent, opts) do
+    Repo.all(
+      from m in Meeting.open(),
+        where: m.turn_id == ^agent.id,
+        order_by: m.updated_at,
+        preload: :space
+    )
+    |> Enum.find_value(fn meeting ->
+      if :post in Policy.permissions(agent, meeting.space) and afford?(meeting.space) and
+           rested?(agent, meeting, :turn) do
+        about = %{
+          kind: :turn,
+          meeting_id: meeting.id,
+          issue_id: meeting.issue_id,
+          turn: meeting.turn
+        }
+
+        start(agent, meeting.space, about, opts, fn _ ->
+          if Repo.get!(Meeting, meeting.id).turn == meeting.turn,
+            do: {:ok, []},
+            else: {:error, :moved}
+        end)
+      end
+    end)
+  end
+
+  # In a chat that allows it, it reads what people said once they're quiet. Each time only
+  # once, and not if an agent was mentioned or was the last to speak.
+  defp overhear(agent, opts) do
+    Repo.all(
+      from c in Chat,
+        join: s in subquery(Policy.own_spaces(agent)),
+        on: s.id == c.space_id,
+        where: c.speak_up and is_nil(c.archived_at),
+        order_by: c.inserted_at,
+        preload: :space
+    )
+    |> Enum.find_value(fn chat ->
+      with %{number: number} <- unheard(agent, chat),
+           true <- may_speak_up?(agent, chat.space) and afford?(chat.space) do
+        about = %{kind: :listen, chat_id: chat.id, message_number: number}
+        start(agent, chat.space, about, opts, fn _ -> {:ok, []} end)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp unheard(agent, chat) do
+    with %{actor: %{kind: :person}} = last <- last_message(chat),
+         minutes when minutes in @quiet_minutes..@stale_minutes <- minutes_since(last.at),
+         false <- for_agent?(chat, last.number),
+         false <- heard?(agent, chat, last.number),
+         do: last,
+         else: (_ -> nil)
+  end
+
+  defp last_message(chat) do
+    Repo.one(
+      from e in Event,
+        where: e.kind == "message.posted" and fragment("?->>'chat'", e.body) == ^chat.id,
+        order_by: [desc: e.number],
+        limit: 1,
+        preload: :actor
+    )
+  end
+
+  defp for_agent?(chat, number) do
+    Repo.exists?(
+      from n in "mentions",
+        join: m in Member,
+        on: m.id == n.member_id and m.kind == :agent,
+        where: n.space_id == type(^chat.space_id, :binary_id) and n.number == ^number
+    )
+  end
+
+  defp heard?(agent, chat, number) do
+    Repo.exists?(
+      from r in Run,
+        where: r.member_id == ^agent.id and r.chat_id == ^chat.id and r.message_number == ^number
+    )
+  end
+
+  defp may_speak_up?(agent, space) do
+    {settings, _} = Settings.newest(space)
+
+    [:post, :speak_up] -- Policy.permissions(agent, space) == [] and
+      spoke_up(agent, space) < settings.speak
+  end
+
+  # How often it did today.
+  defp spoke_up(agent, space) do
+    midnight = DateTime.new!(Date.utc_today(), ~T[00:00:00.000000])
+
+    Repo.aggregate(
+      from(e in Event,
+        where: e.space_id == ^space.id and e.actor_id == ^agent.id and e.at >= ^midnight,
+        where: e.kind == "message.posted" and fragment("?->>'spoke_up' = 'true'", e.body)
+      ),
+      :count
+    )
+  end
+
   # What it was asked to check, the oldest first. Others wait for that, so it comes before
   # its own work.
   defp review(agent, opts) do
@@ -247,6 +381,7 @@ defmodule Agentboard.Desk do
       from [issue: i] in Moves.query(),
         join: c in assoc(i, :claim),
         where: i.reviewer_id == ^agent.id and i.waiting == :review,
+        where: i.id not in subquery(Order.held()),
         order_by: i.updated_at,
         preload: [:space, claim: c]
     )
@@ -315,13 +450,13 @@ defmodule Agentboard.Desk do
   end
 
   # The issues where an agent has to do something, the most urgent first. Not those that
-  # someone checks or decides about, or where the agent waits for an answer.
+  # someone checks or decides about, or where the agent waits for an answer or a meeting.
   defp its_turn(agent) do
     Repo.all(
       from [issue: i] in Moves.query(),
         join: c in assoc(i, :claim),
         where: c.member_id == ^agent.id and is_nil(i.waiting),
-        where: i.id not in subquery(from q in Question.open(), select: q.issue_id),
+        where: i.id not in subquery(Order.held()),
         where: i.id not in subquery(planned()),
         order_by: [i.priority, c.inserted_at],
         preload: [:space, claim: c]
@@ -354,6 +489,8 @@ defmodule Agentboard.Desk do
       case about do
         %Plan{} -> for_plan(about)
         %Issue{} -> from(r in Run, where: r.claim_id == ^about.claim.id)
+        %Question{} -> from(r in Run, where: r.question_id == ^about.id)
+        %Meeting{} -> from(r in Run, where: r.meeting_id == ^about.id)
       end
 
     case Repo.one(
@@ -392,9 +529,12 @@ defmodule Agentboard.Desk do
   # Those since it last finished something.
   defp failures(run) do
     runs =
-      if run.kind == :plan,
-        do: for_plan(Planning.pending(%{id: run.issue_id})),
-        else: from(r in Run, where: r.claim_id == ^run.claim_id)
+      case run.kind do
+        :plan -> for_plan(Planning.pending(%{id: run.issue_id}))
+        :advise -> from(r in Run, where: r.question_id == ^run.question_id)
+        :turn -> from(r in Run, where: r.meeting_id == ^run.meeting_id)
+        _ -> from(r in Run, where: r.claim_id == ^run.claim_id)
+      end
 
     Repo.all(
       from r in runs,
@@ -543,6 +683,8 @@ defmodule Agentboard.Desk do
       |> Ecto.Changeset.change()
       |> Ecto.Changeset.unique_constraint(:member_id, name: :runs_one_at_a_time)
       |> Ecto.Changeset.unique_constraint(:member_id, name: :runs_one_answer)
+      |> Ecto.Changeset.unique_constraint(:question_id, name: :runs_one_advice)
+      |> Ecto.Changeset.unique_constraint(:meeting_id, name: :runs_one_turn)
 
     result =
       Log.write(space.id, fn ->
@@ -553,8 +695,13 @@ defmodule Agentboard.Desk do
       end)
 
     case result do
-      {:ok, run} -> {run, %Scope{member: agent, run_id: run.id}}
-      {:error, _} -> nil
+      {:ok, run} ->
+        # Not all of them are events.
+        if run.kind in Run.beside(), do: Log.announce_runs()
+        {run, %Scope{member: agent, run_id: run.id}}
+
+      {:error, _} ->
+        nil
     end
   end
 
@@ -588,6 +735,7 @@ defmodule Agentboard.Desk do
     * `commands` - `:any`, `:none` or a list
     * `once` - commands that a person allowed for one time, each as a list of words
     * `ask` - what it can ask for: `:files`, `:command` or a `:question`
+    * `meet` - whether it can call a meeting about its issue
   """
   def tools(scope) do
     run = run(scope)
@@ -595,7 +743,8 @@ defmodule Agentboard.Desk do
     needs =
       case run.kind do
         :review -> :review
-        :answer -> :post
+        :listen -> :speak_up
+        kind when kind in [:answer, :advise, :turn] -> :post
         _ -> :work
       end
 
@@ -603,11 +752,14 @@ defmodule Agentboard.Desk do
       may = Policy.permissions(agent, space)
       {settings, _} = Settings.newest(space)
       first = Job.asks(agent.job)
-      commands = commands(run.kind != :answer and :commands in may, :commands in first, settings)
+
+      commands =
+        commands(run.kind not in Run.beside() and :commands in may, :commands in first, settings)
+
       files = files(run, :files in may, :files in first, settings)
 
       ask =
-        if(run.kind in [:review, :plan, :answer],
+        if(run.kind != :work,
           do: [],
           else:
             [:question] ++
@@ -615,7 +767,8 @@ defmodule Agentboard.Desk do
               if(is_list(commands), do: [:command], else: [])
         )
 
-      {:ok, %{files: files, commands: commands, once: once(run), ask: ask}}
+      meet = run.kind == :work and :call_meetings in may
+      {:ok, %{files: files, commands: commands, once: once(run), ask: ask, meet: meet}}
     end
   end
 
@@ -625,8 +778,8 @@ defmodule Agentboard.Desk do
   defp commands(true, false, %{commands: :any}), do: :any
   defp commands(true, _, settings), do: settings.command_list
 
-  # Who checks, plans or answers never changes anything, and doesn't need the permission to.
-  defp files(%{kind: kind}, _, _, settings) when kind in [:review, :plan, :answer],
+  # Only who works on an issue changes anything. The others don't need the permission to read.
+  defp files(%{kind: kind}, _, _, settings) when kind != :work,
     do: if(settings.files, do: :read, else: :none)
 
   defp files(_, false, _, _), do: :none
@@ -695,9 +848,72 @@ defmodule Agentboard.Desk do
         prefix: space.prefix
       }
 
-      if run.issue_id,
-        do: about_issue(scope, run, brief),
-        else: about_chat(scope, run, brief)
+      case run.kind do
+        :advise -> about_question(scope, run, brief)
+        :turn -> about_meeting(scope, run, brief)
+        kind when kind in [:answer, :listen] -> about_chat(scope, run, brief)
+        _ -> about_issue(scope, run, brief)
+      end
+    end
+  end
+
+  # The question, and what it's about.
+  defp about_question(scope, run, brief) do
+    question = Question |> Repo.get!(run.question_id) |> Repo.preload([:member, :chat])
+
+    brief =
+      Map.merge(brief, %{
+        question: %{
+          from: question.member.name,
+          kind: question.member.kind,
+          text: question.text,
+          why: question.why,
+          options: question.options
+        },
+        commit: nil
+      })
+
+    if question.issue_id do
+      about_issue(scope, run, brief)
+    else
+      place = %{run | chat_id: question.chat_id, message_number: question.message_number}
+      about_chat(scope, place, brief)
+    end
+  end
+
+  # What the meeting is for, how far it is and what was said.
+  defp about_meeting(scope, run, brief) do
+    meeting = Flow.read(run.meeting_id)
+
+    with {:ok, %{messages: messages}} <- Meetings.get(scope, meeting.id) do
+      agreed = for s <- meeting.seats, s.member_id in meeting.agreed, do: s.member.name
+
+      brief =
+        Map.merge(brief, %{
+          meeting: %{
+            title: meeting.title,
+            why: meeting.why,
+            agenda: for(i <- meeting.items, do: %{point: i["text"], result: i["result"]}),
+            now: Meeting.item(meeting)["text"],
+            proposal: meeting.proposal,
+            agreed: agreed,
+            turns_left: max(meeting.most - meeting.said, 1),
+            with: for(s <- meeting.seats, do: Map.take(s.member, [:name, :kind, :job]))
+          },
+          said:
+            for(
+              %{kind: "meeting.said"} = e <- messages,
+              do: %{
+                from: e.actor.name,
+                kind: e.actor.kind,
+                what: e.body["what"],
+                text: e.body["text"]
+              }
+            ),
+          commit: nil
+        })
+
+      if run.issue_id, do: about_issue(scope, run, brief), else: {:ok, brief}
     end
   end
 
@@ -731,7 +947,8 @@ defmodule Agentboard.Desk do
          # So it can bring what is new into its copy, if its work didn't fit any more.
          not_merged: last != nil and last.how == :merge,
          messages: issue_messages(run),
-         answers: answers(issue, run)
+         answers: answers(issue, run),
+         meetings: results(issue)
        })
        |> Map.merge(more(run, issue, change, found.plan))}
     end
@@ -745,6 +962,10 @@ defmodule Agentboard.Desk do
     }
 
   defp more(%{kind: :review}, issue, change, _plan), do: to_review(issue, change)
+
+  # Others look at what was handed in, if there is something.
+  defp more(%{kind: kind}, _issue, change, _plan) when kind in [:advise, :turn],
+    do: %{commit: change && change.commit}
 
   # Only what someone said about its own plan. It knows nothing about one by someone else.
   defp more(run, _issue, _change, plan) do
@@ -806,12 +1027,25 @@ defmodule Agentboard.Desk do
   end
 
   defp answers(issue, run) do
-    for %{state: :answered, member_id: id} = q when id == run.member_id <- issue.questions,
+    # What someone was allowed to do is only theirs.
+    for %{state: :answered} = q <- issue.questions,
+        q.kind == :question or q.member_id == run.member_id,
         do: %{
           question: q.text,
+          asked_by: if(q.automation, do: "an automation", else: q.member.name),
           about: if(q.kind == :command, do: Enum.join(q.words, " ")),
           answer: q.answer,
           by: if(q.answered_by, do: q.answered_by.name, else: "nobody in time, so your own")
+        }
+  end
+
+  # What meetings about the issue settled, and those where it's still open.
+  defp results(issue) do
+    for m <- issue.meetings,
+        do: %{
+          title: m.title,
+          ended: m.state == :ended,
+          results: for(i <- m.items, do: %{point: i["text"], result: i["result"]})
         }
   end
 
@@ -882,6 +1116,8 @@ defmodule Agentboard.Desk do
   end
 
   # What it needs to write down what they talk about as issues, if it may.
+  defp to_propose(_scope, %{kind: kind}) when kind != :answer, do: %{can_propose: false}
+
   defp to_propose(scope, run) do
     case Policy.space(scope, :work, run.space_id) do
       {:ok, _, space} ->
@@ -1129,13 +1365,15 @@ defmodule Agentboard.Desk do
   end
 
   @doc """
-  Asks a person, and ends the run. The agent goes on after the answer, which is then in its
+  Asks someone, and ends the run. The agent goes on after the answer, which is then in its
   brief. `question` has:
 
     * `kind` - `:question`, `:command` or `:files`
     * `text` and `why`
     * `options` - the answers to pick from, the recommended one first. Only for a question
     * `words` - the command
+    * `who` - the name of who should answer, a person or an agent. Only for a question. The
+      person who knows best otherwise
 
   Returns `{:ok, question}`, or `{:error, reason}` if that can't be asked.
   """
@@ -1158,7 +1396,9 @@ defmodule Agentboard.Desk do
         with {:ok, agent, space} <- Policy.space(scope, :work, run.space_id),
              issue = issue(run),
              %{claim: %{id: id} = claim} when id == run.claim_id <- Moves.holder(issue),
-             {:ok, _, _} = asked <- Asking.ask(Moves.context(space, agent), issue, claim, attrs) do
+             {:ok, to} <- who(agent, space, question),
+             c = Moves.context(space, agent),
+             {:ok, _, _} = asked <- Asking.ask(c, issue, claim, [{:to, to} | attrs]) do
           Run.finish(run.id, :finished)
           asked
         else
@@ -1167,6 +1407,184 @@ defmodule Agentboard.Desk do
         end
       end)
     end
+  end
+
+  defp who(agent, space, %{kind: :question, who: name}) when is_binary(name) do
+    asking = %Question{kind: :question, member_id: agent.id}
+    able = Asking.people(space, :question) ++ Asking.agents(space, asking)
+    called(able, name)
+  end
+
+  defp who(_, _, _), do: {:ok, nil}
+
+  defp called(members, name) do
+    name = name |> String.trim_leading("@") |> Member.normalize()
+
+    case Enum.find(members, &(&1.name == name)) do
+      nil -> {:error, {:not_here, name}}
+      member -> {:ok, member}
+    end
+  end
+
+  @doc """
+  Calls a meeting about the issue, and ends the run. The agent goes on after it, and what
+  came of it is in its brief then. `with` are the names of the others, at least one agent. A
+  person can come too. `items` is the agenda.
+  """
+  def call_meeting(scope, %{title: title, why: why, items: items, with: names}) do
+    run = run(scope)
+
+    with {:ok, %{meet: true}} <- tools(scope),
+         {:ok, agenda} <-
+           Flow.agenda(
+             Secrets.clean(title),
+             Secrets.clean(why),
+             Enum.map(items, &Secrets.clean/1)
+           ) do
+      Log.write(run.space_id, fn ->
+        with {:ok, agent, space} <- Policy.space(scope, :call_meetings, run.space_id),
+             issue = issue(run),
+             %{claim: %{id: id}} when id == run.claim_id <- Moves.holder(issue),
+             {:ok, others} <- others(agent, space, names) do
+          Run.finish(run.id, :finished)
+          about = Map.merge(agenda, %{issue_id: issue.id, claim_id: run.claim_id})
+
+          with_events(Flow.call(Moves.context(space, agent), [agent | others], about))
+        else
+          {:error, reason} -> {:error, reason}
+          _ -> {:error, :forbidden}
+        end
+      end)
+    else
+      {:ok, _} -> {:error, :forbidden}
+      error -> error
+    end
+  end
+
+  defp others(agent, space, names) do
+    able =
+      for m <- Repo.all(Policy.members_who(space, :post)),
+          m.id != agent.id and (m.kind == :person or m.model != nil),
+          do: m
+
+    found = for name <- names, do: called(able, name)
+
+    case Enum.find(found, &match?({:error, _}, &1)) do
+      nil ->
+        others = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq_by(& &1.id)
+
+        if Enum.any?(others, &(&1.kind == :agent)),
+          do: {:ok, others},
+          else: {:error, :no_other_agent}
+
+      error ->
+        error
+    end
+  end
+
+  ## Questions, meetings and listening
+
+  @doc "Answers the question of someone else. That ends the run."
+  def advise(scope, text) do
+    with {:ok, text} <- Words.tidy(Secrets.clean(text), @most_advice) do
+      on_question(scope, fn c, question, agent ->
+        Asking.answered(c, Asking.issue(question), question, text, agent)
+      end)
+    end
+  end
+
+  @doc "Lets a person answer instead, and says why. That ends the run."
+  def pass_question(scope, reason) do
+    with {:ok, reason} <- Words.tidy(Secrets.clean(reason), 1_000) do
+      on_question(scope, fn c, question, _ ->
+        Asking.to_person(c, Asking.issue(question), question, reason)
+      end)
+    end
+  end
+
+  defp on_question(scope, fun) do
+    %{kind: :advise} = run = run(scope)
+
+    Log.write(run.space_id, fn ->
+      with {:ok, agent, space} <- Policy.space(scope, :post, run.space_id),
+           %{state: :open, to_id: id} = question when id == agent.id <-
+             Repo.get!(Question, run.question_id) do
+        Run.finish(run.id, :finished)
+        with_events(fun.(Moves.context(space, agent), question, agent))
+      else
+        {:error, reason} -> {:error, reason}
+        _ -> {:error, :moved}
+      end
+    end)
+  end
+
+  @doc """
+  Uses the turn in a meeting, which ends the run: `:said` something, `:proposed` a result for
+  the open point, or `:agreed` to the one that was proposed last, see
+  `Agentboard.Meetings.Flow.say/5`.
+  """
+  def speak(scope, what, text) when what in [:said, :proposed, :agreed] do
+    text = Secrets.clean(text)
+
+    with {:ok, text} <-
+           if(what == :agreed,
+             do: {:ok, cut(text, @most_advice)},
+             else: Words.tidy(text, @most_advice)
+           ) do
+      on_turn(scope, fn c, meeting, run ->
+        if what == :agreed and meeting.proposal == nil,
+          do: {:error, :no_proposal},
+          else: {:ok, fn -> Flow.say(c, meeting, run.id, what, text) end}
+      end)
+    end
+  end
+
+  @doc "Lets a person decide about the open point of a meeting. That ends the run."
+  def let_decide(scope, why) do
+    with {:ok, why} <- Words.tidy(Secrets.clean(why), @most_text),
+         do: on_turn(scope, fn c, meeting, _ -> {:ok, fn -> Flow.ask(c, meeting, why) end} end)
+  end
+
+  defp on_turn(scope, fun) do
+    %{kind: :turn} = run = run(scope)
+
+    Log.write(run.space_id, fn ->
+      with {:ok, agent, space} <- Policy.space(scope, :post, run.space_id),
+           %{turn: turn, state: :open} = meeting when turn == run.turn <-
+             Flow.read(run.meeting_id),
+           {:ok, go} <- fun.(Moves.context(space, agent), meeting, run) do
+        Run.finish(run.id, :finished)
+        with_events(go.())
+      else
+        {:error, reason} -> {:error, reason}
+        _ -> {:error, :moved}
+      end
+    end)
+  end
+
+  @doc """
+  Says something without being mentioned, under the last message it read. That ends the run.
+  Not if someone else said something in the meantime, or if it did too often today.
+  """
+  def speak_up(scope, text) do
+    %{kind: :listen} = run = run(scope)
+
+    with {:ok, agent, space} <- Policy.space(scope, :speak_up, run.space_id),
+         {:ok, chat} <- Chats.get(scope, run.chat_id),
+         true <- (chat.speak_up and may_speak_up?(agent, space)) || {:error, :forbidden},
+         true <- last_message(chat).number == run.message_number || {:error, :moved},
+         {:ok, _} <-
+           Chats.speak_up(scope, chat.id, run.id, Secrets.clean(text), run.message_number),
+         do: quietly_done(run)
+  end
+
+  @doc "It has nothing to add. That ends the run, and nobody sees more than its log."
+  def stay_silent(scope), do: quietly_done(run(scope))
+
+  defp quietly_done(run) do
+    Run.finish(run.id, :finished)
+    Log.announce_runs()
+    :ok
   end
 
   defp options(%{kind: :question, options: options}) do
@@ -1307,7 +1725,7 @@ defmodule Agentboard.Desk do
   @doc """
   Ends a run that can't go on: `:failed` or `:paused`, with a reason in words. After
   #{@most_failures} failures in a row the agent gives the issue back, or a person checks it
-  instead, or nobody waits for its plan any more.
+  or answers instead, nobody waits for its plan any more, or the next one speaks.
   """
   def give_up(scope, state, reason) when state in [:failed, :paused] do
     run = run(scope)
@@ -1317,25 +1735,30 @@ defmodule Agentboard.Desk do
       if Run.finish(run.id, state, reason) do
         space = Repo.get!(Space, run.space_id)
         body = %{"reason" => reason, "run" => "#{run.kind}"}
+        c = Moves.context(space, scope.member)
+        issue = run.issue_id && issue(run)
 
-        if run.issue_id do
-          c = Moves.context(space, scope.member)
-          issue = issue(run)
-          event = Moves.event(c, issue, "run.#{state}", body)
-          {:ok, :ended, [event | after_failure(c, issue, %{run | reason: reason}, state)]}
-        else
-          {:ok, :ended, {run.member_id, "run.#{state}", body}}
-        end
+        event =
+          cond do
+            issue -> [Moves.event(c, issue, "run.#{state}", body)]
+            # Nobody waited for anything.
+            run.kind == :listen -> []
+            true -> [{run.member_id, "run.#{state}", body}]
+          end
+
+        {:ok, :ended, event ++ after_failure(c, issue, %{run | reason: reason}, state)}
       else
         {:unchanged, :ended}
       end
     end)
 
+    Log.announce_runs()
     :ok
   end
 
   # The program tries again by itself, see `task_rested?/1`.
   defp after_failure(_c, _issue, %{member_id: nil}, _state), do: []
+  defp after_failure(_c, _issue, %{kind: kind}, _) when kind in [:answer, :listen], do: []
 
   defp after_failure(c, issue, run, :failed) do
     cond do
@@ -1349,6 +1772,13 @@ defmodule Agentboard.Desk do
 
       run.kind == :review ->
         elem(Moves.ask_person(c, issue, run.reason), 1)
+
+      run.kind == :advise ->
+        question = Repo.get!(Question, run.question_id)
+        elem(Asking.to_person(c, issue, question, run.reason), 1)
+
+      run.kind == :turn ->
+        elem(Flow.skip(c, Flow.read(run.meeting_id)), 1)
 
       true ->
         {_, events} = Moves.release(c, issue)

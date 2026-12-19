@@ -1,15 +1,18 @@
 defmodule AgentboardWeb.InboxLive do
   @moduledoc """
-  What needs you, from all your spaces: what agents ask and plan, issues to decide about, who asks to join, what
-  happened to your issues and who mentions you. What is here comes with the rail, see
+  What needs you, from all your spaces: questions and plans, issues to decide about, meetings, who asks to join,
+  what happened to your issues and who mentions you. Also what you asked or passed on, until you
+  have seen how it ended. What is here comes with the rail, see
   `AgentboardWeb.Auth`.
   """
   use AgentboardWeb, :live_view
-  import AgentboardWeb.QuestionParts, only: [asks: 1]
-  alias Agentboard.{Issues, Spaces}
+  import AgentboardWeb.QuestionParts, only: [answer: 1, asked_about: 1, asks: 1, question_path: 1]
+
+  import AgentboardWeb.MeetingParts, only: [called: 1, meeting_path: 1, results: 1]
+  alias Agentboard.{Issues, Meetings, Questions, Spaces}
 
   # Each part of the menu, with what it shows.
-  @parts ~w(all decisions reviews mentions)
+  @parts ~w(all decisions meetings reviews mentions)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -19,7 +22,7 @@ defmodule AgentboardWeb.InboxLive do
   # The menu links to this page, so the address can change without a new page.
   @impl true
   def handle_params(params, _uri, socket) do
-    part = if params["show"] in @parts, do: params["show"], else: "all"
+    part = if params["show"] in ["asked" | @parts], do: params["show"], else: "all"
     {:noreply, assign(socket, :part, part)}
   end
 
@@ -36,6 +39,29 @@ defmodule AgentboardWeb.InboxLive do
 
   def handle_event("close", %{"notice" => id}, socket) do
     Issues.close_notice(socket.assigns.current_scope, id)
+    {:noreply, socket}
+  end
+
+  def handle_event("close", %{"answer" => id}, socket) do
+    Questions.close(socket.assigns.current_scope, id)
+    {:noreply, socket}
+  end
+
+  def handle_event("close", %{"minutes" => id}, socket) do
+    Meetings.close(socket.assigns.current_scope, id)
+    {:noreply, socket}
+  end
+
+  def handle_event("send-minutes", %{"meeting" => id}, socket) do
+    socket =
+      case Meetings.answer(socket.assigns.current_scope, id, :minutes) do
+        {:ok, _} ->
+          put_flash(socket, :info, gettext("They go on without you, and you get the minutes"))
+
+        {:error, _} ->
+          put_flash(socket, :error, gettext("That meeting is over."))
+      end
+
     {:noreply, socket}
   end
 
@@ -58,7 +84,14 @@ defmodule AgentboardWeb.InboxLive do
     assigns =
       assigns
       |> assign(shown)
-      |> assign(parts: parts, count: count, empty?: Enum.all?(shown, &(elem(&1, 1) == [])))
+      |> assign(
+        parts: parts,
+        count: count,
+        empty?: assigns.part != "asked" and Enum.all?(shown, &(elem(&1, 1) == [])),
+        invited: for(%{state: :open} = m <- shown.meetings, do: m),
+        minutes: for(%{state: :ended} = m <- shown.meetings, do: m),
+        asked: length(assigns.rail.asked.questions) + length(assigns.rail.asked.issues)
+      )
 
     ~H"""
     <Layouts.app
@@ -83,32 +116,44 @@ defmodule AgentboardWeb.InboxLive do
         >
           {part_name(part)}
         </.nav>
+        <h4>{gettext("Waiting for others")}</h4>
+        <.nav id="menu-inbox-asked" patch={~p"/?show=asked"} current={@part == "asked"} num={@asked}>
+          {gettext("Asked by you")}
+        </.nav>
       </:menu>
 
       <p :if={@empty?} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
-      <h4 :if={@questions != [] || @plans != [] || @requests != [] || @reviews != []}>
+      <.waits :if={@part == "asked"} asked={@rail.asked} none?={@answers == []} />
+      <h4 :if={
+        @questions != [] || @plans != [] || @requests != [] || @reviews != [] || @invited != []
+      }>
         {gettext("Someone is waiting")}
       </h4>
       <.link
         :for={q <- @questions}
         id={"question-#{q.id}"}
         class="row"
-        navigate={~p"/spaces/#{q.space_id}/board/#{q.issue.number}"}
+        navigate={question_path(q)}
       >
         <.face member={q.member} />
         <span>
           <b class="one">{asks(q)}</b>
-          <span class="d">
-            {gettext("%{name} asks about %{ref} %{title} in %{space}",
-              name: q.member.name,
-              ref: q.issue.ref,
-              title: q.issue.title,
-              space: q.space.name
-            )}
-          </span>
+          <span class="d">{asked_about(q)}</span>
         </span>
         <span class="m">{gettext("Decide")}</span>
       </.link>
+      <div :for={m <- @invited} id={"invited-#{m.id}"} class="line">
+        <span>
+          <.link class="link" navigate={meeting_path(m)}>{m.title}</.link>
+          <span class="d">
+            {gettext("A meeting now in %{space}. %{called}", space: m.space.name, called: called(m))}
+          </span>
+        </span>
+        <.button class="btn small primary" navigate={meeting_path(m)}>{gettext("Go to it")}</.button>
+        <.button class="btn small" phx-click="send-minutes" phx-value-meeting={m.id}>{gettext(
+          "Send me the minutes"
+        )}</.button>
+      </div>
       <.link
         :for={p <- @plans}
         id={"plan-#{p.id}"}
@@ -175,7 +220,28 @@ defmodule AgentboardWeb.InboxLive do
         <span class="m">{gettext("Let in")}</span>
       </button>
 
-      <h4 :if={@notices != []}>{gettext("Good to know")}</h4>
+      <h4 :if={@notices != [] || @answers != [] || @minutes != []}>{gettext("Good to know")}</h4>
+      <div :for={q <- @answers} id={"asked-#{q.id}"} class="line">
+        <span>
+          <.link class="link" navigate={question_path(q)}>{asks(q)}</.link>
+          <b class="said">{answer(q)}</b>
+          <span class="d">
+            {if q.answered_by,
+              do:
+                gettext("%{name} answered in %{space}", name: q.answered_by.name, space: q.space.name),
+              else: gettext("Nobody answered in time, so this counted")}
+          </span>
+        </span>
+        <.button class="btn small" phx-click="close" phx-value-answer={q.id}>{gettext("Got it")}</.button>
+      </div>
+      <div :for={m <- @minutes} id={"minutes-#{m.id}"} class="line">
+        <div>
+          <.link class="link" navigate={meeting_path(m)}>{m.title}</.link>
+          <.results meeting={m} />
+          <span class="d">{gettext("Minutes of a meeting in %{space}", space: m.space.name)}</span>
+        </div>
+        <.button class="btn small" phx-click="close" phx-value-minutes={m.id}>{gettext("Got it")}</.button>
+      </div>
       <div :for={n <- @notices} id={"notice-#{n.id}"} class="line">
         <span>
           <.link class="link" navigate={~p"/spaces/#{n.issue.space_id}/board/#{n.issue.number}"}>{n.issue.ref} {n.issue.title}</.link>
@@ -213,6 +279,44 @@ defmodule AgentboardWeb.InboxLive do
     """
   end
 
+  attr :asked, :map, required: true
+  attr :none?, :boolean, required: true, doc: "whether nothing else is on the page"
+
+  # What others still have to do for them.
+  defp waits(assigns) do
+    ~H"""
+    <p :if={@none? && @asked.questions == [] && @asked.issues == []} id="asked-empty" class="empty">
+      {gettext("What you ask someone or pass on is here until you have seen how it ended.")}
+    </p>
+    <h4 :if={@asked.questions != [] || @asked.issues != []}>{gettext("Waiting for others")}</h4>
+    <.link :for={q <- @asked.questions} id={"asked-#{q.id}"} class="row" navigate={question_path(q)}>
+      <.face member={q.to} />
+      <span>
+        <b class="one">{asks(q)}</b>
+        <span class="d">{gettext("%{name} was asked", name: q.to.name)}. {asked_about(q)}</span>
+      </span>
+      <.time id={"asked-#{q.id}-at"} at={q.inserted_at} />
+    </.link>
+    <.link
+      :for={i <- @asked.issues}
+      id={"passed-on-#{i.id}"}
+      class="row"
+      navigate={~p"/spaces/#{i.space_id}/board/#{i.number}"}
+    >
+      <.face member={i.reviewer} />
+      <span>
+        <b>{i.ref} {i.title}</b>
+        <span class="d">
+          {if i.reviewer,
+            do: gettext("%{name} looks at it for you", name: i.reviewer.name),
+            else: gettext("Nobody is left to check it")}
+        </span>
+      </span>
+      <span class="m">{i.space.name}</span>
+    </.link>
+    """
+  end
+
   # What of it a part of the menu shows. The rest is empty.
   defp only(inbox, "all"), do: inbox
 
@@ -230,6 +334,8 @@ defmodule AgentboardWeb.InboxLive do
 
   defp part(kind) when kind in [:questions, :plans], do: "decisions"
   defp part(:requests), do: "reviews"
+  defp part(:meetings), do: "meetings"
+  defp part(:answers), do: "asked"
   defp part(_), do: "mentions"
 
   defp review_part(%{waiting: :stuck}), do: "decisions"
@@ -238,6 +344,7 @@ defmodule AgentboardWeb.InboxLive do
 
   defp part_name("all"), do: gettext("All")
   defp part_name("decisions"), do: gettext("Decisions")
+  defp part_name("meetings"), do: gettext("Meetings")
   defp part_name("reviews"), do: gettext("To review")
   defp part_name("mentions"), do: gettext("Mentions")
 

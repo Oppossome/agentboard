@@ -105,11 +105,16 @@ defmodule Agentboard.Policy do
 
   defp allowed(_actor, _space, nil), do: []
 
-  # The stricter of its role and its job, and what it may do in a copy of the project.
+  # The stricter of its role and its job, and what the rules of the space decide.
   defp allowed(%{kind: :agent} = actor, space, role) do
     job = Job.allows(actor.job)
     {settings, _} = Settings.newest(space)
-    here = [files: settings.files, commands: settings.files and settings.commands != :none]
+
+    here = [
+      files: settings.files,
+      commands: settings.files and settings.commands != :none,
+      speak_up: settings.speak > 0
+    ]
 
     for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), p in job, do: p) ++
       for {p, true} <- here, p in job, do: p

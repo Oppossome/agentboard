@@ -41,17 +41,33 @@ defmodule AgentboardWeb.RunParts do
   def about(assigns) do
     ~H"""
     <.link
-      :if={@run.issue}
+      :if={@run.kind == :turn}
+      class="link"
+      navigate={~p"/spaces/#{@run.space_id}/meetings/#{@run.meeting_id}"}
+    >{gettext("The meeting “%{title}”", title: @run.meeting.title)}</.link>
+    <.link
+      :if={@run.issue && @run.kind != :turn}
       class="link"
       navigate={~p"/spaces/#{@run.space_id}/board/#{@run.issue.number}"}
     >{@run.issue.ref} {@run.issue.title}</.link>
     <.link
-      :if={!@run.issue}
+      :if={!@run.issue && @run.kind != :turn}
       class="link"
-      navigate={~p"/spaces/#{@run.space_id}/chats/#{@run.chat_id}?at=#{@run.message_number}"}
-    >{gettext("A question in %{chat}", chat: @run.chat.name)}</.link>
+      navigate={chat_path(@run)}
+    >{in_chat(@run)}</.link>
     """
   end
+
+  # What someone asked it about a message is in the question.
+  defp chat_path(%{question: %{chat_id: id, message_number: number}} = run),
+    do: ~p"/spaces/#{run.space_id}/chats/#{id}?at=#{number}"
+
+  defp chat_path(run),
+    do: ~p"/spaces/#{run.space_id}/chats/#{run.chat_id}?at=#{run.message_number}"
+
+  defp in_chat(%{question: %{chat: chat}}), do: gettext("A question in %{chat}", chat: chat.name)
+  defp in_chat(%{kind: :listen, chat: chat}), do: gettext("Listens in %{chat}", chat: chat.name)
+  defp in_chat(%{chat: chat}), do: gettext("A question in %{chat}", chat: chat.name)
 
   def step_kind(:thinking), do: gettext("Thinks")
   def step_kind(:read), do: gettext("Reads")

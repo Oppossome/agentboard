@@ -24,12 +24,15 @@ defmodule Agentboard.Workflow do
   @name_length 24
   @text_length 2000
   @most_failures 5
+  @most_asked 500
 
   @doc "The kinds of work."
   def kinds, do: @kinds
   @doc "The kinds that the owner can reserve for a person's check."
   def strict_kinds, do: @strict
   def most_failures, do: @most_failures
+  @doc "How long the question of an automation can be."
+  def most_asked, do: @most_asked
 
   ## Ready-made
 
@@ -403,6 +406,14 @@ defmodule Agentboard.Workflow do
   defp automation_ok?(%{kind: kind}, _, _, _) when kind not in @conditions, do: false
   defp automation_ok?(_, _, %{type: :done}, _), do: false
 
+  defp automation_ok?(%{action: action} = a, _, at, _) when action in [:ask, :meet],
+    do:
+      a.to == nil and String.trim(a.text) != "" and String.length(a.text) <= @most_asked and
+        String.length(a.job) <= 40 and escalates?(a.on, at)
+
+  defp automation_ok?(%{job: job, text: text}, _, _, _) when job != "" or text != "", do: false
+  defp automation_ok?(%{on: :stuck}, _, _, _), do: false
+
   defp automation_ok?(%{action: :send, on: :pass} = a, _flow, at, order),
     do: at.type in [:work, :check] and is_map_key(order, a.to) and order[a.to] > order[a.at]
 
@@ -422,6 +433,15 @@ defmodule Agentboard.Workflow do
   defp automation_ok?(%{action: :tell}, _, at, _), do: at.type in [:work, :check]
   defp automation_ok?(_, _, _, _), do: false
 
+  @doc """
+  Whether an automation can ask someone or call a meeting on this, at this stage. There has
+  to be someone whose work waits for what comes of it.
+  """
+  def escalates?(on, %{type: type}) when on in [:enter, :wait], do: type in [:work, :check]
+  def escalates?(:fail, %{type: type}), do: type == :check
+  def escalates?(:stuck, %{type: type, who: who}), do: type == :check and who == :agent
+  def escalates?(_, _), do: false
+
   ## Changing. Each gives a workflow that `check/2` still has to look at.
 
   @doc "Changes the name, the text, who does it, where it leads or the limit of a stage."
@@ -431,9 +451,9 @@ defmodule Agentboard.Workflow do
     stages =
       Enum.map(flow.stages, &if(&1.id == id, do: tidy(Map.merge(&1, changes)), else: &1))
 
-    # Test runs are for an agent that checks, so they stop when a person takes over.
+    # Only an agent's check has test runs and can fail too often, so a person ends those.
     agent? = match?(%{who: :agent}, Enum.find(stages, &(&1.id == id)))
-    drop? = &(&1.action == :tests and &1.at == id and not agent?)
+    drop? = &((&1.action == :tests or &1.on == :stuck) and &1.at == id and not agent?)
 
     %{flow | stages: stages, automations: Enum.reject(flow.automations, drop?)}
   end
@@ -596,8 +616,8 @@ defmodule Agentboard.Workflow do
   @words %{
     type: [:wait, :work, :check, :done],
     who: [:anyone, :person, :agent],
-    on: [:pass, :fail, :enter, :wait],
-    action: [:send, :tell, :tests]
+    on: [:pass, :fail, :enter, :wait, :stuck],
+    action: [:send, :tell, :tests, :ask, :meet]
   }
 
   @doc "Reads a stored workflow. Raises if something in it isn't known, as that could hide a rule."

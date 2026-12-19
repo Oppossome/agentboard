@@ -32,6 +32,8 @@ defmodule Agentboard.Spaces.Settings do
 
     # After so many hours without an answer, what an agent recommends counts. Never with 0.
     field :answer_hours, :integer, default: 4
+    # How often an agent speaks up in a day, in the chats that allow it. Never with 0.
+    field :speak, :integer, default: 3
     field :workflow, :any, virtual: true
   end
 
@@ -44,7 +46,8 @@ defmodule Agentboard.Spaces.Settings do
     :money,
     :tests,
     :touch,
-    :answer_hours
+    :answer_hours,
+    :speak
   ]
   @most_commands 100
 
@@ -65,6 +68,7 @@ defmodule Agentboard.Spaces.Settings do
       |> update_change(:touch, &words/1)
       |> validate_length(:touch, max: @most_commands)
       |> validate_number(:answer_hours, greater_than_or_equal_to: 0, less_than_or_equal_to: 168)
+      |> validate_number(:speak, greater_than_or_equal_to: 0, less_than_or_equal_to: 50)
 
     unknown
     |> Enum.reduce(changeset, &add_error(&2, :base, "unknown setting: #{&1}"))

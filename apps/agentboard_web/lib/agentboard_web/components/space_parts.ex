@@ -10,11 +10,14 @@ defmodule AgentboardWeb.SpaceParts do
 
   attr :current, :any,
     required: true,
-    doc: "`:board`, `:activity`, `:members`, `:roles`, `:workflow`, `:rules` or the id of a chat"
+    doc:
+      "`:board`, `:meetings`, `:between`, `:activity`, `:members`, `:roles`, `:workflow`, `:rules` or the id of a chat"
 
   def space_menu(assigns) do
-    waiting = Enum.count(assigns.rail.inbox.reviews, &(&1.space_id == assigns.space.id))
-    assigns = assign(assigns, :waiting, waiting)
+    %{rail: %{inbox: inbox}, space: %{id: id}} = assigns
+    waiting = Enum.count(inbox.reviews, &(&1.space_id == id))
+    invited = Enum.count(inbox.meetings, &(&1.space_id == id and &1.state == :open))
+    assigns = assign(assigns, waiting: waiting, invited: invited)
 
     ~H"""
     <div class="mtop">
@@ -43,8 +46,10 @@ defmodule AgentboardWeb.SpaceParts do
     >
       <span class="m" aria-hidden="true">#</span> {chat.name}
     </.nav>
+    <.tab space={@space} tab={:between} current={@current} />
     <h4>{gettext("Work")}</h4>
     <.tab space={@space} tab={:board} current={@current} num={@waiting} />
+    <.tab space={@space} tab={:meetings} current={@current} num={@invited} />
     <.tab space={@space} tab={:activity} current={@current} />
     <h4>{gettext("Team")}</h4>
     <.tab space={@space} tab={:members} current={@current} />
@@ -61,10 +66,11 @@ defmodule AgentboardWeb.SpaceParts do
 
   # These are one page. Between them only the content changes.
   @same_page [:activity, :members, :roles, :rules]
+  @meetings [:meetings, :between]
 
   defp tab(assigns) do
     to = tab_path(assigns.space, assigns.tab)
-    same? = assigns.tab in @same_page and assigns.current in @same_page
+    same? = Enum.any?([@same_page, @meetings], &(assigns.tab in &1 and assigns.current in &1))
     assigns = assign(assigns, :link, if(same?, do: [patch: to], else: [navigate: to]))
 
     ~H"""
@@ -73,6 +79,8 @@ defmodule AgentboardWeb.SpaceParts do
   end
 
   defp tab_path(space, :board), do: ~p"/spaces/#{space.id}/board"
+  defp tab_path(space, :meetings), do: ~p"/spaces/#{space.id}/meetings"
+  defp tab_path(space, :between), do: ~p"/spaces/#{space.id}/between"
   defp tab_path(space, :workflow), do: ~p"/spaces/#{space.id}/workflow"
   defp tab_path(space, :activity), do: ~p"/spaces/#{space.id}/activity"
   defp tab_path(space, :members), do: ~p"/spaces/#{space.id}/members"
@@ -87,6 +95,8 @@ defmodule AgentboardWeb.SpaceParts do
   end
 
   def tab_name(:board), do: gettext("Board")
+  def tab_name(:meetings), do: gettext("Meetings")
+  def tab_name(:between), do: gettext("Between agents")
   def tab_name(:workflow), do: gettext("Workflow")
   def tab_name(:activity), do: gettext("Activity")
   def tab_name(:members), do: gettext("Members")

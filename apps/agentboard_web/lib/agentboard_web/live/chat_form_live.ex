@@ -17,7 +17,10 @@ defmodule AgentboardWeb.ChatFormLive do
   end
 
   defp first_form(chat) do
-    to_form(%{"name" => chat.name, "purpose" => chat.purpose}, as: :chat)
+    to_form(
+      %{"name" => chat.name, "purpose" => chat.purpose, "speak_up" => chat.speak_up},
+      as: :chat
+    )
   end
 
   # Only for those whose role allows it. Everyone else goes back to where they can be.
@@ -123,6 +126,16 @@ defmodule AgentboardWeb.ChatFormLive do
           </span>
         </div>
         <.input field={@form[:purpose]} label={gettext("What is it for?")} maxlength="120" />
+        <div>
+          <.input
+            field={@form[:speak_up]}
+            type="checkbox"
+            label={gettext("Agents may speak up here")}
+          />
+          <span class="d">
+            {gettext("If not, they only answer when mentioned. Reading along costs money.")}
+          </span>
+        </div>
         <div class="acts">
           <.button id="save-chat" variant="primary">
             {if @chat, do: gettext("Save"), else: gettext("Create chat")}

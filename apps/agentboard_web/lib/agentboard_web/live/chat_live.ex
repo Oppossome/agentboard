@@ -14,9 +14,15 @@ defmodule AgentboardWeb.ChatLive do
   use AgentboardWeb, :live_view
   import AgentboardWeb.SpaceParts
   import AgentboardWeb.PlanParts, only: [plan: 1]
-  alias Agentboard.{Chats, Events, Issues, Plans, Runs, Spaces}
+
+  import AgentboardWeb.QuestionParts,
+    only: [answered_questions: 1, ask_form: 1, asks: 1, question: 1]
+
+  import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_path: 1, meeting_results: 1]
+  alias Agentboard.{Chats, Events, Issues, Meetings, Plans, Questions, Runs, Spaces}
+  alias Agentboard.Meetings.Meeting
   alias AgentboardWeb.Markdown
-  alias AgentboardWeb.PlanParts
+  alias AgentboardWeb.{PlanParts, QuestionParts}
 
   # The numbers that an event can have.
   @numbers 1..0x7FFFFFFFFFFFFFFF
@@ -39,7 +45,14 @@ defmodule AgentboardWeb.ChatLive do
         earlier?: false,
         empty?: true,
         made: %{},
-        plans: %{}
+        plans: %{},
+        questions: %{},
+        meetings: %{},
+        meeting_now: nil,
+        asking: [],
+        askable: nil,
+        ask: to_form(%{}, as: :ask),
+        answer: to_form(%{}, as: :answer)
       )
       |> stream_configure(:messages, dom_id: &"message-#{&1.number}")
       |> load()
@@ -54,7 +67,8 @@ defmodule AgentboardWeb.ChatLive do
 
   # The address names a message, or nothing. A message comes with its thread, which
   # opens beside the chat; a message that is a reply shows in the thread of it.
-  defp open(%{assigns: %{at: nil}} = socket), do: assign(socket, here: nil, thread: nil)
+  defp open(%{assigns: %{at: nil}} = socket),
+    do: assign(socket, here: nil, thread: nil, askable: nil)
 
   defp open(
          %{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket
@@ -63,13 +77,24 @@ defmodule AgentboardWeb.ChatLive do
       socket
     else
       case Chats.thread(scope, chat.id, at) do
-        {:ok, thread} -> assign(socket, here: thread.top.number, thread: thread)
-        {:error, _} -> assign(socket, here: nil, thread: nil)
+        {:ok, thread} ->
+          socket |> assign(here: thread.top.number, thread: thread, askable: nil) |> load_asking()
+
+        {:error, _} ->
+          assign(socket, here: nil, thread: nil, askable: nil)
       end
     end
   end
 
   defp open(socket), do: socket
+
+  # What someone has to answer in the thread beside the chat.
+  defp load_asking(%{assigns: %{thread: nil}} = socket), do: assign(socket, :asking, [])
+
+  defp load_asking(%{assigns: %{thread: thread, questions: questions} = assigns} = socket) do
+    here = Map.get(questions, thread.top.number, [])
+    assign(socket, :asking, QuestionParts.with_able(assigns.current_scope, here))
+  end
 
   # Is it the thread that already is beside the chat?
   defp beside?(%{top: %{number: top}, replies: replies}, at),
@@ -101,6 +126,7 @@ defmodule AgentboardWeb.ChatLive do
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
          {:ok, workers} <- Issues.workers(scope, id),
+         {:ok, {settings, _}} <- Spaces.settings(scope, id),
          %{} = chat <- chat(chats, socket.assigns.chat_id) do
       # Anyone who can read the space may know everyone in it, so the members are
       # just those there, without the writer.
@@ -116,6 +142,7 @@ defmodule AgentboardWeb.ChatLive do
           chats: chats,
           chat: chat,
           count: length(members),
+          speak: settings.speak,
           names: Map.new(members, &{&1.id, &1.name}),
           workers: for(w <- workers, do: {w.name, w.id}),
           mentionable: mentionable
@@ -188,10 +215,26 @@ defmodule AgentboardWeb.ChatLive do
   # goes under its message.
   defp load_made(%{assigns: %{current_scope: scope, chat: chat} = assigns} = socket) do
     with {:ok, made} <- Issues.from_messages(scope, chat.id),
-         {:ok, plans} <- Plans.in_chat(scope, chat.id) do
-      changed = changed(assigns.made, made) ++ changed(assigns.plans, plans)
+         {:ok, plans} <- Plans.in_chat(scope, chat.id),
+         {:ok, questions} <- Questions.in_chat(scope, chat.id),
+         {:ok, meetings} <- Meetings.in_chat(scope, chat.id),
+         {:ok, now} <- Meetings.now(scope, assigns.id) do
+      questions = Enum.group_by(questions, & &1.message_number)
+      meetings = Enum.group_by(meetings, & &1.message_number)
+
+      changed =
+        changed(assigns.made, made) ++
+          changed(assigns.plans, plans) ++
+          changed(assigns.questions, questions) ++ changed(assigns.meetings, meetings)
+
       shown = Enum.filter(changed, &(assigns.first && &1 in assigns.first..assigns.last//1))
-      socket = assign(socket, made: made, plans: plans)
+
+      socket =
+        socket
+        |> assign(made: made, plans: plans, questions: questions, meetings: meetings)
+        |> assign(meeting_now: Enum.find(now, &(not Meeting.between_agents?(&1))))
+        |> load_asking()
+
       Enum.reduce(Enum.uniq(shown), socket, &show_again(&2, &1))
     else
       {:error, _} -> leave_hidden(socket)
@@ -206,6 +249,8 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   defp seen(nil), do: nil
+  defp seen(list) when is_list(list), do: Enum.map(list, &seen/1)
+  defp seen(%{to_id: to} = question), do: {question.id, question.state, to}
   defp seen(%{id: id} = record), do: {id, Map.get(record, :version), Map.get(record, :state)}
 
   defp show_again(%{assigns: assigns} = socket, number) do
@@ -370,6 +415,54 @@ defmodule AgentboardWeb.ChatLive do
     {:noreply, load_made(socket)}
   end
 
+  def handle_event("typing", %{"ask" => params}, socket),
+    do: {:noreply, assign(socket, :ask, to_form(params, as: :ask))}
+
+  def handle_event("typing", %{"answer" => params}, socket),
+    do: {:noreply, assign(socket, :answer, to_form(params, as: :answer))}
+
+  # Who can be asked is only read when someone wants to.
+  def handle_event("asking-someone", params, %{assigns: assigns} = socket) do
+    able = if params["on"] == "true", do: QuestionParts.able(assigns.current_scope, assigns.id)
+    {:noreply, assign(socket, askable: able, ask: to_form(%{}, as: :ask))}
+  end
+
+  def handle_event(
+        "ask-someone",
+        %{"ask" => %{"member" => id, "text" => text}},
+        %{assigns: %{thread: %{top: top}} = assigns} = socket
+      ) do
+    about = {:chat, assigns.chat.id, top.number}
+
+    case Questions.ask(assigns.current_scope, about, id, text) do
+      {:ok, _} ->
+        message = gettext("%{name} was asked", name: assigns.names[id])
+        {:noreply, socket |> assign(:askable, nil) |> put_flash(:info, message) |> load_made()}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+    end
+  end
+
+  def handle_event(event, params, %{assigns: assigns} = socket)
+      when event in ~w(answer pass-question) do
+    socket =
+      case QuestionParts.act(assigns.current_scope, event, params) do
+        :nothing ->
+          socket
+
+        {:ok, done} ->
+          text = QuestionParts.done(done, assigns.names, assigns.current_scope.member.id)
+          socket |> assign(:answer, to_form(%{}, as: :answer)) |> put_flash(:info, text)
+
+        {:error, _} ->
+          message = gettext("It changed in the meantime, so have another look.")
+          socket |> put_back() |> put_flash(:error, message)
+      end
+
+    {:noreply, load_made(socket)}
+  end
+
   def handle_event("bring-back", _params, %{assigns: assigns} = socket) do
     case Chats.bring_back(assigns.current_scope, assigns.chat.id) do
       {:ok, _} ->
@@ -452,6 +545,10 @@ defmodule AgentboardWeb.ChatLive do
         </.button>
       </:actions>
 
+      <div :if={@meeting_now} id="meeting-now" class="strip">
+        <span><b>{gettext("Meeting now:")}</b> {@meeting_now.title}</span>
+        <.button class="btn small" navigate={meeting_path(@meeting_now)}>{gettext("Go to it")}</.button>
+      </div>
       <div id="talk" class="msgs" phx-hook=".Talk" data-at={@here}>
         <div :if={@earlier?} class="earlier">
           <.button id="earlier" class="btn small" phx-click="earlier">
@@ -488,6 +585,11 @@ defmodule AgentboardWeb.ChatLive do
                 plans={@plans}
                 workers={@workers}
                 current_scope={@current_scope}
+              />
+              <.came_of_it
+                questions={Map.get(@questions, message.number, [])}
+                meetings={Map.get(@meetings, message.number, [])}
+                to={thread_path(@space, @chat, message.number)}
               />
               <div class="acts">
                 <.link
@@ -555,11 +657,18 @@ defmodule AgentboardWeb.ChatLive do
           plans={@plans}
           workers={@workers}
           at={@at}
+          questions={Map.get(@questions, @thread.top.number, [])}
+          meetings={Map.get(@meetings, @thread.top.number, [])}
+          asking={@asking}
+          askable={@askable}
+          ask={@ask}
+          answer={@answer}
         />
       </:panel>
 
       <:foot>
         {ngettext("%{count} member", "%{count} members", @count)}. {readers(@space.access)}
+        {speaks(@chat, @speak)}
       </:foot>
     </Layouts.app>
 
@@ -1060,6 +1169,12 @@ defmodule AgentboardWeb.ChatLive do
   attr :plans, :map, default: %{}
   attr :workers, :list, default: []
   attr :at, :any, default: nil
+  attr :questions, :list, required: true
+  attr :meetings, :list, required: true
+  attr :asking, :list, required: true, doc: "the open questions, with who could answer them"
+  attr :askable, :any, required: true, doc: "who can be asked something, while someone does that"
+  attr :ask, :map, required: true
+  attr :answer, :map, required: true
 
   defp thread(assigns) do
     ~H"""
@@ -1119,6 +1234,34 @@ defmodule AgentboardWeb.ChatLive do
             </div>
           </div>
           <div :if={@space.mine} id="thread-waiting" phx-update="ignore"></div>
+          <.meeting_now :for={m <- @meetings} :if={m.state == :open} meeting={m} />
+          <.question
+            :for={{q, able} <- @asking}
+            question={q}
+            able={able}
+            me={@current_scope.member.id}
+            form={@answer}
+          />
+          <.answered_questions questions={@questions} id="thread-answered" />
+          <.meeting_results meetings={@meetings} />
+          <div :if={!@askable && !@chat.archived_at} class="acts">
+            <.button
+              :if={:work in @space.may}
+              id="asking-someone"
+              class="btn small"
+              phx-click="asking-someone"
+              phx-value-on="true"
+            >{gettext("Ask someone…")}</.button>
+            <.button
+              :if={:call_meetings in @space.may}
+              id="call-meeting"
+              class="btn small"
+              navigate={
+                ~p"/spaces/#{@space.id}/meetings/new?chat=#{@chat.id}&at=#{@thread.top.number}"
+              }
+            >{gettext("Call a meeting")}</.button>
+          </div>
+          <.ask_form :if={@askable && :work in @space.may} form={@ask} able={@askable} />
         </div>
         <.composer
           :if={:post in @space.may && !@chat.archived_at}
@@ -1149,6 +1292,7 @@ defmodule AgentboardWeb.ChatLive do
     ~H"""
     <div class="by">
       <b>{@message.actor.name}</b> <.time id={"#{@id}-at"} at={@message.at} />
+      <span :if={@message.body["spoke_up"]} class="chip">{gettext("Spoke up")}</span>
       <span :if={:work in @space.may && !@made[@message.number]} class="tools">
         <.button
           class="btn small make-issue"
@@ -1173,6 +1317,30 @@ defmodule AgentboardWeb.ChatLive do
     """
   end
 
+  attr :questions, :list, required: true
+  attr :meetings, :list, required: true
+  attr :to, :string, required: true, doc: "where the thread is"
+
+  # What someone asked about a message, and the meetings about it. The thread has all of it.
+  defp came_of_it(assigns) do
+    ~H"""
+    <.link :for={q <- @questions} class="nowbox" patch={@to}>
+      <b>{asks(q)}</b>
+      <span class="d">
+        {if q.state == :open,
+          do: gettext("Waiting for %{name}.", name: q.to.name),
+          else: gettext("Answered: %{text}", text: QuestionParts.answer(q))}
+      </span>
+    </.link>
+    <.link :for={m <- @meetings} class="nowbox" navigate={meeting_path(m)}>
+      <b>{m.title}</b>
+      <span class="d">
+        {if m.state == :open, do: gettext("In a meeting"), else: gettext("Settled in a meeting")}
+      </span>
+    </.link>
+    """
+  end
+
   # The chat, or the thread of a message beside it.
   defp thread_path(space, chat, nil), do: ~p"/spaces/#{space.id}/chats/#{chat.id}"
   defp thread_path(space, chat, number), do: ~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{number}"
@@ -1189,6 +1357,17 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   defp said(_, _), do: ""
+
+  # How agents behave here.
+  defp speaks(%{speak_up: true}, times) when times > 0 do
+    ngettext(
+      "Agents answer when mentioned, and may speak up once a day each.",
+      "Agents answer when mentioned, and may speak up %{count} times a day each.",
+      times
+    )
+  end
+
+  defp speaks(_, _), do: gettext("Agents only answer when someone mentions them.")
 
   defp readers(:open), do: gettext("Everyone in the organisation can read this.")
   defp readers(_), do: gettext("Only they can read this.")

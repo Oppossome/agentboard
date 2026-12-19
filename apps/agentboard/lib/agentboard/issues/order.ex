@@ -3,15 +3,16 @@ defmodule Agentboard.Issues.Order do
   Which issues wait for others. Like `Agentboard.Issues.Moves` it doesn't ask policy,
   expects to run inside `Agentboard.Events.Log`, and returns events.
 
-  An issue waits for those that come first, for its own parts, and while a plan for it isn't
-  decided. Agents leave it alone then. Someone who should do it gets it once it's free.
+  An issue waits for those that come first, for its own parts, while a plan for it isn't
+  decided, and while a meeting talks about it. Agents leave it alone then. Someone who should do it gets it once it's free.
 
   With parts, it's done when the last of them is. If something on its checklist is still
   open, it's Ready instead, for someone to do what's missing.
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Issues.{Issue, Moves, Plan}
+  alias Agentboard.Issues.{Issue, Moves, Plan, Question}
+  alias Agentboard.Meetings.Meeting
   alias Agentboard.{Policy, Repo, Workflow}
 
   @doc "The ids of the issues that wait, as a query."
@@ -30,8 +31,27 @@ defmodule Agentboard.Issues.Order do
 
     plans = from p in Plan.pending(), where: not is_nil(p.issue_id), select: %{id: p.issue_id}
 
-    from w in subquery(union_all(union_all(after_others, ^parts), ^plans)), select: w.id
+    meetings = from m in Meeting.open(), where: not is_nil(m.issue_id), select: %{id: m.issue_id}
+    waiting = after_others |> union_all(^parts) |> union_all(^plans) |> union_all(^meetings)
+    from w in subquery(waiting), select: w.id
   end
+
+  @doc """
+  The ids of the issues where the work or the check waits for an answer or a meeting, as a
+  query.
+  """
+  def held do
+    asked =
+      from q in Question.open(),
+        where: not is_nil(q.issue_id) and q.holds,
+        select: %{id: q.issue_id}
+
+    meetings = from m in Meeting.open(), where: not is_nil(m.issue_id), select: %{id: m.issue_id}
+    from w in subquery(union_all(asked, ^meetings)), select: w.id
+  end
+
+  def held?(issue),
+    do: Repo.exists?(from i in Issue, where: i.id == ^issue.id and i.id in subquery(held()))
 
   def waits?(issue),
     do: Repo.exists?(from i in Issue, where: i.id == ^issue.id and i.id in subquery(waiting()))

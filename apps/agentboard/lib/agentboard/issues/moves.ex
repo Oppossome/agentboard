@@ -14,8 +14,21 @@ defmodule Agentboard.Issues.Moves do
   import Ecto.Changeset
   import Ecto.Query
   alias Agentboard.Members.Member
-  alias Agentboard.Issues.{Asking, Change, Claim, Expiry, Issue, Notice, Order, Planning, Result}
-  alias Agentboard.Issues.WaitAlarm
+
+  alias Agentboard.Issues.{
+    Asking,
+    Change,
+    Claim,
+    Expiry,
+    Issue,
+    Notice,
+    Order,
+    Planning,
+    Question
+  }
+
+  alias Agentboard.Issues.{Result, WaitAlarm}
+  alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.{Policy, Repo, Workflow, Workflows}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Settings, Space}
@@ -142,6 +155,16 @@ defmodule Agentboard.Issues.Moves do
   @doc "Stops the time of a claim, while someone else has to act. So nobody loses an issue then."
   def stop_time(issue), do: Repo.update_all(open_claim(issue), set: [until: nil])
 
+  @doc "Starts that time again when the holder can go on, after an answer or a meeting."
+  def go_on(%{id: id}) do
+    issue = Repo.get!(Issue, id)
+
+    with %{waiting: nil, finished_at: nil} <- issue,
+         %{claim: claim} <- holder(issue),
+         false <- Order.held?(issue),
+         do: renew(claim)
+  end
+
   # Whoever works on it stops at once, unless their run ended because of what they did.
   defp end_claim(issue) do
     Run.stop(issue)
@@ -164,6 +187,7 @@ defmodule Agentboard.Issues.Moves do
       turn: issue.turn + 1,
       waiting: nil,
       reviewer_id: nil,
+      passed_on_by_id: nil,
       for_id: nil
     }
 
@@ -197,16 +221,18 @@ defmodule Agentboard.Issues.Moves do
 
     issue = issue |> change(changes) |> Repo.update!()
     tell(c, issue, :enter, stage)
-    if fitting(c, :wait, stage, issue, :tell) != [], do: WaitAlarm.plan(issue)
+    if fitting(c, :wait, stage, issue, [:tell, :ask, :meet]) != [], do: WaitAlarm.plan(issue)
 
     body =
       Map.merge(body, %{"stage" => stage.id, "name" => stage.name, "type" => "#{stage.type}"})
 
     # Others may have waited for it. What is true of this issue isn't of them.
+    plain = Map.drop(c, [:dropped, :handed_in])
+
     next =
       if stage.type == :done,
-        do: Order.after_done(Map.drop(c, [:dropped, :handed_in]), issue),
-        else: []
+        do: Flow.over(plain, issue) ++ Order.after_done(plain, issue),
+        else: escalate(plain, issue, stage, :enter)
 
     {issue, [event(c, issue, "stage.entered", body) | next]}
   end
@@ -231,7 +257,7 @@ defmodule Agentboard.Issues.Moves do
       (stage.tests or only_tests?(c, issue, stage))
   end
 
-  defp only_tests?(c, issue, stage), do: fitting(c, :enter, stage, issue, :tests) != []
+  defp only_tests?(c, issue, stage), do: fitting(c, :enter, stage, issue, [:tests]) != []
 
   ## Who decides
 
@@ -331,7 +357,7 @@ defmodule Agentboard.Issues.Moves do
           event <- settle_check(c, issue),
           do: event
 
-    released ++ asked ++ Asking.settle(c) ++ Planning.settle(c)
+    released ++ asked ++ Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
   end
 
   # There are no tests to wait for any more.
@@ -381,6 +407,18 @@ defmodule Agentboard.Issues.Moves do
       issue |> change(reviewer_id: reviewer && reviewer.id, waiting: waiting) |> Repo.update!()
 
     {issue, [event(c, issue, "issue.review_given", body)]}
+  end
+
+  @doc "A person who let someone else decide can follow it, unless they take it back."
+  def follow_review(issue, person) do
+    by =
+      cond do
+        issue.reviewer_id != person.id -> person.id
+        issue.passed_on_by_id == person.id -> nil
+        true -> issue.passed_on_by_id
+      end
+
+    issue |> change(passed_on_by_id: by) |> Repo.update!()
   end
 
   ## Results
@@ -445,9 +483,12 @@ defmodule Agentboard.Issues.Moves do
     cond do
       passed? -> follow(c, issue, stage, :pass)
       too_often?(issue, stage, stage.limit, [:review, :tests]) -> stuck(c, issue, stage)
-      true -> back(c, issue, stage)
+      true -> c |> back(issue, stage) |> and_escalate(c, stage, :fail)
     end
   end
+
+  defp and_escalate({issue, events}, c, stage, on),
+    do: {issue, events ++ escalate(c, issue, stage, on)}
 
   defp keep(_c, issue, stage, fields) do
     result = %Result{
@@ -605,31 +646,149 @@ defmodule Agentboard.Issues.Moves do
     failures >= limit + Map.get(claim.more_tries, stage.id, 0)
   end
 
+  # An automation can get someone involved first. With what comes of it the holder tries once
+  # more, and the next time a person decides.
   defp stuck(c, issue, stage) do
+    if escalation(c, issue, stage, :stuck),
+      do: c |> once_more(issue) |> and_escalate(c, stage, :stuck),
+      else: let_decide(c, issue, stage)
+  end
+
+  defp let_decide(c, issue, stage) do
     Run.stop_checks(issue)
     reviewer = List.first(reviewers(c.space, issue))
     body = %{"asked" => reviewer && reviewer.name}
-    changes = [waiting: :stuck, turn: issue.turn + 1, reviewer_id: reviewer && reviewer.id]
-    issue = issue |> change(changes) |> Repo.update!()
+    reviewer_id = reviewer && reviewer.id
+    changes = [waiting: :stuck, turn: issue.turn + 1, reviewer_id: reviewer_id]
+    issue = issue |> change([{:passed_on_by_id, nil} | changes]) |> Repo.update!()
     {issue, [event(c, issue, "issue.stuck", Map.put(body, "stage", stage.name))]}
   end
 
   ## Telling
 
-  defp fitting(c, on, stage, issue, action) do
+  defp fitting(c, on, stage, issue, actions) do
     c.flow
     |> Workflow.automations(on, stage.id, kinds(c, issue))
-    |> Enum.filter(&(&1.action == action))
+    |> Enum.filter(&(&1.action in actions))
   end
 
   @doc "Tells the lead, if an automation says so."
   def tell(c, issue, on, stage) do
-    if fitting(c, on, stage, issue, :tell) != [] and c.actor.id != c.space.lead_id,
+    if fitting(c, on, stage, issue, [:tell]) != [] and c.actor.id != c.space.lead_id,
       do: notify(c.space.lead_id, issue, "told", %{"on" => "#{on}", "stage" => stage.name})
   end
 
   def notify(member_id, issue, kind, body \\ %{}),
     do: Repo.insert!(%Notice{member_id: member_id, issue_id: issue.id, kind: kind, body: body})
+
+  ## Getting others involved
+
+  @doc """
+  Asks someone or calls a meeting, if an automation says so. The first that fits counts. The
+  work on the issue waits for what comes of it. It never counts as a check. Returns events.
+  """
+  def escalate(c, issue, stage, on) do
+    # Nobody in particular did this.
+    c = %{c | actor: %{id: nil}}
+
+    with false <- Order.held?(issue),
+         {automation, key, claim, holder, others} <- escalation(c, issue, stage, on) do
+      about = %{issue_id: issue.id, claim_id: claim.id, automation: key}
+      why = found(issue, on)
+
+      case others do
+        %Member{} = to ->
+          asking = %{c | actor: holder}
+          attrs = [kind: :question, text: automation.text, why: why, to: to, automation: key]
+          {:ok, _, event} = Asking.ask(asking, issue, claim, [{:asked_by, nil} | attrs])
+          [event]
+
+        members ->
+          title = "#{issue.ref} #{issue.title}"
+          attrs = Map.merge(about, %{title: title, why: why, items: [automation.text]})
+          elem(Flow.call(c, members, attrs), 1)
+      end
+    else
+      _ -> []
+    end
+  end
+
+  # What would happen, or `nil`. Each time it fails is a new reason, and so is each long wait.
+  # Otherwise once is enough for everyone who has it.
+  defp escalation(c, issue, stage, on) do
+    key =
+      case on do
+        :fail -> "fail:#{stage.id}:#{issue.version}"
+        :wait -> "wait:#{stage.id}:#{issue.turn}"
+        _ -> "#{on}:#{stage.id}"
+      end
+
+    with [automation | _] <- fitting(c, on, stage, issue, [:ask, :meet]),
+         %{claim: claim, member: holder} <- holder(issue),
+         false <- escalated?(claim, key),
+         others when others != nil <- others(c, issue, claim, holder, automation) do
+      {automation, key, claim, holder, others}
+    else
+      _ -> nil
+    end
+  end
+
+  defp escalated?(claim, key) do
+    Enum.any?([Question, Meeting], fn schema ->
+      Repo.exists?(from x in schema, where: x.claim_id == ^claim.id and x.automation == ^key)
+    end)
+  end
+
+  @most_called 3
+
+  # One member to ask, or several to meet. Where no agent can help, a person does.
+  defp others(c, issue, claim, holder, automation) do
+    asking = %Question{kind: :question, member_id: holder.id}
+    person = fn -> Asking.whom(c, issue, claim, :question, asking) end
+    able = if automation.job == "", do: [], else: Asking.agents(c.space, asking, automation.job)
+
+    if automation.action == :ask do
+      List.first(able) || person.()
+    else
+      members =
+        [holder | Enum.take(able, @most_called)] ++ List.wrap(last_reviewer(c, issue))
+
+      members = Enum.uniq_by(members, & &1.id)
+      if length(speakers(c, members)) >= 2, do: members, else: person.()
+    end
+  end
+
+  defp speakers(c, members) do
+    can = Enum.map(Repo.all(Policy.members_who(c.space, :post)), & &1.id)
+    for %{kind: :agent, model: model} = m <- members, model != nil, m.id in can, do: m
+  end
+
+  defp last_reviewer(c, issue) do
+    Repo.one(
+      from r in Result,
+        join: m in subquery(exclude(Policy.members_who(c.space, :post), :order_by)),
+        on: m.id == r.member_id,
+        where: r.issue_id == ^issue.id and r.how == :review,
+        order_by: [desc: r.inserted_at],
+        limit: 1,
+        select: m
+    )
+  end
+
+  defp found(issue, on) when on in [:fail, :stuck] do
+    problems =
+      Repo.one(
+        from r in Result,
+          where: r.issue_id == ^issue.id,
+          order_by: [desc: r.inserted_at],
+          limit: 1,
+          select: r.problems
+      )
+
+    problems |> List.wrap() |> Enum.map_join("\n", &("- " <> &1)) |> String.slice(0, 2_000)
+  end
+
+  defp found(_, _), do: ""
 
   ## Leaving
 
@@ -651,7 +810,7 @@ defmodule Agentboard.Issues.Moves do
 
     released ++
       Enum.flat_map(asked, &elem(ask_again(c, &1), 1)) ++
-      Asking.settle(c) ++ Planning.settle(c)
+      Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
   end
 
   defp release_all(c, member) do

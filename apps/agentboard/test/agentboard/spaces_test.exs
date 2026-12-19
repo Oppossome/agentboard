@@ -192,7 +192,7 @@ defmodule Agentboard.SpacesTest do
 
     test "never reaches further than that of who gives it or removes someone",
          %{space: space} = c do
-      member = ~w(work post review arrange_chats manage_roles manage_members)
+      member = ~w(work post review call_meetings arrange_chats manage_roles manage_members)
 
       for {key, permissions} <- [{"helper", member}, {"skipper", ["skip_review" | member]}],
           do:
@@ -240,7 +240,8 @@ defmodule Agentboard.SpacesTest do
       sam = scope(c.sam)
       other = space(c.sam, :open, [c.omar])
       {:ok, role} = Spaces.add_role(sam, space.id, %{name: " Tester "}, "member")
-      assert %{name: "Tester", permissions: [:work, :post, :review, :arrange_chats]} = role
+      assert %{name: "Tester", permissions: permissions} = role
+      assert permissions == [:work, :post, :review, :call_meetings, :arrange_chats]
       assert {:error, %Ecto.Changeset{}} = Spaces.add_role(sam, space.id, %{name: "TESTER"})
       assert {:error, %Ecto.Changeset{}} = Spaces.add_role(sam, space.id, %{name: " "})
       assert {:error, :not_found} = Spaces.add_role(sam, space.id, %{name: "X"}, "boss")
@@ -325,16 +326,16 @@ defmodule Agentboard.SpacesTest do
       sam = scope(c.sam)
       [coder, other] = [agent(), agent()]
       for a <- [coder, other], do: {:ok, _} = Spaces.bring_in(sam, space.id, a.id)
-      copy = [:files, :commands]
-      may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may -- copy end
+      rules = [:files, :commands, :speak_up]
+      may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may -- rules end
 
       # What people may do changes nothing for agents.
       {:ok, _} = Spaces.allow_role(sam, space.id, "member", "work", false)
-      assert may.(coder) == [:work, :post]
+      assert may.(coder) == [:work, :post, :call_meetings]
 
       attrs = %{"name" => "Talker", "kind" => "agent"}
       {:ok, role} = Spaces.add_role(sam, space.id, attrs, "maintainer")
-      assert role.permissions == [:work, :post, :review, :arrange_chats, :take_back]
+      assert role.permissions == Agentboard.Permissions.agent()
       {:ok, _} = Spaces.give_role(sam, space.id, coder.id, role.key)
 
       for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review),
@@ -343,8 +344,8 @@ defmodule Agentboard.SpacesTest do
       # What it was working on is Ready again when it can't work any more.
       %{id: id} = issue = taken(space, coder)
       {:ok, _} = Spaces.allow_role(sam, space.id, role.key, "work", false)
-      assert may.(coder) == [:post, :arrange_chats, :take_back]
-      assert may.(other) == [:work, :post]
+      assert may.(coder) == [:post, :call_meetings, :arrange_chats, :take_back]
+      assert may.(other) == [:work, :post, :call_meetings]
       assert {:ok, %{stage: %{type: :wait}}} = Issues.get(sam, space.id, issue.number)
       assert {:error, :forbidden} = Issues.claim(scope(coder), id)
       assert {:ok, _} = Issues.claim(scope(other), id)

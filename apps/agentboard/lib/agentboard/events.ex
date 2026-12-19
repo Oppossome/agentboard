@@ -3,8 +3,8 @@ defmodule Agentboard.Events do
   Reading the event log, and hearing about new events. Everything that changes
   appends one, through `Agentboard.Events.Log`.
 
-  Chat messages are events too, but this module leaves them out. `Agentboard.Chats`
-  reads them.
+  What someone says in a chat or a meeting is an event too, but this module leaves that
+  out. `Agentboard.Chats` and `Agentboard.Meetings` read it.
   """
   import Ecto.Query
   alias Agentboard.Events.{Event, Log}
@@ -110,7 +110,7 @@ defmodule Agentboard.Events do
     from e in Event,
       left_join: a in assoc(e, :actor),
       as: :actor,
-      where: e.space_id == ^space.id and e.kind != "message.posted",
+      where: e.space_id == ^space.id and e.kind not in ["message.posted", "meeting.said"],
       preload: [actor: a]
   end
 end

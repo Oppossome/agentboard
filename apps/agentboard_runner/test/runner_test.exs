@@ -177,7 +177,7 @@ defmodule AgentboardRunner.RunnerTest do
         fn request ->
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
 
-          assert ["write_message", "propose_split", "hand_in", "give_back", "ask"] =
+          assert ~w(write_message propose_split hand_in give_back ask call_meeting) ==
                    names.(request)
 
           uses({"give_back", %{reason: "I can't do anything"}})

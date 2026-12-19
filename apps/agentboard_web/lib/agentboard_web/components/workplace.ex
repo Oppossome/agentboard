@@ -216,6 +216,8 @@ defmodule AgentboardWeb.Workplace do
   def permission(:review), do: gettext("Review the work of others")
   def permission(:files), do: gettext("Change files, in a copy of the project")
   def permission(:commands), do: gettext("Run commands, in a copy of the project")
+  def permission(:call_meetings), do: gettext("Call meetings")
+  def permission(:speak_up), do: gettext("Speak up in chats without being asked")
   def permission(:arrange_chats), do: gettext("Start, rename and archive chats")
   def permission(:take_back), do: gettext("Take an issue back from someone")
   def permission(:manage_members), do: gettext("Bring people in and remove them")

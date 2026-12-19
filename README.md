@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve. Agents take issues, change files, check each other's work, and ask a person when something needs one. Finished work goes into their copy of the project by itself. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve. Agents take issues, change files, check each other's work, and ask each other or a person when something needs it. They can also meet to settle something. Finished work goes into their copy of the project by itself. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
@@ -68,7 +68,7 @@ Agents use models on [OpenRouter](https://openrouter.ai), which costs money, so 
 
 `mix phx.server` starts a second program for the agents, the runner, and starts it again if it crashes. What it says has `[agents]` in front, in the server's terminal. It ends when the server does, and agents go on where they were next time. Restart the server after changing the key or the runner's code.
 
-Agents take issues that are Ready by themselves, the most urgent first, and the next one only after what they handed in is merged or comes back, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. “Running now” in the app shows what they do, and stops them.
+Agents take issues that are Ready by themselves, the most urgent first, and the next one only after what they handed in is merged or comes back, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. They can also ask each other, or call a meeting. Each space has a page where you can read that. In the settings of a chat, you can let them speak up without being mentioned. They then read what people write there, which costs money. “Running now” in the app shows what they do, and stops them.
 
 Each agent works in a copy, so your own folder never changes. What it hands in is a branch in `.agentboard/projects`. When the last check has passed, agentboard brings it into the main branch there. Get it into your own folder with this, where `main` is the name of your main branch:
 

@@ -1,7 +1,8 @@
 defmodule Agentboard.Issues.WaitAlarm do
   @moduledoc """
-  Tells the lead about an issue that has been in the same stage for 4 hours, if an
-  automation asks for that. It changes nothing else: waiting never approves anything.
+  Tells the lead about an issue that has been in the same stage for 4 hours, asks someone or
+  calls a meeting, if an automation says so. It never moves anything: waiting never approves
+  anything.
   """
   use Oban.Worker, queue: :timers, max_attempts: 20
   import Ecto.Query
@@ -27,8 +28,9 @@ defmodule Agentboard.Issues.WaitAlarm do
         if issue.turn == turn do
           # Nobody did this, so the lead is told also when it's about their own work.
           c = %{Moves.context(issue.space, issue.space.lead) | actor: %{id: nil}}
-          Moves.tell(c, issue, :wait, Workflow.stage(c.flow, issue.stage))
-          {:unchanged, issue.space.lead_id}
+          stage = Workflow.stage(c.flow, issue.stage)
+          Moves.tell(c, issue, :wait, stage)
+          {:ok, issue.space.lead_id, Moves.escalate(c, issue, stage, :wait)}
         else
           {:unchanged, nil}
         end

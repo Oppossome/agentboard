@@ -11,7 +11,8 @@ defmodule Agentboard.Runs do
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.{Issues, Policy, Repo, Scope}
-  alias Agentboard.Issues.{Moves, Plan, Planning}
+  alias Agentboard.Issues.{Asking, Moves, Plan, Planning, Question}
+  alias Agentboard.Meetings.Flow
   alias Agentboard.Runs.{Cost, Run, Runner, Step}
 
   @page 200
@@ -95,7 +96,7 @@ defmodule Agentboard.Runs do
   end
 
   defp preload(runs) do
-    runs = Repo.preload(runs, [:space, :chat])
+    runs = Repo.preload(runs, [:space, :chat, :meeting, question: [:chat, :member]])
     ids = for %{issue_id: id} when id != nil <- runs, do: id
 
     issues =
@@ -163,8 +164,8 @@ defmodule Agentboard.Runs do
   @doc """
   Stops what an agent is doing. The issue it has is Ready again, with its notes and
   its copy of the project. What it was checking goes to a person, and nobody waits for a plan
-  that it was making. Needs `:take_back` in
-  that space.
+  that it was making. A question goes to a person too, and in a meeting the next one speaks.
+  Needs `:take_back` in that space.
   """
   def stop(scope, run_id) do
     with {:ok, _} <- Policy.actor(scope),
@@ -177,6 +178,8 @@ defmodule Agentboard.Runs do
         run.member_id == nil -> {:error, :forbidden}
         run.kind == :review -> stop_review(scope, run)
         run.kind == :plan -> stop_plan(scope, run)
+        run.kind == :advise -> stop_advice(scope, run)
+        run.kind == :turn -> stop_turn(scope, run)
         run.issue_id -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
         true -> stop_answer(actor, run)
       end
@@ -215,6 +218,34 @@ defmodule Agentboard.Runs do
                  {:ok, plan, events}
                else
                  {:unchanged, plan}
+               end
+             end
+           end),
+         do: :ok
+  end
+
+  # A person answers instead.
+  defp stop_advice(scope, run) do
+    stop_and(scope, run, fn c ->
+      question = Repo.get!(Question, run.question_id)
+      reason = "#{c.actor.name} stopped #{Repo.get!(Member, run.member_id).name}."
+      Asking.to_person(c, Asking.issue(question), question, reason)
+    end)
+  end
+
+  # The next one speaks.
+  defp stop_turn(scope, run),
+    do: stop_and(scope, run, fn c -> Flow.skip(c, Flow.read(run.meeting_id)) end)
+
+  defp stop_and(scope, run, fun) do
+    with {:ok, _} <-
+           Log.write(run.space_id, fn ->
+             with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
+               if Run.finish(run.id, :stopped) do
+                 {result, events} = fun.(Moves.context(space, actor))
+                 {:ok, result, events}
+               else
+                 {:unchanged, run}
                end
              end
            end),

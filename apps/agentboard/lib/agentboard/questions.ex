@@ -1,14 +1,15 @@
 defmodule Agentboard.Questions do
   @moduledoc """
-  What agents ask people while they work, see `Agentboard.Issues.Question`. Only
-  `Agentboard.Desk` asks. Here are the answers.
+  What members ask each other, see `Agentboard.Issues.Question`. Agents ask through
+  `Agentboard.Desk`, and so do they answer. Here is what people do.
 
-  One person is asked, and anyone else who may answer can take that over.
+  One member is asked, and any person who may answer can take that over. Whoever asked or
+  passed it on can follow it, see `asked/1`.
   """
   import Ecto.Query
   alias Agentboard.Events.Log
   alias Agentboard.Issues.{Asking, Moves, Question, Words}
-  alias Agentboard.{Policy, Repo}
+  alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
 
@@ -26,13 +27,125 @@ defmodule Agentboard.Questions do
               preload: [:space, :member, :to]
           )
 
-        ids = Enum.map(questions, & &1.issue_id)
-        issues = Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids)
-        issues = Map.new(issues, &{&1.id, &1})
-        for q <- questions, do: %{q | issue: %{issues[q.issue_id] | space: q.space}}
+        with_about(questions)
 
       {:error, _} ->
         []
+    end
+  end
+
+  defp with_about(questions) do
+    ids = for %{issue_id: id} when id != nil <- questions, do: id
+    issues = Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids)
+    issues = Map.new(issues, &{&1.id, &1})
+
+    for q <- Repo.preload(questions, [:meeting, :chat]) do
+      issue = issues[q.issue_id]
+      %{q | issue: issue && %{issue | space: q.space}}
+    end
+  end
+
+  @doc """
+  What this member asked or passed on and follows, the oldest first. It's there until they
+  have seen the answer, see `close/2`. Whoever only passed it on doesn't get the answer if a
+  person asked.
+  """
+  def asked(scope) do
+    case Policy.actor(scope) do
+      {:ok, actor} ->
+        Repo.all(
+          from q in Question,
+            join: s in subquery(Policy.own_spaces(actor)),
+            on: s.id == q.space_id,
+            join: m in assoc(q, :member),
+            where: q.member_id == ^actor.id or q.given_by_id == ^actor.id,
+            where:
+              (q.state == :open and q.to_id != ^actor.id) or
+                (q.state == :answered and is_nil(q.seen_at) and
+                   (is_nil(q.answered_by_id) or q.answered_by_id != ^actor.id) and
+                   (q.member_id == ^actor.id or m.kind == :agent)),
+            order_by: q.inserted_at,
+            limit: 50,
+            preload: [:space, :member, :to, :answered_by]
+        )
+        |> with_about()
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  @doc "Closes an answer that this member has seen."
+  def close(scope, id) do
+    with {:ok, actor} <- Policy.actor(scope),
+         {:ok, question} <- find(scope, id),
+         true <- actor.id in [question.member_id, question.given_by_id] || {:error, :forbidden} do
+      question |> Ecto.Changeset.change(seen_at: DateTime.utc_now()) |> Repo.update!()
+      Log.announce_unread([actor.id])
+      :ok
+    end
+  end
+
+  @doc "The questions that came out of the messages of a chat, the oldest first."
+  def in_chat(scope, chat_id) do
+    with {:ok, chat} <- Chats.get(scope, chat_id) do
+      {:ok,
+       Repo.all(
+         from q in Question,
+           where: q.chat_id == ^chat.id and q.state != :withdrawn,
+           order_by: q.inserted_at,
+           preload: [:member, :to, :answered_by, :given_by]
+       )}
+    end
+  end
+
+  @doc "The people and agents that someone can ask in a space, people first."
+  def able(scope, space_id) do
+    with {:ok, actor, space} <- Policy.space(scope, :work, space_id) do
+      asking = %Question{kind: :question, member_id: actor.id}
+
+      {:ok,
+       Enum.reject(Asking.people(space, :question), &(&1.id == actor.id)) ++
+         Asking.agents(space, asking)}
+    end
+  end
+
+  @doc """
+  Asks someone, a person or an agent. `about` is `{:issue, id}`, or `{:chat, id, number}` for
+  a message. No work waits for the answer. Only people ask here.
+  """
+  def ask(scope, about, member_id, text) do
+    with {:ok, space_id, attrs} <- about(scope, about),
+         {:ok, _, _} <- Policy.space(scope, :work, space_id),
+         {:ok, text} <- Words.tidy(text, @longest) do
+      Log.write(space_id, fn ->
+        with {:ok, actor, space} <- Policy.space(scope, :work, space_id),
+             true <- actor.kind == :person || {:error, :forbidden},
+             {:ok, able} <- able(scope, space.id),
+             %{} = to <- Enum.find(able, &(&1.id == member_id)) || {:error, :not_found} do
+          attrs = attrs ++ [kind: :question, text: text, holds: false, to: to]
+          {issue, attrs} = Keyword.pop(attrs, :issue)
+          Asking.ask(Moves.context(space, actor), issue, nil, attrs)
+        end
+      end)
+    end
+  end
+
+  defp about(scope, {:chat, id, number}) do
+    with {:ok, chat} <- Chats.get(scope, id),
+         {:ok, %{top: top}} <- Chats.thread(scope, chat.id, number),
+         do: {:ok, chat.space_id, [chat_id: chat.id, message_number: top.number]}
+  end
+
+  defp about(scope, {:issue, id}) do
+    with {:ok, _} <- Policy.actor(scope),
+         {:ok, id} <- Ecto.UUID.cast(id),
+         %{} = issue <- Repo.one(from [issue: i] in Moves.query(), where: i.id == ^id),
+         {:ok, _, _} <- Policy.space(scope, :read, issue.space_id) do
+      {:ok, issue.space_id, [issue: issue]}
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :not_found}
     end
   end
 
@@ -79,10 +192,21 @@ defmodule Agentboard.Questions do
 
   defp read(_, _), do: {:error, :invalid}
 
-  @doc "Lets another person answer, or takes that over. They have to be allowed to as well."
+  @doc "The agents that can answer a question. None if only a person can."
+  def agents(scope, id) do
+    with {:ok, question} <- find(scope, id),
+         {:ok, _, space} <- Policy.space(scope, :read, question.space_id),
+         do: {:ok, Asking.agents(space, question)}
+  end
+
+  @doc """
+  Lets another person or an agent answer, or takes that over. They have to be allowed to as
+  well.
+  """
   def give(scope, id, member_id) do
     change(scope, id, fn c, issue, question ->
-      member = Enum.find(Asking.people(c.space, question.kind), &(&1.id == member_id))
+      able = Asking.people(c.space, question.kind) ++ Asking.agents(c.space, question)
+      member = Enum.find(able, &(&1.id == member_id))
 
       cond do
         member == nil ->
@@ -92,7 +216,7 @@ defmodule Agentboard.Questions do
           {:unchanged, question}
 
         true ->
-          {question, events} = Asking.give(c, issue, question, member)
+          {question, events} = Asking.pass(c, issue, question, member)
           {:ok, question, events}
       end
     end)
@@ -107,8 +231,7 @@ defmodule Agentboard.Questions do
              # Nobody answers an agent in place of a person.
              true <- actor.kind == :person || {:error, :forbidden},
              %Question{state: :open} = question <- Repo.get!(Question, id) do
-          issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^question.issue_id)
-          fun.(Moves.context(space, actor), issue, question)
+          fun.(Moves.context(space, actor), Asking.issue(question), question)
         else
           %Question{} -> {:error, :moved}
           {:error, reason} -> {:error, reason}

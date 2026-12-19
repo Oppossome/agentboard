@@ -8,6 +8,9 @@ defmodule Agentboard.Runs.Run do
     * `:tests` - the tests of the space run on what was handed in
     * `:merge` - what was handed in goes into the project
     * `:plan` - an agent splits an issue into parts, for a person to approve
+    * `:advise` - an agent answers a question of someone else
+    * `:turn` - an agent speaks in a meeting
+    * `:listen` - an agent reads what people said in a chat, and may say something
 
   Tests and merges are no agent's work, so they have no member and no model. It is:
 
@@ -19,6 +22,9 @@ defmodule Agentboard.Runs.Run do
     * `:lost` - the runner was gone, so another run goes on from there
   """
   use Agentboard.Schema
+
+  # What an agent also does while it works, because others wait for it or it's quickly done.
+  @beside [:answer, :advise, :turn, :listen]
   import Ecto.Query
   alias Agentboard.Repo
   alias Agentboard.Runs.Runner
@@ -30,7 +36,7 @@ defmodule Agentboard.Runs.Run do
     field :runner, :string
 
     field :kind, Ecto.Enum,
-      values: [:work, :answer, :review, :tests, :merge, :plan],
+      values: [:work, :answer, :review, :tests, :merge, :plan, :advise, :turn, :listen],
       default: :work
 
     field :turn, :integer
@@ -45,6 +51,8 @@ defmodule Agentboard.Runs.Run do
     belongs_to :issue, Agentboard.Issues.Issue
     belongs_to :claim, Agentboard.Issues.Claim
     belongs_to :chat, Agentboard.Chats.Chat
+    belongs_to :question, Agentboard.Issues.Question
+    belongs_to :meeting, Agentboard.Meetings.Meeting
     timestamps(updated_at: false)
   end
 
@@ -53,6 +61,9 @@ defmodule Agentboard.Runs.Run do
     there = from r in Runner, where: r.seen_at > ^Runner.limit(), select: r.name
     from r in __MODULE__, where: r.state == :running and r.runner in subquery(there)
   end
+
+  @doc "What an agent can do beside the one thing it works on."
+  def beside, do: @beside
 
   def running?(id, member_id) do
     Repo.exists?(
@@ -101,6 +112,14 @@ defmodule Agentboard.Runs.Run do
       nil
     )
   end
+
+  @doc "Ends the run that answers a question, because someone else does or nobody has to."
+  def stop_advice(question),
+    do: finish_all(from(r in __MODULE__, where: r.question_id == ^question.id), :stopped, nil)
+
+  @doc "Ends the run of whoever has the turn in a meeting, because that is over."
+  def stop_turn(meeting),
+    do: finish_all(from(r in __MODULE__, where: r.meeting_id == ^meeting.id), :stopped, nil)
 
   @doc "Ends whatever an agent is doing, because its account is closed."
   def stop_all(member),

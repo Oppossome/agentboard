@@ -154,9 +154,14 @@ defmodule AgentboardWeb.WorkflowLive do
 
   def handle_event("add-automation", %{"automation" => params}, %{assigns: assigns} = socket) do
     with [on, at] <- String.split(params["when"], ":", parts: 2),
-         on when on != nil <- Enum.find([:pass, :fail, :enter, :wait], &("#{&1}" == on)),
+         on when on != nil <- Enum.find([:pass, :fail, :enter, :wait, :stuck], &("#{&1}" == on)),
          {action, to} <- then_what(params["then"]) do
       new = %Automation{on: on, at: at, kind: params["kind"], action: action, to: to}
+
+      new =
+        if action in [:ask, :meet],
+          do: %{new | job: params["job"] || "", text: String.trim(params["text"] || "")},
+          else: new
 
       case Workflow.add_automation(assigns.flow, new) do
         {:ok, flow} -> save(socket, flow, nil, ~p"/spaces/#{assigns.id}/workflow")
@@ -219,6 +224,8 @@ defmodule AgentboardWeb.WorkflowLive do
 
   defp then_what("tell"), do: {:tell, nil}
   defp then_what("tests"), do: {:tests, nil}
+  defp then_what("ask"), do: {:ask, nil}
+  defp then_what("meet"), do: {:meet, nil}
   defp then_what("send:" <> id), do: {:send, id}
   defp then_what(_), do: nil
 
@@ -291,7 +298,7 @@ defmodule AgentboardWeb.WorkflowLive do
 
   defp problem({:automation, _}) do
     gettext(
-      "An automation would lead the wrong way. An issue goes on when it passes, and back to a stage where someone works when it fails. Only tests is for when it arrives where an agent checks."
+      "An automation would lead the wrong way. An issue goes on when it passes, and back to a stage where someone works when it fails. Only tests is for when it arrives where an agent checks. Asking and meetings need a few words, and are for when it arrives, waits or fails, or failed too often where an agent checks."
     )
   end
 
@@ -392,7 +399,7 @@ defmodule AgentboardWeb.WorkflowLive do
           field={@form[:when]}
           type="select"
           label={gettext("does this")}
-          options={events(@flow)}
+          options={events(@flow, @form.params["then"])}
         />
         <.input
           field={@form[:then]}
@@ -406,10 +413,50 @@ defmodule AgentboardWeb.WorkflowLive do
             ) ++
               [
                 {gettext("tell %{name}", name: @space.lead.name), "tell"},
-                {gettext("only run the tests, without a reviewer"), "tests"}
+                {gettext("only run the tests, without a reviewer"), "tests"},
+                {gettext("ask someone"), "ask"},
+                {gettext("call a meeting"), "meet"}
               ]
           }
         />
+        <.input
+          :if={@form.params["then"] in ["ask", "meet"]}
+          field={@form[:text]}
+          label={
+            if @form.params["then"] == "ask",
+              do: gettext("What do you want to know?"),
+              else: gettext("What should it settle?")
+          }
+          maxlength={Workflow.most_asked()}
+          required
+        />
+        <div :if={@form.params["then"] in ["ask", "meet"]}>
+          <.input
+            field={@form[:job]}
+            type="select"
+            label={
+              if @form.params["then"] == "ask",
+                do: gettext("Who knows it?"),
+                else: gettext("Who else should come?")
+            }
+            options={[
+              {if(@form.params["then"] == "ask",
+                 do: gettext("The person who knows best"),
+                 else: gettext("Nobody else")
+               ), ""}
+              | for(job <- @jobs, do: {gettext("Agents with the job %{job}", job: job), job})
+            ]}
+          />
+          <span class="d">
+            {if @form.params["then"] == "ask",
+              do:
+                gettext("The work waits for the answer. If no agent can answer, a person is asked."),
+              else:
+                gettext(
+                  "Whoever works on it comes, and whoever checked it last. The work waits for what comes of it."
+                )}
+          </span>
+        </div>
         <div class="acts">
           <.button id="add-automation" variant="primary">{gettext("Add automation")}</.button>
           <.button patch={~p"/spaces/#{@space.id}/workflow"}>{gettext("Cancel")}</.button>
@@ -816,10 +863,15 @@ defmodule AgentboardWeb.WorkflowLive do
   defp condition("security"), do: gettext("a security issue")
   defp condition("touch"), do: gettext("an issue that touches logins or permissions")
 
-  defp events(flow) do
-    for s <- flow.stages, on <- events_at(s), do: {event(on, s), "#{on}:#{s.id}"}
+  # Asking and meetings need someone whose work waits for what comes of it.
+  defp events(flow, then) do
+    for s <- flow.stages,
+        on <- events_at(s),
+        then not in ["ask", "meet"] or Workflow.escalates?(on, s),
+        do: {event(on, s), "#{on}:#{s.id}"}
   end
 
+  defp events_at(%{type: :check, who: :agent}), do: [:pass, :fail, :stuck, :enter, :wait]
   defp events_at(%{type: :check}), do: [:pass, :fail, :enter, :wait]
   defp events_at(%{type: :work}), do: [:pass, :enter, :wait]
   defp events_at(%{type: :wait}), do: [:wait]
@@ -828,6 +880,7 @@ defmodule AgentboardWeb.WorkflowLive do
   defp event(:pass, %{type: :check, name: name}), do: gettext("passes %{stage}", stage: name)
   defp event(:pass, %{name: name}), do: gettext("leaves %{stage}", stage: name)
   defp event(:fail, %{name: name}), do: gettext("fails %{stage}", stage: name)
+  defp event(:stuck, %{name: name}), do: gettext("fails %{stage} too often", stage: name)
   defp event(:enter, %{name: name}), do: gettext("arrives in %{stage}", stage: name)
   defp event(:wait, %{name: name}), do: gettext("waits 4 hours in %{stage}", stage: name)
 
@@ -837,6 +890,8 @@ defmodule AgentboardWeb.WorkflowLive do
         :send -> gettext("send it to %{stage}", stage: Workflow.stage(flow, a.to).name)
         :tell -> gettext("tell %{name}", name: space.lead.name)
         :tests -> gettext("only run the tests, without a reviewer")
+        :ask -> gettext("ask %{who}: “%{text}”", who: whom(a), text: a.text)
+        :meet -> gettext("call a meeting: “%{text}”", text: a.text)
       end
 
     gettext("When %{kind} %{event}, %{what}",
@@ -845,6 +900,9 @@ defmodule AgentboardWeb.WorkflowLive do
       what: what
     )
   end
+
+  defp whom(%{job: ""}), do: gettext("the person who knows best")
+  defp whom(%{job: job}), do: gettext("an agent with the job %{job}", job: job)
 
   defp must("security"), do: gettext("Security work must reach a person")
   defp must("data"), do: gettext("Data work must reach a person")

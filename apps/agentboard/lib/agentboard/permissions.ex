@@ -18,6 +18,8 @@ defmodule Agentboard.Permissions do
     :post,
     # Checks the work of others, and decides what failed too often.
     :review,
+    # Calls others to a meeting.
+    :call_meetings,
     # Starts, renames and archives chats.
     :arrange_chats,
     # Makes an issue Ready again that someone else has.
@@ -41,16 +43,18 @@ defmodule Agentboard.Permissions do
 
   # All that a role for agents can allow. Agents never change access, the workflow or the
   # rules, and never skip a review. The database refuses those too.
-  @agent [:work, :post, :review, :arrange_chats, :take_back]
+  @agent [:work, :post, :review, :call_meetings, :arrange_chats, :take_back]
 
   # All that the job of an agent can allow, the same in every space. What its role allows
-  # counts only if its job does too. `:files` and `:commands` also need the space's rules.
+  # counts only if its job does too. The others need the space's rules instead of a role.
   @job @agent ++
          [
            # Reads and changes files, in a copy of the project.
            :files,
            # Runs commands in that copy.
-           :commands
+           :commands,
+           # Says something in a chat that allows it, without being mentioned.
+           :speak_up
          ]
 
   # Where a job can say that an agent asks a person first.

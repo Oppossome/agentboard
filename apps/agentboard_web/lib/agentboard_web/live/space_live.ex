@@ -212,6 +212,11 @@ defmodule AgentboardWeb.SpaceLive do
     rules(socket, %{"answer_hours" => hours |> max(0) |> min(168)})
   end
 
+  def handle_event("speak", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
+    times = settings.speak + if(by == "1", do: 1, else: -1)
+    rules(socket, %{"speak" => times |> max(0) |> min(50)})
+  end
+
   def handle_event("add-word", %{"word" => word}, %{assigns: assigns} = socket) do
     if String.trim(word) == "",
       do: {:noreply, socket},
@@ -568,27 +573,37 @@ defmodule AgentboardWeb.SpaceLive do
                       )}
                 </span>
               </div>
-              <div class="num">
-                <button
-                  id="hours-less"
-                  type="button"
-                  phx-click="hours"
-                  phx-value-by="-1"
-                  aria-label={gettext("Less")}
-                  disabled={:change_settings not in @space.may or @settings.answer_hours == 0}
-                >−</button>
-                <output id="hours">{if @settings.answer_hours == 0,
+              <.amount
+                id="hours"
+                at={@settings.answer_hours}
+                most={168}
+                may?={:change_settings in @space.may}
+              >
+                {if @settings.answer_hours == 0,
                   do: gettext("Never"),
-                  else: ngettext("1 hour", "%{count} hours", @settings.answer_hours)}</output>
-                <button
-                  id="hours-more"
-                  type="button"
-                  phx-click="hours"
-                  phx-value-by="1"
-                  aria-label={gettext("More")}
-                  disabled={:change_settings not in @space.may or @settings.answer_hours == 168}
-                >+</button>
+                  else: ngettext("1 hour", "%{count} hours", @settings.answer_hours)}
+              </.amount>
+            </div>
+          </section>
+          <section>
+            <h4>{gettext("Speaking up")}</h4>
+            <div class="line">
+              <div>
+                <b>{gettext("How often an agent does")}</b>
+                <span class="d">
+                  {gettext("In a day, without being mentioned, and only in chats that allow it")}
+                </span>
               </div>
+              <.amount
+                id="speak"
+                at={@settings.speak}
+                most={50}
+                may?={:change_settings in @space.may}
+              >
+                {if @settings.speak == 0,
+                  do: gettext("Never"),
+                  else: ngettext("1 time", "%{count} times", @settings.speak)}
+              </.amount>
             </div>
           </section>
           <section>
@@ -717,6 +732,37 @@ defmodule AgentboardWeb.SpaceLive do
         {gettext("A space can be stricter than the organisation, never looser")}
       </:foot>
     </Layouts.app>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "also the event"
+  attr :at, :integer, required: true
+  attr :most, :integer, required: true
+  attr :may?, :boolean, required: true
+  slot :inner_block, required: true
+
+  # A number that goes up and down by one.
+  defp amount(assigns) do
+    ~H"""
+    <div class="num">
+      <button
+        id={"#{@id}-less"}
+        type="button"
+        phx-click={@id}
+        phx-value-by="-1"
+        aria-label={gettext("Less")}
+        disabled={!@may? or @at == 0}
+      >−</button>
+      <output id={@id}>{render_slot(@inner_block)}</output>
+      <button
+        id={"#{@id}-more"}
+        type="button"
+        phx-click={@id}
+        phx-value-by="1"
+        aria-label={gettext("More")}
+        disabled={!@may? or @at == @most}
+      >+</button>
+    </div>
     """
   end
 
