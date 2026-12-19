@@ -17,8 +17,12 @@ config :agentboard,
 # they survive a restart.
 config :agentboard, Oban,
   repo: Agentboard.Repo,
-  queues: [timers: 5],
+  # Only the server sends notifications, see `mix agentboard.runner`.
+  queues: [timers: 5, push: 5],
   plugins: [{Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}, Oban.Plugins.Lifeline]
+
+# Puts notifications into words and sends them.
+config :agentboard, notifier: AgentboardWeb.Push
 
 config :agentboard_runner,
   ecto_repos: [Agentboard.Repo],

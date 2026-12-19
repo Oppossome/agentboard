@@ -60,7 +60,10 @@ defmodule Mix.Tasks.Agentboard.Runner do
   defp read, do: if(is_binary(IO.read(:stdio, :line)), do: read())
 
   defp work(home, server) do
-    # Not the web server.
+    # Not the web server. And notifications are sent there, so it leaves them alone.
+    oban = Application.fetch_env!(:agentboard, Oban)
+    queues = Keyword.delete(oban[:queues], :push)
+    Application.put_env(:agentboard, Oban, Keyword.put(oban, :queues, queues))
     {:ok, _} = Application.ensure_all_started(:agentboard_runner)
     Logger.configure(level: :info)
     {:ok, pid, why} = AgentboardRunner.start(home)

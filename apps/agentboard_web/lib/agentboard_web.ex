@@ -18,7 +18,7 @@ defmodule AgentboardWeb do
   """
   use Boundary, deps: [Agentboard], exports: [], check: [aliases: true]
 
-  def static_paths, do: ~w(assets images robots.txt)
+  def static_paths, do: ~w(assets images robots.txt sw.js manifest.webmanifest)
 
   def router do
     quote do

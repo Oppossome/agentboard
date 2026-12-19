@@ -48,3 +48,6 @@ config :agentboard_web, runner: nil
 
 # No test asks a real model.
 config :agentboard_runner, model: AgentboardRunner.FakeModel, env_file: nil
+
+# No test reaches a push service.
+config :agentboard_web, push_request: [plug: {Req.Test, AgentboardWeb.Push}]

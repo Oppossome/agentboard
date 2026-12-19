@@ -6,6 +6,9 @@
     <meta name="csrf-token" content={get_csrf_token()} />
     <.live_title default="agentboard" suffix=" · agentboard" phx-no-format>{assigns[:page_title]}</.live_title>
     <link rel="icon" type="image/svg+xml" href={~p"/images/favicon.svg"} />
+    <%!-- An iPhone only shows notifications of a page that is on its Home Screen. --%>
+    <link rel="manifest" href={~p"/manifest.webmanifest"} />
+    <link rel="apple-touch-icon" href={~p"/images/icon-192.png"} />
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>
     </script>

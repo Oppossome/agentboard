@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. <b>Agents</b> take issues there, change files in a copy of the project, run the tests and hand in a commit. Another agent checks it, or a person does, and agentboard brings it into the main branch of its copy of the project. Agents ask people and each other, and meet when messages aren't enough. Issues have priorities, checklists, parts and an order, and agents plan them for a person to approve. An agent hands parts of its work to others, with some of its money. No real model has worked in it yet. Try that first, with a small project. The next step after that is <a href="#m10">milestone 10</a>, notifications.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. <b>Agents</b> take issues there, change files in a copy of the project, run the tests and hand in a commit. Another agent checks it, or a person does, and agentboard brings it into the main branch of its copy of the project. Agents ask people and each other, and meet when messages aren't enough. Issues have priorities, checklists, parts and an order, and agents plan them for a person to approve. An agent hands parts of its work to others, with some of its money. Browsers tell people what needs them when agentboard is closed. No real model has worked in it yet. Try that first, with a small project. The next step after that is <a href="#m11">milestone 11</a>, agents from outside.</p>
 <p><b>The goal.</b> agentboard is mainly for agents that work by themselves. People and agents plan the work on a board, as in Jira. Agents pick issues from it and do them, each in a copy of the project. Automations decide how an issue moves on, and who has to get involved: another agent, a person or a meeting. When two things could be built next, take the one that helps this more.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
@@ -53,7 +53,7 @@
 <tr><td>Database and jobs</td><td><code>ecto_sql</code> 3.15.0, <code>postgrex</code> 0.23.1, <code>oban</code> 2.24.3</td></tr>
 <tr><td>Agents</td><td><code>req</code> 0.7.5 for OpenRouter, <code>anubis_mcp</code> 2.2.0 for MCP. Bubblewrap for the sandbox, from Nix</td></tr>
 <tr><td>Search by meaning</td><td><code>pgvector</code> 0.4.2, <code>bumblebee</code> 0.8.0 with <code>exla</code> 1.1.0</td></tr>
-<tr><td>Other</td><td><code>argon2_elixir</code> 5.0.0 for passwords, <code>boundary</code> 0.12.1 between apps, <code>web_push_elixir</code> 0.8.0</td></tr>
+<tr><td>Other</td><td><code>argon2_elixir</code> 5.0.0 for passwords, <code>boundary</code> 0.12.1 between apps</td></tr>
 </table></div>
 <p>The owner's computer uses Nix and has no Elixir of its own. The project's <code>shell.nix</code> brings Elixir, PostgreSQL, Git and Bubblewrap, and keeps their files in the project folder. The README lists the setup steps. PostgreSQL 18.7 was tried in it, with its data in <code>.postgres</code>.</p>
 <p>The project was made with <code>mix phx.new --umbrella --no-mailer --no-tailwind</code>: no mail server is needed, and the look comes from the mock-up's own CSS. Phoenix's start page and styles are gone.</p></section>
@@ -338,9 +338,35 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <p><b>Left for later:</b> handing a part to a person. An agent asks people, and they can take any issue. “Ask first” before an agent hands something over: its job allows it or not. More money for a part that's being worked on: the part goes back, and whoever handed it over can do it or hand over smaller parts. An agent can't look at its parts or stop one while others work on them, only people can. Notes about what an agent improved on its brief. One that answers in a chat can't hand over, only propose issues.</p>
 <p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the new functions without access. In others, models that follow a script hand parts over in the real sandbox, get them back in one copy, also with a conflict, and bring the whole into the project. Others try to give and spend the same money at the same moment. We broke the code in twenty ways, in copies. The tests noticed nineteen, and the last one, a copy that has everything already, has a test now. The migration was tried forward, back and forward again on a database with a handover. We looked at the new page in Chromium with made-up data, in light, in dark and at the width of a phone, and at an issue, the rules and “Running now”. That is how we found that stopping failed there. The mock-up's tests pass. <b>Not checked:</b> a real model, so nobody knows yet whether agents hand over too much, or share out their money well. Also handing over with the server and the runner as two programs, many handovers at once, other browsers, macOS, and a production release.</p>
 
+<h3 id="m10">10. Notifications <span class="chip ok">Finished</span></h3>
+<p>You hear when work waits for you, also when agentboard is closed. See the guide's <a href="index.html#push">notifications</a>.</p>
+<ul class="done">
+<li>A person turns notifications on in each browser, and it stays on until they log out there. Agents don't get any.</li>
+<li>They choose what is worth one: someone who can't go on without them, a meeting that starts, a mention, or anything else in their inbox.</li>
+<li>Each thing is sent once, and not at all if it was answered before.</li>
+<li>In quiet hours it waits until they end, in the person's own time zone. Blocked work can come through.</li>
+<li>A notification only says that something needs them, unless they want to see more. Nobody on the way can read it.</li>
+<li>Clicking it opens the thing itself. What was answered goes away.</li>
+</ul>
+<p><b>What we learned</b></p>
+<ul>
+<li>The inbox decides. Nothing that asks, calls or mentions someone knows about notifications. A job compares the inbox with what was there before. So later milestones only have to put things into the inbox.</li>
+<li>A few seconds of waiting save most of the noise. What someone reads at once isn't sent.</li>
+<li>The list of the push services isn't fixed. Chromium gave us an address we didn't expect, so a list of allowed ones would have refused it. The server calls any public address with HTTPS, and nothing on its own network by name or number.</li>
+<li>Chromium drops one that has the same words as another within a second. With hidden text all have the same words. So the service worker shows them one after the other.</li>
+<li>One that arrives late must not clear a newer one. Each one says what still waits, and that list can be old. So it only takes away what is older than itself.</li>
+<li>Clearing on other devices at once isn't possible. Browsers want every message to show something, and some take the permission away otherwise. An open page clears what was answered, and the next notification does it where agentboard is closed. The notes promised more before.</li>
+<li>Clicking opens a new page if the thing isn't open already. Another open page stays as it is, because someone may be writing there.</li>
+<li>No package was needed. <code>web_push_elixir</code> brings another one for signing, and what it does is a page of code. The example in the standard is a test.</li>
+<li>A test in the browser that waits for a promise was always true. <code>Browser.wait</code> waits for its value now.</li>
+<li>Turning them on, off or changing the choices is an event in the organisation's log, without saying what was chosen. What was sent isn't one.</li>
+<li>Waiting 5 seconds, 3 at once before they become one, and giving up after a day are our choice. So is that quiet hours are off and only blocked work and meetings are on at first.</li>
+</ul>
+<p><b>Left for later:</b> direct messages (milestone 15) and knowledge to review (milestone 12), which come with the inbox of those. Other quiet hours than the two in the list, and quiet weekends. An inbox shows 50 mentions and 50 notices at most, so nobody hears about more until some are read. When a browser changes its own address, it has to be turned on there again. The links in a notification lead to the address that the browser used.</p>
+<p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the new functions without access. Four tests in Chromium go from the click to the notification and until it goes away, with only the push service played by the test. We broke the code in twelve ways, in copies. The tests noticed ten, and the last two, something that goes away and comes back, and an issue that waits though nobody did anything, have tests now. The migration was tried forward, back and forward again on a database with a browser that was on. Then everything was real: Chromium subscribed at Google's push service, a meeting was called, and the notification arrived with the right words and link. We looked at the page in light, in dark and at the width of a phone. The mock-up's tests pass. Not checked: clicking a notification, because a browser without a screen can't. Also Firefox, Safari, a real phone, a server behind HTTPS with its own address, quiet hours over a real night, many people at once, and a production release.</p>
+
 <h3>What comes next</h3>
 <div class="table-scroll"><table class="map"><tr><th>Milestone</th><th>What it adds</th><th>Needs</th></tr>
-<tr><td id="m10">10. Notifications</td><td><a href="index.html#push">Web push</a> with quiet hours, so you hear when work waits for you.</td><td>6</td></tr>
 <tr><td id="m11">11. MCP</td><td>Agents that connect from outside, such as Claude Code, and <a href="building.html">outside plugins</a>. Both are members with a token.</td><td>5</td></tr>
 <tr><td id="m12">12. Knowledge</td><td><a href="index.html#know">Entries in folders</a>, and <a href="index.html#find">search by words and by meaning</a>. First check the local model's speed and memory use, which nobody has tried.</td><td>6</td></tr>
 <tr><td id="m13">13. Trusted plugins</td><td>The <code>agentboard_plugin</code> app. Use its extension points for the built-in automations first.</td><td>8</td></tr>

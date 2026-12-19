@@ -51,7 +51,8 @@ defmodule AgentboardWeb.Browser do
   defp wait_until(page, script, deadline) do
     value =
       try do
-        eval(page, "!!(#{script})")
+        # It can be a promise, and that alone would always be true.
+        eval(page, "Promise.resolve(#{script}).then(value => !!value)")
       rescue
         # The page may be loading.
         error in RuntimeError -> if now() > deadline, do: reraise(error, __STACKTRACE__)
@@ -102,6 +103,34 @@ defmodule AgentboardWeb.Browser do
     :ok
   end
 
+  @doc "Says yes to notifications, as if the person did."
+  def allow_notifications(page, origin) do
+    %{"targetInfo" => %{"browserContextId" => context}} =
+      command(page, "Target.getTargetInfo", %{})
+
+    params = %{origin: origin, permissions: ["notifications"], browserContextId: context}
+    command(page, "Browser.grantPermissions", params)
+  end
+
+  @doc "Gives a message to the service worker, as if it came from the push service."
+  def push(page, origin, message) do
+    command(page, "ServiceWorker.enable", %{})
+    params = %{origin: origin, registrationId: worker(page, origin), data: message}
+    command(page, "ServiceWorker.deliverPushMessage", params)
+  end
+
+  # The browser tells about it on its own, after it was asked to once.
+  defp worker({browser, session} = page, origin, tries \\ 100) do
+    case GenServer.call(browser, {:worker, session, origin}) do
+      nil when tries > 0 ->
+        Process.sleep(50)
+        worker(page, origin, tries - 1)
+
+      id when id != nil ->
+        id
+    end
+  end
+
   defp command({browser, session}, method, params), do: call(browser, session, method, params)
 
   defp call(browser, session, method, params) do
@@ -129,7 +158,7 @@ defmodule AgentboardWeb.Browser do
         [:binary, :exit_status, args: ["-c", script, find() | flags]]
       )
 
-    {:ok, %{port: port, id: 0, waiting: %{}, buffer: ""}}
+    {:ok, %{port: port, id: 0, waiting: %{}, buffer: "", workers: %{}}}
   end
 
   @impl true
@@ -141,19 +170,29 @@ defmodule AgentboardWeb.Browser do
     {:noreply, %{state | id: id, waiting: Map.put(state.waiting, id, from)}}
   end
 
+  def handle_call({:worker, session, origin}, _from, state),
+    do: {:reply, state.workers[{session, origin <> "/"}], state}
+
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
     {messages, [rest]} = (state.buffer <> data) |> String.split(<<0>>) |> Enum.split(-1)
 
+    messages = Enum.map(messages, &Jason.decode!/1)
+
+    workers =
+      for %{"method" => "ServiceWorker.workerRegistrationUpdated"} = message <- messages,
+          %{"isDeleted" => false} = one <- message["params"]["registrations"],
+          into: state.workers,
+          do: {{message["sessionId"], one["scopeURL"]}, one["registrationId"]}
+
     waiting =
       Enum.reduce(messages, state.waiting, fn message, waiting ->
-        message = Jason.decode!(message)
         {from, waiting} = Map.pop(waiting, message["id"])
         if from, do: GenServer.reply(from, message)
         waiting
       end)
 
-    {:noreply, %{state | buffer: rest, waiting: waiting}}
+    {:noreply, %{state | buffer: rest, waiting: waiting, workers: workers}}
   end
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = state),

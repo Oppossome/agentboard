@@ -236,10 +236,13 @@
 <section class="doc-section">
 <h2>Notifications</h2>
 <div class="table-scroll"><table class="map"><tr><th>Part</th><th>How</th></tr>
-<tr><td>Sending</td><td>Oban jobs send them with the Web Push standard, with VAPID keys and a service worker. Each browser is a separate subscription, and one that has expired is removed when the push service says so.</td></tr>
+<tr><td>What is sent</td><td>It comes from the inbox. A few seconds after each change, a job reads the inbox of everyone it could be about, and compares it with the keys of what was there before, in <code>notified</code>. So no other part has to know what is worth a notification, and whatever gets into the inbox is seen. Choices that are off count as seen, so nothing old arrives after someone changes their mind.</td></tr>
+<tr><td>Quiet hours</td><td>What waits is left alone, and the same job looks again when they end. Postgres knows the time zones. More than three at once become one.</td></tr>
+<tr><td>Sending</td><td>One Oban job for each browser, with the Web Push standard, VAPID keys and a service worker. It reads the inbox once more just before, so nobody hears about what was answered. The queue <code>push</code> runs on the server only, not in the runner. Encrypting and signing are a page of code with Erlang's <code>crypto</code>, so no package is needed. The keys are made once and kept in the database.</td></tr>
+<tr><td>Browsers</td><td>Each is a separate subscription, and belongs to a session: logging out ends it. One that has expired is removed when the push service says so. The address comes from the browser, so the server only calls public ones with HTTPS and follows no redirect.</td></tr>
 <tr><td>What it needs</td><td>HTTPS, or <code>localhost</code> while trying it out, and the person's permission, asked for when they press the button. The server must be able to reach the browser maker's push service. On iPhones and iPads, agentboard has to be added to the Home Screen first.</td></tr>
-<tr><td>Content</td><td>Encrypted on the way. By default it holds only the number of the thing to open, because the text would show on a locked screen.</td></tr>
-<tr><td>Delivery</td><td>It isn't guaranteed, so the inbox stays the place that has everything. Answering on one device clears the notification on the others where the browser allows it.</td></tr>
+<tr><td>Content</td><td>Encrypted on the way. By default it holds only the address of the thing to open, because the text would show on a locked screen. It also has short tags of everything that still waits.</td></tr>
+<tr><td>Delivery</td><td>It isn't guaranteed, so the inbox stays the place that has everything. Browsers don't allow a message that shows nothing, so answering on one device can't clear the others at once. An open page takes away what was answered, and so does the next notification.</td></tr>
 </table></div></section>
 <section class="doc-section">
 <h2>Knowledge</h2>

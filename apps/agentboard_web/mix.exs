@@ -25,7 +25,7 @@ defmodule AgentboardWeb.MixProject do
   def application do
     [
       mod: {AgentboardWeb.Application, []},
-      extra_applications: [:logger, :runtime_tools]
+      extra_applications: [:logger, :runtime_tools, :public_key]
     ]
   end
 
@@ -52,6 +52,8 @@ defmodule AgentboardWeb.MixProject do
       {:agentboard, in_umbrella: true},
       {:jason, "~> 1.2"},
       {:bandit, "~> 1.5"},
+      # Sends notifications.
+      {:req, "~> 0.7.5"},
       {:boundary, "~> 0.12.1", runtime: false}
     ]
   end

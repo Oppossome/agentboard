@@ -8,6 +8,7 @@ defmodule Agentboard.Issues.WaitAlarm do
   import Ecto.Query
   alias Agentboard.Events.Log
   alias Agentboard.Issues.{Issue, Moves}
+  alias Agentboard.Notifications.Look
   alias Agentboard.{Repo, Workflow}
 
   @hours 4
@@ -30,6 +31,8 @@ defmodule Agentboard.Issues.WaitAlarm do
           c = %{Moves.context(issue.space, issue.space.lead) | actor: %{id: nil}}
           stage = Workflow.stage(c.flow, issue.stage)
           Moves.tell(c, issue, :wait, stage)
+          # That can be all that happens, and it isn't an event.
+          Look.at_member(issue.space.lead_id)
           {:ok, issue.space.lead_id, Moves.escalate(c, issue, stage, :wait)}
         else
           {:unchanged, nil}

@@ -10,6 +10,7 @@ defmodule Agentboard.Events.Log do
   """
   import Ecto.Query
   alias Agentboard.Events.Event
+  alias Agentboard.Notifications.Look
   alias Agentboard.{Relay, Repo}
 
   @doc """
@@ -57,7 +58,15 @@ defmodule Agentboard.Events.Log do
     result =
       Repo.transact(fn ->
         with {:ok, result, events} <- fun.() do
-          {:ok, {result, for({space_id, event} <- events, do: append(space_id, event))}}
+          added = for {space_id, event} <- events, do: append(space_id, event)
+
+          added
+          |> Enum.map(& &1.space_id)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+          |> Look.at_spaces()
+
+          {:ok, {result, added}}
         end
       end)
 
@@ -134,8 +143,8 @@ defmodule Agentboard.Events.Log do
   # Messages carry no content. Whoever gets one asks for the rest, through policy, and
   # for everything after the last number they saw. So the newest number is enough.
   defp announce(events) do
-    # Nothing that others can see changes when someone logs in or out.
-    events = Enum.reject(events, &String.starts_with?(&1.kind, "session."))
+    # Nothing that others can see changes when someone logs in or out, or wants to be told.
+    events = Enum.reject(events, &String.starts_with?(&1.kind, ["session.", "notifications."]))
     newest = for %{space_id: id} = e <- events, id != nil, into: %{}, do: {id, e.number}
     for {id, number} <- newest, do: broadcast(topic(id), {:event, id, number})
 

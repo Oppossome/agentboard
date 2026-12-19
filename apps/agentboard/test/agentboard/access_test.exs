@@ -12,10 +12,12 @@ defmodule Agentboard.AccessTest do
     Epics,
     Events,
     Handovers,
+    Inbox,
     Issues,
     Jobs,
     Meetings,
     Members,
+    Notifications,
     Permissions,
     Plans,
     Questions,
@@ -41,6 +43,8 @@ defmodule Agentboard.AccessTest do
     {Accounts, :setup_token?, 1},
     {Accounts, :become_owner, 3},
     {Chats, :longest, 0},
+    # Only puts in order what `read/1` gave.
+    {Inbox, :items, 1},
     {Issues, :claim_days, 0},
     {Issues, :title_length, 0},
     # Only for the code around it: a list of words, without who asked.
@@ -338,6 +342,10 @@ defmodule Agentboard.AccessTest do
       {Spaces, :create, 2} => &Spaces.create(&1, %{name: "New"}),
       {Workflows, :require_person, 3} => &Workflows.require_person(&1, "data", true),
       {Events, :subscribe, 1} => &Events.subscribe/1,
+      {Notifications, :get, 1} => &Notifications.get/1,
+      {Notifications, :change, 2} => &Notifications.change(&1, %{"show" => true}),
+      {Notifications, :turn_on, 2} => &Notifications.turn_on(&1, %{}),
+      {Notifications, :turn_off, 2} => &Notifications.turn_off(&1, "https://push.example.com"),
       {Runs, :subscribe, 1} => &Runs.subscribe/1,
       {Runs, :follow, 1} => &Runs.follow/1
     }
@@ -347,6 +355,11 @@ defmodule Agentboard.AccessTest do
     %{
       {Handovers, :tree, 1} => &Handovers.tree/1,
       {Handovers, :free, 1} => &Handovers.free/1,
+      {Inbox, :read, 1} =>
+        &(Inbox.read(&1)
+          |> Tuple.to_list()
+          |> Enum.flat_map(fn m -> Map.values(m) end)
+          |> Enum.concat()),
       {Issues, :waiting, 1} => &Issues.waiting/1,
       {Issues, :notices, 1} => &Issues.notices/1,
       {Plans, :waiting, 1} => &Plans.waiting/1,
@@ -375,10 +388,12 @@ defmodule Agentboard.AccessTest do
             Epics,
             Events,
             Handovers,
+            Inbox,
             Issues,
             Jobs,
             Meetings,
             Members,
+            Notifications,
             Plans,
             Questions,
             Runs,

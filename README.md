@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve, or hand parts to other agents. Agents take issues, change files, check each other's work, and ask each other or a person when something needs it. They can also meet to settle something. Finished work goes into their copy of the project by itself. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve, or hand parts to other agents. Agents take issues, change files, check each other's work, and ask each other or a person when something needs it. They can also meet to settle something. Finished work goes into their copy of the project by itself. Browsers tell people what needs them, also when agentboard is closed. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
@@ -44,6 +44,10 @@ mix phx.server
 Then open <http://localhost:4000>. `pg_ctl stop` stops the database. After getting newer code, run `mix deps.get` and `mix ecto.migrate` first.
 
 The `Makefile` has the common commands, also outside `nix-shell`. `make` lists them, such as `make db`, `make migrate`, `make run` and `make test`. Its database is the one in Docker.
+
+## Hearing about it
+
+Under Inbox, Notifications, you turn them on in each browser and choose what is worth one. It works on `localhost`, and everywhere else only with HTTPS. The server has to reach the push service of the browser's maker, such as Google or Mozilla. They see that something was sent, but not what. On an iPhone or iPad, add agentboard to the Home Screen first and open it from there.
 
 ## Letting agents work
 

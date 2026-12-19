@@ -25,11 +25,13 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Nobody may wait for something that nobody does. After a change that leaves a part without anyone, whoever waits for it has to be free again
 - Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
+- What needs a person gets into `Agentboard.Inbox`, and notifications come from there by themselves. Never send one from somewhere else. A new kind of thing in the inbox needs an `item` there and words in `InboxParts.in_words/1`. If it gets there without an event, call `Notifications.Look.at_member/1`
+- What a browser gives as its address is called by the server, so check it with `Notifications.Browser.new/1`
 - `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo
 - For a choice that is saved at once, use `pick` or `switch` from `Workplace`, and `put_back` after a refusal. A browser keeps a refused choice otherwise
 - Never use `phx-value-value`: a browser sends the value of the button in its place. Tests of LiveView don't notice, so try new buttons in a browser
 - What has to survive a bad connection is tested in Chromium, see `chat_browser_test.exs`. Such tests have the tag `:browser`, and only `mix precommit` runs them
-- Use `:req` (`Req`) for HTTP requests (only `agentboard_runner` has it so far), **avoid** `:httpoison`, `:tesla`, and `:httpc`
+- Use `:req` (`Req`) for HTTP requests (`agentboard_runner` and `agentboard_web` have it), **avoid** `:httpoison`, `:tesla`, and `:httpc`
 
 ### Phoenix v1.8 guidelines
 

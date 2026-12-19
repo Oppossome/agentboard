@@ -34,6 +34,7 @@ defmodule AgentboardWeb.Router do
 
     live_session :member, on_mount: {AgentboardWeb.Auth, :member} do
       live "/", InboxLive
+      live "/notifications", NotificationsLive
       live "/people", PeopleLive, :list
       live "/people/new", PeopleLive, :new
       live "/people/jobs", JobsLive

@@ -56,8 +56,9 @@ defmodule Agentboard.Policy do
     end
   end
 
-  defp may?(%Member{kind: :person}, action) when action in [:create_space, :change_password],
-    do: true
+  defp may?(%Member{kind: :person}, action)
+       when action in [:create_space, :change_password, :be_notified],
+       do: true
 
   defp may?(%Member{kind: :person, owner: true}, action)
        when action in [

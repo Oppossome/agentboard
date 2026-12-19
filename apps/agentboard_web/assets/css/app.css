@@ -22,6 +22,7 @@ button:disabled { cursor: default; }
 .ab dd { margin: 0; }
 .ab .d { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 .ab .empty { color: var(--muted); text-align: center; padding: 40px 16px; margin: 0; }
+.ab .intro { max-width: 68ch; margin-bottom: 16px; }
 
 .rail { background: var(--ink); color: var(--ink-fg); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0; overflow: auto; }
 .rail hr { width: 26px; border: 0; border-top: 1px solid var(--ink-2); margin: 4px 0; }

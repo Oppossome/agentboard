@@ -6,13 +6,10 @@ defmodule AgentboardWeb.InboxLive do
   `AgentboardWeb.Auth`.
   """
   use AgentboardWeb, :live_view
+  import AgentboardWeb.InboxParts
+  import AgentboardWeb.MeetingParts, only: [meeting_path: 1, results: 1]
   import AgentboardWeb.QuestionParts, only: [answer: 1, asked_about: 1, asks: 1, question_path: 1]
-
-  import AgentboardWeb.MeetingParts, only: [called: 1, meeting_path: 1, results: 1]
   alias Agentboard.{Issues, Meetings, Questions, Spaces}
-
-  # Each part of the menu, with what it shows.
-  @parts ~w(all decisions meetings reviews mentions)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -22,7 +19,7 @@ defmodule AgentboardWeb.InboxLive do
   # The menu links to this page, so the address can change without a new page.
   @impl true
   def handle_params(params, _uri, socket) do
-    part = if params["show"] in ["asked" | @parts], do: params["show"], else: "all"
+    part = if params["show"] in ["asked" | parts()], do: params["show"], else: "all"
     {:noreply, assign(socket, :part, part)}
   end
 
@@ -71,26 +68,16 @@ defmodule AgentboardWeb.InboxLive do
   @impl true
   def render(assigns) do
     inbox = assigns.rail.inbox
-    count = inbox |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
-
-    parts =
-      for part <- @parts do
-        shown = only(inbox, part)
-        {part, shown |> Map.values() |> Enum.map(&length/1) |> Enum.sum()}
-      end
-
     shown = only(inbox, assigns.part)
 
     assigns =
       assigns
       |> assign(shown)
       |> assign(
-        parts: parts,
-        count: count,
+        count: size(inbox),
         empty?: assigns.part != "asked" and Enum.all?(shown, &(elem(&1, 1) == [])),
         invited: for(%{state: :open} = m <- shown.meetings, do: m),
-        minutes: for(%{state: :ended} = m <- shown.meetings, do: m),
-        asked: length(assigns.rail.asked.questions) + length(assigns.rail.asked.issues)
+        minutes: for(%{state: :ended} = m <- shown.meetings, do: m)
       )
 
     ~H"""
@@ -101,26 +88,7 @@ defmodule AgentboardWeb.InboxLive do
       here={:inbox}
       title={@page_title}
     >
-      <:menu>
-        <div class="mtop">
-          <b>{gettext("Inbox")}</b>
-          <span class="d">{gettext("From all your spaces")}</span>
-        </div>
-        <h4>{gettext("Needs you")}</h4>
-        <.nav
-          :for={{part, n} <- @parts}
-          id={"menu-inbox-#{part}"}
-          patch={if part == "all", do: ~p"/", else: ~p"/?show=#{part}"}
-          current={part == @part}
-          num={n}
-        >
-          {part_name(part)}
-        </.nav>
-        <h4>{gettext("Waiting for others")}</h4>
-        <.nav id="menu-inbox-asked" patch={~p"/?show=asked"} current={@part == "asked"} num={@asked}>
-          {gettext("Asked by you")}
-        </.nav>
-      </:menu>
+      <:menu><.inbox_menu inbox={@rail.inbox} asked={@rail.asked} part={@part} /></:menu>
 
       <p :if={@empty?} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
       <.waits :if={@part == "asked"} asked={@rail.asked} none?={@answers == []} />
@@ -146,7 +114,7 @@ defmodule AgentboardWeb.InboxLive do
         <span>
           <.link class="link" navigate={meeting_path(m)}>{m.title}</.link>
           <span class="d">
-            {gettext("A meeting now in %{space}. %{called}", space: m.space.name, called: called(m))}
+            {meeting_in(m)}
           </span>
         </span>
         <.button class="btn small primary" navigate={meeting_path(m)}>{gettext("Go to it")}</.button>
@@ -162,20 +130,8 @@ defmodule AgentboardWeb.InboxLive do
       >
         <.face member={p.member} />
         <span>
-          <b class="one">
-            {if p.issue,
-              do: gettext("Split %{ref} %{title}", ref: p.issue.ref, title: p.issue.title),
-              else: Enum.map_join(p.parts, ", ", & &1["title"])}
-          </b>
-          <span class="d">
-            {ngettext(
-              "%{name} proposes 1 issue in %{space}",
-              "%{name} proposes %{count} issues in %{space}",
-              length(p.parts),
-              name: p.member.name,
-              space: p.space.name
-            )}
-          </span>
+          <b class="one">{plan_title(p)}</b>
+          <span class="d">{proposes(p)}</span>
         </span>
         <span class="m">{gettext("Decide")}</span>
       </.link>
@@ -188,16 +144,7 @@ defmodule AgentboardWeb.InboxLive do
         <.face :if={i.claim} member={i.claim.member} />
         <span>
           <b>{i.title}</b>
-          <span class="d">
-            <%= cond do %>
-              <% i.reviewer_id == nil -> %>
-                {gettext("Nobody in %{space} can check %{ref}", ref: i.ref, space: i.space.name)}
-              <% i.waiting == :stuck -> %>
-                {gettext("%{ref} in %{space} failed too often", ref: i.ref, space: i.space.name)}
-              <% true -> %>
-                {gettext("%{ref} in %{space} needs your check", ref: i.ref, space: i.space.name)}
-            <% end %>
-          </span>
+          <span class="d">{needs_check(i)}</span>
         </span>
         <span class="m">{if i.waiting == :stuck || !i.reviewer_id,
           do: gettext("Decide"),
@@ -214,7 +161,7 @@ defmodule AgentboardWeb.InboxLive do
       >
         <.face member={r.member} />
         <span>
-          <b>{gettext("%{name} asks to join %{space}", name: r.member.name, space: r.space)}</b>
+          <b>{asks_to_join(r)}</b>
           <span class="d">{r.member.job}</span>
         </span>
         <span class="m">{gettext("Let in")}</span>
@@ -255,18 +202,12 @@ defmodule AgentboardWeb.InboxLive do
         :for={m <- @mentions}
         id={"mention-#{m.chat.space_id}-#{m.message.number}"}
         class="row"
-        navigate={~p"/spaces/#{m.chat.space_id}/chats/#{m.chat.id}?at=#{m.message.number}"}
+        navigate={mention_path(m)}
       >
         <.face member={m.member} />
         <span>
           <b class="one">{m.message.body["text"]}</b>
-          <span class="d">
-            {gettext("Mention from %{name} in %{space}, %{chat}",
-              name: m.member.name,
-              space: m.space,
-              chat: m.chat.name
-            )}
-          </span>
+          <span class="d">{mentioned_in(m)}</span>
         </span>
         <.time id={"mention-#{m.chat.space_id}-#{m.message.number}-at"} at={m.message.at} />
       </.link>
@@ -316,69 +257,4 @@ defmodule AgentboardWeb.InboxLive do
     </.link>
     """
   end
-
-  # What of it a part of the menu shows. The rest is empty.
-  defp only(inbox, "all"), do: inbox
-
-  defp only(inbox, part) do
-    Map.new(inbox, fn
-      {:reviews, list} -> {:reviews, Enum.filter(list, &(review_part(&1) == part))}
-      {key, list} -> {key, if(part(key) == part, do: list, else: [])}
-    end)
-  end
-
-  defp plan_path(%{issue: nil} = plan),
-    do: ~p"/spaces/#{plan.space_id}/chats/#{plan.chat_id}?at=#{plan.message_number}"
-
-  defp plan_path(plan), do: ~p"/spaces/#{plan.space_id}/board/#{plan.issue.number}"
-
-  defp part(kind) when kind in [:questions, :plans], do: "decisions"
-  defp part(:requests), do: "reviews"
-  defp part(:meetings), do: "meetings"
-  defp part(:answers), do: "asked"
-  defp part(_), do: "mentions"
-
-  defp review_part(%{waiting: :stuck}), do: "decisions"
-  defp review_part(%{reviewer_id: nil}), do: "decisions"
-  defp review_part(_), do: "reviews"
-
-  defp part_name("all"), do: gettext("All")
-  defp part_name("decisions"), do: gettext("Decisions")
-  defp part_name("meetings"), do: gettext("Meetings")
-  defp part_name("reviews"), do: gettext("To review")
-  defp part_name("mentions"), do: gettext("Mentions")
-
-  defp notice(%{kind: "given", body: body, issue: issue}),
-    do: gettext("%{name} gave it to you in %{space}", name: body["by"], space: issue.space.name)
-
-  defp notice(%{kind: "released", body: body}),
-    do: gettext("%{name} made it Ready again, so it isn't yours any more", name: body["by"])
-
-  defp notice(%{kind: "free"}),
-    do: gettext("It doesn't wait for anything any more, so you have it now")
-
-  defp notice(%{kind: "dropped", body: body}),
-    do:
-      gettext("%{name} decided that nobody does it: %{reason}",
-        name: body["by"],
-        reason: body["reason"]
-      )
-
-  defp notice(%{kind: "plan_failed", body: body}),
-    do: gettext("There is no plan for it. %{reason}", reason: body["reason"])
-
-  defp notice(%{kind: "expired"}),
-    do: gettext("Your time ran out, so it's Ready again. What you wrote is still there.")
-
-  defp notice(%{kind: "told", body: %{"on" => "wait", "stage" => stage}}),
-    do: gettext("It has been in %{stage} for 4 hours", stage: stage)
-
-  defp notice(%{kind: "told", body: %{"on" => "enter", "stage" => stage}}),
-    do: gettext("It arrived in %{stage}", stage: stage)
-
-  defp notice(%{kind: "told", body: %{"on" => "pass", "stage" => stage}}),
-    do: gettext("It passed %{stage}", stage: stage)
-
-  defp notice(%{kind: "told", body: %{"on" => "fail", "stage" => stage}}),
-    do: gettext("It failed %{stage}", stage: stage)
 end

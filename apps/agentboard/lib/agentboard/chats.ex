@@ -225,7 +225,7 @@ defmodule Agentboard.Chats do
 
     for number <- top_numbers, into: %{} do
       replies = Map.get(replies, number, [])
-      last = if(replies == [], do: nil, else: Enum.max_by(replies, & &1.at).at)
+      last = if(replies == [], do: nil, else: Enum.max_by(replies, & &1.at, DateTime).at)
       top = %{Map.fetch!(messages, number) | replies: length(replies), last_reply_at: last}
       {number, %{top: top, replies: replies}}
     end

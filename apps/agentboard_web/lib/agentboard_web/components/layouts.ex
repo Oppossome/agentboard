@@ -5,6 +5,8 @@ defmodule AgentboardWeb.Layouts do
   `docs/mockup/app.css`.
   """
   use AgentboardWeb, :html
+  alias Agentboard.Inbox
+  alias AgentboardWeb.InboxParts
 
   embed_templates "layouts/*"
 
@@ -51,7 +53,7 @@ defmodule AgentboardWeb.Layouts do
           id="rail-inbox"
           to={~p"/"}
           label={gettext("Inbox")}
-          num={@rail.inbox |> Map.values() |> Enum.map(&length/1) |> Enum.sum()}
+          num={InboxParts.size(@rail.inbox)}
           current={@here == :inbox}
         >
           <.icon name="inbox" />
@@ -110,6 +112,30 @@ defmodule AgentboardWeb.Layouts do
           </.rail_link>
         </span>
       </nav>
+
+      <span
+        id="still"
+        hidden
+        phx-hook=".Still"
+        data-still={@rail.inbox |> Inbox.items() |> Enum.map_join(" ", & &1.tag)}
+      ></span>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".Still">
+        // Takes notifications away about what doesn't wait any more.
+        export default {
+          mounted() {
+            this.takeAway()
+          },
+          updated() {
+            this.takeAway()
+          },
+          async takeAway() {
+            const registration = await navigator.serviceWorker?.getRegistration()
+            const shown = (await registration?.getNotifications()) || []
+            const still = new Set(this.el.dataset.still.split(" "))
+            for (const one of shown) if (!one.data?.tags?.some(tag => still.has(tag))) one.close()
+          }
+        }
+      </script>
 
       <div id="menu" class="menu">{render_slot(@menu)}</div>
 
