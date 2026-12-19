@@ -326,7 +326,7 @@ defmodule Agentboard.SpacesTest do
       sam = scope(c.sam)
       [coder, other] = [agent(), agent()]
       for a <- [coder, other], do: {:ok, _} = Spaces.bring_in(sam, space.id, a.id)
-      rules = [:files, :commands, :speak_up]
+      rules = [:files, :commands, :speak_up, :delegate]
       may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may -- rules end
 
       # What people may do changes nothing for agents.

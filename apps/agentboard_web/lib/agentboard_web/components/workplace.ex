@@ -163,12 +163,13 @@ defmodule AgentboardWeb.Workplace do
     """
   end
 
+  # What it's about can't be called value: a browser sends the value of the button as that.
   @doc "Asks once more before something that is hard to undo."
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :event, :string, required: true
   attr :member, :map, default: nil
-  attr :value, :string, default: nil, doc: "what else the event needs to know"
+  attr :about, :string, default: nil, doc: "what else the event needs to know"
   attr :yes, :string, required: true
   slot :inner_block, required: true
 
@@ -183,7 +184,7 @@ defmodule AgentboardWeb.Workplace do
           class="btn small danger"
           phx-click={@event}
           phx-value-member={@member && @member.id}
-          phx-value-value={@value}
+          phx-value-about={@about}
         >
           {@yes}
         </button>
@@ -218,6 +219,7 @@ defmodule AgentboardWeb.Workplace do
   def permission(:commands), do: gettext("Run commands, in a copy of the project")
   def permission(:call_meetings), do: gettext("Call meetings")
   def permission(:speak_up), do: gettext("Speak up in chats without being asked")
+  def permission(:delegate), do: gettext("Hand parts of its work to other agents")
   def permission(:arrange_chats), do: gettext("Start, rename and archive chats")
   def permission(:take_back), do: gettext("Take an issue back from someone")
   def permission(:manage_members), do: gettext("Bring people in and remove them")

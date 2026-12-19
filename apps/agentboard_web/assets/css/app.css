@@ -365,6 +365,23 @@ legend { padding: 0; font-weight: 600; }
   .step > div { grid-column: 1 / -1; }
 }
 
+/* Who works for whom: lines join each member to the ones they gave work to. */
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree { width: max-content; margin-bottom: 24px; }
+.tree li { position: relative; display: flex; align-items: center; padding: 5px 0; }
+.tree ul { position: relative; margin-left: 22px; }
+.tree ul::before { content: ""; position: absolute; left: -22px; top: 50%; width: 11px; border-top: 2px solid var(--line-2); }
+.tree ul > li { padding-left: 11px; }
+.tree ul > li::before { content: ""; position: absolute; left: -11px; top: 50%; width: 22px; border-top: 2px solid var(--line-2); }
+.tree ul > li::after { content: ""; position: absolute; left: -11px; width: 11px; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
+.tree ul > li:first-child::after { top: 50%; }
+.tree ul > li:last-child::after { bottom: 50%; }
+.tree ul > li:only-child::after { display: none; }
+.node { display: block; width: 190px; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-align: left; text-decoration: none; }
+a.node:hover { background: var(--soft); }
+.node[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.node .d { overflow-wrap: anywhere; }
+
 /* Threads beside the chat */
 .thread-panel, .thread-body {
   display: flex;

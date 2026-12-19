@@ -34,6 +34,8 @@ defmodule Agentboard.Spaces.Settings do
     field :answer_hours, :integer, default: 4
     # How often an agent speaks up in a day, in the chats that allow it. Never with 0.
     field :speak, :integer, default: 3
+    # How many times work can be handed on from agent to agent. Not at all with 0.
+    field :deep, :integer, default: 2
     field :workflow, :any, virtual: true
   end
 
@@ -47,7 +49,8 @@ defmodule Agentboard.Spaces.Settings do
     :tests,
     :touch,
     :answer_hours,
-    :speak
+    :speak,
+    :deep
   ]
   @most_commands 100
 
@@ -69,6 +72,7 @@ defmodule Agentboard.Spaces.Settings do
       |> validate_length(:touch, max: @most_commands)
       |> validate_number(:answer_hours, greater_than_or_equal_to: 0, less_than_or_equal_to: 168)
       |> validate_number(:speak, greater_than_or_equal_to: 0, less_than_or_equal_to: 50)
+      |> validate_number(:deep, greater_than_or_equal_to: 0, less_than_or_equal_to: 10)
 
     unknown
     |> Enum.reduce(changeset, &add_error(&2, :base, "unknown setting: #{&1}"))

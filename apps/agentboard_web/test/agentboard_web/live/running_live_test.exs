@@ -53,7 +53,7 @@ defmodule AgentboardWeb.RunningLiveTest do
     assert {:ok, %{stage: %{type: :wait}}} = Issues.get(scope(c.sam), c.space.id, 1)
 
     # Again, from a page that didn't hear of it.
-    render_click(view, "stop", %{"value" => run.id})
+    render_click(view, "stop", %{"about" => run.id})
     assert has_element?(view, ".flash", "It had ended already")
   end
 
@@ -62,7 +62,7 @@ defmodule AgentboardWeb.RunningLiveTest do
     {:ok, view, _} = conn |> log_in(person()) |> live(~p"/running/#{c.ada.id}")
     assert has_element?(view, ".loghead", c.issue.ref)
     refute has_element?(view, "#stop")
-    render_click(view, "stop", %{"value" => run.id})
+    render_click(view, "stop", %{"about" => run.id})
     assert Desk.alive?(scope)
   end
 

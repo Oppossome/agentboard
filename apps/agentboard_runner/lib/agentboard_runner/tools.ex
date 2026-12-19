@@ -41,6 +41,7 @@ defmodule AgentboardRunner.Tools do
       list? = match?(%{issue: %{checklist: [_ | _]}}, c.brief)
       # There's something to compare with, if work was handed in.
       may = Map.merge(may, %{kind: c.kind, checklist?: list?, compare?: c.base != nil})
+      may = %{may | delegate: may.delegate and c.brief.helpers != []}
       nothing = %{files: :none, commands: :none, once: [], ask: may.ask -- [:files, :command]}
       {:ok, if(c.copy, do: may, else: Map.merge(may, nothing))}
     end
@@ -114,6 +115,27 @@ defmodule AgentboardRunner.Tools do
     }
   end
 
+  # The same, for other agents.
+  defp type("parts") do
+    list = type("issues")
+
+    more = %{
+      member: %{type: "string", description: "The name of the agent that does it. One of helpers"},
+      dollars: %{
+        type: "number",
+        description: "What it can spend on this, from your own money. What's left comes back"
+      }
+    }
+
+    items = %{
+      list.items
+      | properties: Map.merge(list.items.properties, more),
+        required: ["title", "text", "member", "dollars"]
+    }
+
+    %{list | items: items}
+  end
+
   defp type(type), do: %{type: type}
 
   defp all do
@@ -149,6 +171,13 @@ defmodule AgentboardRunner.Tools do
          {"why", "string", "Why like this, short and plain"},
          {"issues", "issues", "From 2 to 20"}
        ], []},
+      {"hand_over",
+       "Hands parts of this issue to other agents, which start at once. You keep the issue. Your work stops here and goes on when all parts are finished, with what they made in your copy.",
+       [
+         {"why", "string", "Why like this, and what is left for you, short and plain"},
+         {"issues", "parts",
+          "One or more. Each gets its own checks. They start from the main branch and don't see your copy or this issue, so write down all they need"}
+       ], []},
       {"hand_in",
        "Hands the issue in when it's finished and tested. All changes become one commit. Your work on it ends with this.",
        [{"summary", "string", "What you changed, why, and how you checked it"}], []},
@@ -165,7 +194,7 @@ defmodule AgentboardRunner.Tools do
        ],
        [
          {"who", "string",
-          "The name of a person or an agent in workers who knows this best. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, the person who knows best is asked"}
+          "The name of a person or an agent in workers who knows this best. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, whoever gave you this work is asked"}
        ]},
       {"call_meeting",
        "Calls a meeting with other agents about this issue, when one answer isn't enough: there is more than one good way, or you disagree with what was found. Agents speak one after the other until all want the same. Your work stops here and goes on with the results.",
@@ -199,7 +228,7 @@ defmodule AgentboardRunner.Tools do
       {"answer", "Answers the question. You're finished with this.",
        [{"text", "string", "Short and plain. Say what you looked at, and how sure you are"}], []},
       {"leave_to_a_person",
-       "Lets a person answer instead, if you don't know or it isn't yours to decide. You're finished with this.",
+       "Lets someone above you answer instead, if you don't know or it isn't yours to decide: whoever gave you your own work, or a person. You're finished with this.",
        [{"reason", "string", "What you found, and why you can't answer it"}], []},
       {"speak", "Says something in the meeting. Your turn ends with this.",
        [{"text", "string", "Short and plain, about the point that it's about now"}], []},
@@ -248,6 +277,7 @@ defmodule AgentboardRunner.Tools do
   defp allowed?("show_changes", may), do: may.compare? and may.files == :read
   defp allowed?("call_meeting", may), do: may.meet
   defp allowed?(name, may) when is_map_key(@ends, name), do: @ends[name] == may.kind
+  defp allowed?("hand_over", may), do: may.delegate
   defp allowed?("tick", may), do: may.kind == :work and may.checklist?
   defp allowed?("propose_split", may), do: may.kind in [:work, :plan]
   defp allowed?(name, may) when name in @checks, do: may.kind == :review
@@ -294,7 +324,7 @@ defmodule AgentboardRunner.Tools do
   defp type?(value, "string"), do: is_binary(value) and not String.contains?(value, <<0>>)
   defp type?(value, "list"), do: is_list(value) and Enum.all?(value, &type?(&1, "string"))
   # What's in it is read by the Desk, which says what's wrong.
-  defp type?(value, "issues"), do: is_list(value)
+  defp type?(value, type) when type in ["issues", "parts"], do: is_list(value)
   defp type?(value, "integer"), do: is_integer(value) and value in 1..1_000_000_000
 
   ## Files
@@ -493,6 +523,21 @@ defmodule AgentboardRunner.Tools do
       {:ok, plan} ->
         titles = Enum.map_join(plan.parts, "\n", &("- " <> &1["title"]))
         Desk.step(c.scope, :did, "Proposed #{length(plan.parts)} parts", titles)
+        :end
+
+      {:error, text} when is_binary(text) ->
+        {:ok, text}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  defp do_call("hand_over", %{"why" => why, "issues" => parts}, c, _) do
+    case Desk.hand_over(c.scope, parts) do
+      {:ok, made} ->
+        titles = Enum.map_join(made, "\n", &"- #{&1.ref}: #{&1.title}")
+        Desk.step(c.scope, :did, "Handed over #{length(made)} parts", why <> "\n\n" <> titles)
         :end
 
       {:error, text} when is_binary(text) ->

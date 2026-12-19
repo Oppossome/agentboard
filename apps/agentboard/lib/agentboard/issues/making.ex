@@ -59,7 +59,8 @@ defmodule Agentboard.Issues.Making do
 
       true ->
         {issue, entered} = Moves.take(c, issue, member)
-        Moves.notify(member.id, issue, "given", %{"by" => actor.name})
+        # Nobody did it, if a part goes back to the agent that handed it over.
+        if actor.id, do: Moves.notify(member.id, issue, "given", %{"by" => actor.name})
         {issue, [Moves.event(c, issue, "issue.given", %{"member" => member.name}) | entered]}
     end
   end

@@ -7,7 +7,7 @@ defmodule AgentboardWeb.RunningLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.RunParts
-  alias Agentboard.{Runs, Spaces}
+  alias Agentboard.{Handovers, Runs, Spaces}
 
   @filters %{"thinking" => :thinking, "actions" => :actions}
   @again 10_000
@@ -23,6 +23,7 @@ defmodule AgentboardWeb.RunningLive do
     {:ok,
      socket
      |> assign(page_title: gettext("Running now"), last: 0, sure: false, empty?: true)
+     |> assign(back_to: nil)
      |> stream_configure(:steps, dom_id: &"step-#{&1.id}")}
   end
 
@@ -76,10 +77,21 @@ defmodule AgentboardWeb.RunningLive do
   defp last(steps, _), do: List.last(steps).id
 
   @impl true
-  def handle_event("sure", params, socket),
-    do: {:noreply, assign(socket, :sure, params["on"] == "true")}
+  def handle_event("sure", params, %{assigns: assigns} = socket) do
+    issue = assigns.open && assigns.open.run && assigns.open.run.issue
 
-  def handle_event("stop", %{"value" => run_id}, socket) do
+    back_to =
+      with %{id: id} <- issue,
+           {:ok, %{back_to: back_to}} <- Handovers.of_issue(assigns.current_scope, id) do
+        back_to
+      else
+        _ -> nil
+      end
+
+    {:noreply, assign(socket, sure: params["on"] == "true", back_to: back_to)}
+  end
+
+  def handle_event("stop", %{"about" => run_id}, socket) do
     socket = assign(socket, :sure, false)
 
     case Runs.stop(socket.assigns.current_scope, run_id) do
@@ -206,6 +218,11 @@ defmodule AgentboardWeb.RunningLive do
                   budget: dollars(@open.member.budget)
                 )}
               </span>
+              <span :if={@open.handed > 0} id="handed" class="d">
+                {gettext("%{amount} more went to agents that work for it",
+                  amount: dollars(@open.handed)
+                )}
+              </span>
             </div>
             <nav class="seg" aria-label={gettext("Show")}>
               <.link patch={here(assigns, %{only: nil})} aria-current={@only == nil && "true"}>{gettext(
@@ -236,7 +253,7 @@ defmodule AgentboardWeb.RunningLive do
             id="confirm-stop"
             title={gettext("Stop %{name}?", name: @open.member.name)}
             event="stop"
-            value={@open.run.id}
+            about={@open.run.id}
             yes={gettext("Stop it")}
           >
             {cond do
@@ -258,11 +275,7 @@ defmodule AgentboardWeb.RunningLive do
                 )
 
               @open.run.issue ->
-                gettext(
-                  "%{ref} is Ready again, with its notes and all changes. %{name} doesn't take it again by itself.",
-                  ref: @open.run.issue.ref,
-                  name: @open.member.name
-                )
+                after_stop(@open.run.issue.ref, @open.member.name, @back_to)
 
               true ->
                 gettext("The question stays without an answer.")

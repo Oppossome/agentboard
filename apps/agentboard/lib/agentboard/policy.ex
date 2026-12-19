@@ -113,7 +113,8 @@ defmodule Agentboard.Policy do
     here = [
       files: settings.files,
       commands: settings.files and settings.commands != :none,
-      speak_up: settings.speak > 0
+      speak_up: settings.speak > 0,
+      delegate: settings.deep > 0
     ]
 
     for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), p in job, do: p) ++

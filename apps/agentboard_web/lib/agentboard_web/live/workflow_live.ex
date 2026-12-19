@@ -190,7 +190,7 @@ defmodule AgentboardWeb.WorkflowLive do
       else: save(socket, flow)
   end
 
-  def handle_event("turn-off", %{"value" => index}, socket),
+  def handle_event("turn-off", %{"about" => index}, socket),
     do: handle_event("switch", %{"index" => index, "on" => "false", "sure" => "true"}, socket)
 
   def handle_event("remove-automation", %{"index" => index}, %{assigns: assigns} = socket),
@@ -201,7 +201,7 @@ defmodule AgentboardWeb.WorkflowLive do
   def handle_event("preset", %{"name" => name}, socket),
     do: {:noreply, assign(socket, :sure, {:preset, name})}
 
-  def handle_event("use-preset", %{"value" => name}, %{assigns: assigns} = socket) do
+  def handle_event("use-preset", %{"about" => name}, %{assigns: assigns} = socket) do
     result = Workflows.use_ready_made(assigns.current_scope, assigns.id, assigns.version, name)
 
     saved(
@@ -504,7 +504,7 @@ defmodule AgentboardWeb.WorkflowLive do
         id="confirm-preset"
         title={gettext("Replace this workflow with “%{name}”?", name: elem(@sure, 1))}
         event="use-preset"
-        value={elem(@sure, 1)}
+        about={elem(@sure, 1)}
         yes={gettext("Replace it")}
       >
         {gettext(
@@ -551,7 +551,7 @@ defmodule AgentboardWeb.WorkflowLive do
               id="confirm-off"
               title={gettext("Turn this off?")}
               event="turn-off"
-              value={to_string(i)}
+              about={to_string(i)}
               yes={gettext("Turn it off")}
             >
               {automation(a, @flow, @space)}. {gettext(

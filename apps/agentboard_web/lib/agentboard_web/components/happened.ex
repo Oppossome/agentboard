@@ -2,6 +2,7 @@ defmodule AgentboardWeb.Happened do
   @moduledoc "What happened, in words. Activity and the history of an issue show the same lines."
   use AgentboardWeb, :html
   alias Agentboard.Permissions
+  alias AgentboardWeb.RunParts
   import AgentboardWeb.QuestionParts, only: [asks: 1]
 
   attr :id, :string, required: true
@@ -179,6 +180,12 @@ defmodule AgentboardWeb.Happened do
       "issue.given" ->
         given_text(ref, body)
 
+      "issue.handed_over" ->
+        handed_over_text(ref, body["parts"])
+
+      "issue.handed_back" ->
+        gettext("%{ref} went back to %{name}, who handed it over", ref: ref, name: body["member"])
+
       "issue.planned_for" ->
         gettext("%{name} gets %{ref} once it doesn't wait any more",
           ref: ref,
@@ -331,6 +338,19 @@ defmodule AgentboardWeb.Happened do
 
   defp given_text(ref, body),
     do: gettext("Gave %{ref} to %{name}", ref: ref, name: body["member"])
+
+  defp handed_over_text(ref, parts) do
+    list =
+      Enum.map_join(parts, ", ", fn part ->
+        gettext("%{ref} to %{name} with %{amount}",
+          ref: part["ref"],
+          name: part["member"],
+          amount: RunParts.dollars(part["budget"])
+        )
+      end)
+
+    gettext("Handed over parts of %{ref}: %{list}", ref: ref, list: list)
+  end
 
   defp ticked_text(ref, true), do: gettext("Ticked something on %{ref}", ref: ref)
   defp ticked_text(ref, _), do: gettext("Took a tick away on %{ref}", ref: ref)
@@ -589,6 +609,17 @@ defmodule AgentboardWeb.Happened do
     ngettext(
       "An agent can speak up once a day",
       "An agent can speak up %{count} times a day",
+      String.to_integer(new)
+    )
+  end
+
+  defp change_text(%{"field" => "deep", "new" => "0"}),
+    do: gettext("Agents don't hand work over here any more")
+
+  defp change_text(%{"field" => "deep", "new" => new}) do
+    ngettext(
+      "Agents can hand work over here, but not on from there",
+      "Work can be handed on %{count} times here",
       String.to_integer(new)
     )
   end

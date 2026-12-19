@@ -117,7 +117,9 @@ defmodule Agentboard.Issues.Planning do
     event = event(c, plan, "plan.approved", %{"count" => length(plan.parts)})
 
     {parent, released} =
-      if parent && Moves.holder(parent), do: Moves.release(c, parent), else: {parent, []}
+      if parent && Moves.holder(parent),
+        do: Moves.release(Map.put(c, :split, true), parent),
+        else: {parent, []}
 
     {_, made} = Making.from_plan(c, plan, parent)
     {plan, [event | released ++ made]}

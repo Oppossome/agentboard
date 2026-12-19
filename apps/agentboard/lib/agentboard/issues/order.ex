@@ -11,7 +11,7 @@ defmodule Agentboard.Issues.Order do
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Issues.{Issue, Moves, Plan, Question}
+  alias Agentboard.Issues.{Handing, Issue, Moves, Plan, Question}
   alias Agentboard.Meetings.Meeting
   alias Agentboard.{Policy, Repo, Workflow}
 
@@ -140,11 +140,19 @@ defmodule Agentboard.Issues.Order do
     issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
 
     cond do
-      issue.finished_at || Moves.holder(issue) || waits?(issue) -> []
+      issue.finished_at -> []
+      Moves.holder(issue) -> goes_on(issue)
+      waits?(issue) -> []
       done_in_parts?(issue) -> finish(c, issue)
       issue.for_id -> start(c, issue)
       true -> []
     end
+  end
+
+  # Whoever waited for parts that they handed over can go on, unless others still have some.
+  defp goes_on(issue) do
+    if Handing.parts?(issue), do: Moves.go_on(issue)
+    []
   end
 
   defp done_in_parts?(issue) do
@@ -155,8 +163,10 @@ defmodule Agentboard.Issues.Order do
           select: i.kind
       )
 
-    # Something that was handed in for the issue itself has to pass its own checks.
+    # Something that was handed in for the issue itself has to pass its own checks. And what
+    # an agent hands over isn't all that there is to do, or nobody has said so.
     parts != [] and issue.version == 0 and Enum.all?(issue.checklist, & &1["done"]) and
+      not Handing.parts?(issue) and
       (issue.kind not in strict() or Enum.all?(parts, &(&1 in strict())))
   end
 

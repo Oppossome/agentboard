@@ -83,6 +83,7 @@ defmodule AgentboardWeb.PlanningParts do
   attr :types, :map, required: true, doc: "the name of each stage, by its id"
   attr :issue, :map, required: true
   attr :may?, :boolean, required: true
+  attr :handed?, :boolean, required: true, doc: "whether an agent handed some of them over"
 
   def parts(assigns) do
     ~H"""
@@ -92,10 +93,21 @@ defmodule AgentboardWeb.PlanningParts do
         <.maybe_who member={holder(p) || p.for} />
       </.other>
       <p :if={!@issue.finished_at} class="m">
-        {if Enum.all?(@issue.checklist, & &1["done"]),
-          do: gettext("It's done with the last of them."),
-          else:
-            gettext("After the last of them it's Ready, because of what is open on its checklist.")}
+        {cond do
+          @handed? and holder(@issue) != nil ->
+            gettext("When all of them are finished, %{name} goes on with the rest.",
+              name: holder(@issue).name
+            )
+
+          @handed? ->
+            gettext("When all of them are finished it's Ready, because they aren't all of it.")
+
+          Enum.all?(@issue.checklist, & &1["done"]) ->
+            gettext("It's done with the last of them.")
+
+          true ->
+            gettext("After the last of them it's Ready, because of what is open on its checklist.")
+        end}
       </p>
     </section>
     """

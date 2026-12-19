@@ -461,7 +461,8 @@ defmodule AgentboardRunner.Project do
 
   @doc """
   Merges what's new in the main branch into the copy of an issue, after its work didn't
-  fit any more. Where both changed the same lines, Git leaves its marks for the agent.
+  fit any more or others did a part of it. Where both changed the same lines, Git leaves
+  its marks for the agent. What wasn't committed yet is first, or Git could refuse.
   """
   def catch_up(box, home, prefix, issue_id, author) do
     project = project(home, prefix)
@@ -470,16 +471,24 @@ defmodule AgentboardRunner.Project do
     file = Path.join([home, "tmp", "bundle-" <> Ecto.UUID.generate()])
 
     script = """
+    if [ ! -e .git/MERGE_HEAD ]; then
+      git add -A || exit 1
+      git diff --cached --quiet ||
+        git commit --quiet --no-verify --no-gpg-sign -m "Not finished" || exit 1
+    fi
     cat > /tmp/main && git fetch --quiet --no-tags /tmp/main +HEAD:refs/agentboard/main &&
       { git merge --quiet --no-edit --no-verify --no-gpg-sign refs/agentboard/main || :; }
     """
 
     try do
-      with {_, 0} <- git(project, ["bundle", "create", "--quiet", file, "HEAD", "^" <> start]),
+      with {:ok, head} when head != start <- sha(project, "HEAD"),
+           {_, 0} <- git(project, ["bundle", "create", "--quiet", file, "HEAD", "^" <> start]),
            {:ok, 0, _} <-
              Sandbox.run(box, copy, ["sh", "-c", script], input_file: file, env: by(author)) do
         :ok
       else
+        # Nothing is new there.
+        {:ok, ^start} -> :ok
         _ -> {:error, "What's new in the project didn't get into the copy."}
       end
     after

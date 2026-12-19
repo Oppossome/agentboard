@@ -21,10 +21,13 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Meetings are called and read with `Agentboard.Meetings`, and only `Meetings.Flow` decides whose turn it is and what is settled. A meeting or an answer never counts as a check, and never allows anything by itself
 - Runs of the kinds `advise`, `turn` and `listen` go on beside the work of an agent. They only read the project, so never give them a way to change it
 - What an agent proposes is an `Agentboard.Issues.Plan`, and only a person approves one, with `Agentboard.Plans`. Whether an issue waits is never saved. Ask `Issues.Order`, and call `Order.go_on/2` after a change that could end the wait
+- An agent hands parts of its work to others with `Desk.hand_over/2`. `Issues.Handing` decides who can get one and where it goes when it ends, and `Runs.Share` what it may cost. Ask `Share.today/1` for what an agent used today, not `Cost.today/1`, which leaves out what it handed over
+- Nobody may wait for something that nobody does. After a change that leaves a part without anyone, whoever waits for it has to be free again
 - Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
 - `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo
 - For a choice that is saved at once, use `pick` or `switch` from `Workplace`, and `put_back` after a refusal. A browser keeps a refused choice otherwise
+- Never use `phx-value-value`: a browser sends the value of the button in its place. Tests of LiveView don't notice, so try new buttons in a browser
 - What has to survive a bad connection is tested in Chromium, see `chat_browser_test.exs`. Such tests have the tag `:browser`, and only `mix precommit` runs them
 - Use `:req` (`Req`) for HTTP requests (only `agentboard_runner` has it so far), **avoid** `:httpoison`, `:tesla`, and `:httpc`
 

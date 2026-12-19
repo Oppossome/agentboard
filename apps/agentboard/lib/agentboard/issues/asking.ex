@@ -11,7 +11,7 @@ defmodule Agentboard.Issues.Asking do
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Issues.{AnswerTime, Moves, Question}
+  alias Agentboard.Issues.{AnswerTime, Handing, Issue, Moves, Question}
   alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.Member
   alias Agentboard.{Policy, Repo, Workflow}
@@ -84,7 +84,7 @@ defmodule Agentboard.Issues.Asking do
 
   @doc """
   Who answers: whoever called the meeting or gave the issue knows best what they want, then
-  whoever wrote it, then the lead. Never who asks.
+  whoever wrote it, then the same for what it's a part of, then the lead. Never who asks.
   """
   def whom(c, issue, claim, kind, question \\ %Question{}) do
     people = Enum.reject(people(c.space, kind), &(&1.id == (question.member_id || c.actor.id)))
@@ -93,11 +93,21 @@ defmodule Agentboard.Issues.Asking do
     claim = claim || holding(issue || meant)
 
     Enum.find_value(
-      [called && called.by_id, claim && claim.by_id, issue && issue.by_id, meant && meant.by_id],
+      [called && called.by_id, claim && claim.by_id, issue && issue.by_id, meant && meant.by_id] ++
+        wholes(issue || meant),
       List.first(people),
       fn id -> Enum.find(people, &(&1.id == id)) end
     )
   end
+
+  # An agent that handed a part over may have the whole from a person.
+  defp wholes(%{parent_id: id}) when id != nil do
+    whole = Repo.get!(Issue, id)
+    claim = holding(whole)
+    [claim && claim.by_id, whole.by_id | wholes(whole)]
+  end
+
+  defp wholes(_), do: []
 
   defp holding(nil), do: nil
   defp holding(issue), do: with(%{claim: claim} <- Moves.holder(issue), do: claim)
@@ -236,6 +246,17 @@ defmodule Agentboard.Issues.Asking do
 
       person ->
         give(c, issue, question, person, reason)
+    end
+  end
+
+  @doc """
+  The agent that was asked can't answer, and says why. If it handed over what this is about,
+  and got its own work from another agent, that one is asked. Otherwise a person is.
+  """
+  def to_above(c, issue, question, agent, reason) do
+    case issue && question.kind == :question && Handing.above(c.space, issue, agent) do
+      %{id: id} = member when id != question.member_id -> give(c, issue, question, member, reason)
+      _ -> to_person(c, issue, question, reason)
     end
   end
 

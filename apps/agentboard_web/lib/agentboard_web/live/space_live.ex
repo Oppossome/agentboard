@@ -217,6 +217,11 @@ defmodule AgentboardWeb.SpaceLive do
     rules(socket, %{"speak" => times |> max(0) |> min(50)})
   end
 
+  def handle_event("deep", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
+    times = settings.deep + if(by == "1", do: 1, else: -1)
+    rules(socket, %{"deep" => times |> max(0) |> min(10)})
+  end
+
   def handle_event("add-word", %{"word" => word}, %{assigns: assigns} = socket) do
     if String.trim(word) == "",
       do: {:noreply, socket},
@@ -557,6 +562,27 @@ defmodule AgentboardWeb.SpaceLive do
                   disabled={:change_settings not in @space.may}
                 >+</button>
               </div>
+            </div>
+          </section>
+          <section>
+            <h4>{gettext("Delegating")}</h4>
+            <div class="line">
+              <div>
+                <b>{gettext("How far work can be handed down")}</b>
+                <span class="d">
+                  {if @settings.deep == 0,
+                    do: gettext("Agents do all of their work themselves"),
+                    else:
+                      gettext(
+                        "An agent can hand parts of its work to others, with some of its own money"
+                      )}
+                </span>
+              </div>
+              <.amount id="deep" at={@settings.deep} most={10} may?={:change_settings in @space.may}>
+                {if @settings.deep == 0,
+                  do: gettext("Not at all"),
+                  else: ngettext("1 level", "%{count} levels", @settings.deep)}
+              </.amount>
             </div>
           </section>
           <section>

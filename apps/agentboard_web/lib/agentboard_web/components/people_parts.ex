@@ -5,7 +5,7 @@ defmodule AgentboardWeb.PeopleParts do
 
   attr :current, :atom,
     required: true,
-    doc: "`:everyone`, `:people`, `:agents`, `:jobs` or nothing"
+    doc: "`:everyone`, `:people`, `:agents`, `:work`, `:jobs` or nothing"
 
   def people_menu(assigns) do
     ~H"""
@@ -24,6 +24,9 @@ defmodule AgentboardWeb.PeopleParts do
       {gettext("Agents")}
     </.nav>
     <h4>{gettext("Agents at work")}</h4>
+    <.nav id="menu-work" navigate={~p"/people/work"} current={@current == :work}>
+      {gettext("Who works for whom")}
+    </.nav>
     <.nav id="menu-jobs" navigate={~p"/people/jobs"} current={@current == :jobs}>
       {gettext("Agent jobs")}
     </.nav>

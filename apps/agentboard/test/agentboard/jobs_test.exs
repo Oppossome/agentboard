@@ -11,7 +11,7 @@ defmodule Agentboard.JobsTest do
 
   # Without what came with meetings, which changes nothing here.
   defp may(agent, space),
-    do: Policy.permissions(Repo.reload!(agent), space) -- [:call_meetings, :speak_up]
+    do: Policy.permissions(Repo.reload!(agent), space) -- [:call_meetings, :speak_up, :delegate]
 
   test "an agent can do what both its role and its job allow", %{owner: owner} = c do
     everything = [:work, :post, :files, :commands]

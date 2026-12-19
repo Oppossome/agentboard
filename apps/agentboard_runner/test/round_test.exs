@@ -270,6 +270,133 @@ defmodule AgentboardRunner.RoundTest do
     end
   end
 
+  describe "an agent that hands parts over" do
+    setup c do
+      use_workflow(c, "No review")
+      [bob, cyd] = for n <- ~w(bob cyd), do: agent(name: n, model: "a/model")
+      for m <- [bob, cyd], do: {:ok, _} = Spaces.bring_in(c.sam, c.space.id, m.id)
+      whole = %{title: "Shop", kind: "feature", member: c.ada.id}
+      {:ok, _} = Issues.create(c.sam, c.space.id, whole)
+      %{bob: bob, cyd: cyd}
+    end
+
+    defp part(title, member, dollars \\ 1),
+      do: %{title: title, text: "All about it", member: member, dollars: dollars}
+
+    defp hand_over(parts), do: {"hand_over", %{why: "Two at a time", issues: parts}}
+    defp content(request), do: List.last(request["messages"])["content"]
+
+    # The order of the two that work at the same time doesn't matter.
+    defp steps(c, count), do: 1..count |> Enum.map(fn _ -> step(c) end) |> Enum.frequencies()
+
+    test "goes on with what they made, also next to its own changes", c do
+      script([])
+      FakeModel.cost(%{completion: 0.000009})
+
+      script([
+        fn request ->
+          assert "hand_over" in Enum.map(request["tools"], & &1["function"]["name"])
+          assert content(request) =~ ~s("name": "cyd")
+          assert content(request) =~ "each step needs up to $0.01"
+
+          uses([
+            write("own", "mine\n"),
+            write("cart", "a guess\n"),
+            hand_over([part("A", "sam")])
+          ])
+        end,
+        fn request ->
+          assert [_, _, "Issue 1: member has to be one of helpers."] = results(request)
+          uses(hand_over([part("Cart", "bob"), part("Pay", "cyd")]))
+        end
+      ])
+
+      assert step(c) == {:work, c.ada.id}
+      assert %{claim: %{member: %{name: "ada"}}} = now(c, 1)
+
+      # Neither of them sees what ada has.
+      does = fn request ->
+        assert content(request) =~ "ada handed this to you"
+        name = if content(request) =~ ~s("title": "Cart"), do: "cart", else: "pay"
+        uses([{"list_files", %{}}, write(name, name <> "\n"), hand_in()])
+      end
+
+      script([does, does])
+      assert %{{:merge, nil} => 2} = steps(c, 4)
+      assert git(c, ~w(ls-tree --name-only main)) == "add.sh\ncart\npay\ntest.sh"
+
+      script([
+        fn request ->
+          assert content(request) =~ "Others did parts of it for you"
+          assert content(request) =~ ~s("to": "bob")
+          uses([{"run", %{command: "cat own pay; git status --short"}}, hand_in()])
+        end,
+        fn request ->
+          assert ["mine\npay\nAA cart\n" <> _, refused] = results(request)
+          assert refused =~ "still have conflicts: cart"
+          uses([write("cart", "cart\n"), hand_in()])
+        end
+      ])
+
+      assert step(c) == {:work, c.ada.id}
+      # Only its own is on top of theirs.
+      assert [%{files: [%{"path" => "own"}]}] = now(c, 1).changes
+      assert step(c) == {:merge, nil}
+      assert %{stage: "done"} = now(c, 1)
+      assert git(c, ~w(show main:cart)) == "cart"
+      assert git(c, ~w(show main:own)) == "mine"
+    end
+
+    test "can be finished without a change of its own, and that is checked", c do
+      use_workflow(c, "Build and review")
+      script([uses(hand_over([part("Cart", "bob")]))])
+      assert step(c) == {:work, c.ada.id}
+
+      script([
+        uses([write("cart", "cart\n"), hand_in()]),
+        uses({"approve", %{summary: "Good"}}),
+        uses([{"run", %{command: "cat cart"}}, hand_in()]),
+        fn request ->
+          assert content(request) =~ "Others did parts of it"
+          assert content(request) =~ "Shop"
+          uses([{"show_changes", %{}}, {"read_file", %{path: "cart"}}])
+        end,
+        fn request ->
+          assert ["Nothing changed there.", "cart\n" <> _] = results(request)
+          uses({"approve", %{summary: "All is there"}})
+        end
+      ])
+
+      assert [:work, :review, :merge, :work, :review, :merge] =
+               for(_ <- 1..6, do: elem(step(c), 0))
+
+      assert %{stage: "done", results: [%{how: :review, passed: true}]} = now(c, 1)
+      assert git(c, ~w(rev-list --count main)) == "2"
+    end
+
+    test "gets a part back when its money is used up", c do
+      script([uses(hand_over([part("Cart", "bob", 0.01)]))])
+      assert step(c) == {:work, c.ada.id}
+      FakeModel.cost(%{request: 0.02})
+      assert step(c) == {:work, c.bob.id}
+      assert FakeModel.asked() |> length() == 1
+      assert %{claim: %{member: %{name: "ada"}}} = now(c, 2)
+      script([uses(hand_in())])
+      assert step(c) == {:work, c.ada.id}
+      assert content(List.last(FakeModel.asked())) =~ "The money that I got for this is used up"
+    end
+
+    test "gets nothing new into its copy if nothing is new", c do
+      script([uses(hand_over([part("Look", "bob")])), uses(hand_in())])
+      assert step(c) == {:work, c.ada.id}
+      assert step(c) == {:work, c.bob.id}
+      # Without a commit a person checks it, and here nobody has to.
+      script([uses([write("own", "x"), hand_in()])])
+      assert step(c) == {:work, c.ada.id}
+      assert [%{files: [%{"path" => "own"}]}] = now(c, 1).changes
+    end
+  end
+
   describe "an agent that asks" do
     test "goes on with the answer, and can run a command once", c do
       rules = %{commands: :list, command_list: ["sh test.sh"]}

@@ -111,6 +111,12 @@ defmodule AgentboardRunner.ProjectTest do
     assert File.exists?(Path.join(c.copy, "x"))
   end
 
+  test "a copy that has everything already stays as it is", c do
+    File.write!(Path.join(c.copy, "a.txt"), "not finished\n")
+    assert :ok = Project.catch_up(c.box, c.home, "AB", c.issue.id, "ada")
+    assert File.read!(Path.join(c.copy, "a.txt")) == "not finished\n"
+  end
+
   test "a project can be brought up to date", c do
     save(c.from, %{"a.txt" => "new\n"})
     assert :ok = Project.add(c.home, "AB", c.from)

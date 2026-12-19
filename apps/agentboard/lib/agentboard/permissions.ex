@@ -54,7 +54,9 @@ defmodule Agentboard.Permissions do
            # Runs commands in that copy.
            :commands,
            # Says something in a chat that allows it, without being mentioned.
-           :speak_up
+           :speak_up,
+           # Hands parts of its work to other agents, with some of its money.
+           :delegate
          ]
 
   # Where a job can say that an agent asks a person first.

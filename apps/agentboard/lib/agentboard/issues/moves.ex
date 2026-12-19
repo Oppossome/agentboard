@@ -20,6 +20,7 @@ defmodule Agentboard.Issues.Moves do
     Change,
     Claim,
     Expiry,
+    Handing,
     Issue,
     Notice,
     Order,
@@ -161,7 +162,7 @@ defmodule Agentboard.Issues.Moves do
 
     with %{waiting: nil, finished_at: nil} <- issue,
          %{claim: claim} <- holder(issue),
-         false <- Order.held?(issue),
+         false <- Order.held?(issue) or Handing.underway?(issue),
          do: renew(claim)
   end
 
@@ -228,13 +229,24 @@ defmodule Agentboard.Issues.Moves do
 
     # Others may have waited for it. What is true of this issue isn't of them.
     plain = Map.drop(c, [:dropped, :handed_in])
+    entered = event(c, issue, "stage.entered", body)
 
-    next =
-      if stage.type == :done,
-        do: Flow.over(plain, issue) ++ Order.after_done(plain, issue),
-        else: escalate(plain, issue, stage, :enter)
+    {issue, next} =
+      case stage.type do
+        :done ->
+          Handing.over(issue)
+          {issue, Flow.over(plain, issue) ++ Order.after_done(plain, issue)}
 
-    {issue, [event(c, issue, "stage.entered", body) | next]}
+        :wait ->
+          told = escalate(plain, issue, stage, :enter)
+          {issue, events} = Handing.back(plain, issue)
+          {issue, told ++ events}
+
+        _ ->
+          {issue, escalate(plain, issue, stage, :enter)}
+      end
+
+    {issue, [entered | next]}
   end
 
   @doc "Nobody will do it. It's finished, and nothing goes into the project."
@@ -357,8 +369,12 @@ defmodule Agentboard.Issues.Moves do
           event <- settle_check(c, issue),
           do: event
 
-    released ++ asked ++ Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
+    released ++ asked ++ settle_others(c)
   end
+
+  # What was handed over first, because the plans forget who should get something later.
+  defp settle_others(c),
+    do: Handing.settle(c) ++ Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
 
   # There are no tests to wait for any more.
   defp settle_check(%{settings: %{tests: ""}} = c, %{waiting: :tests} = issue),
@@ -810,7 +826,7 @@ defmodule Agentboard.Issues.Moves do
 
     released ++
       Enum.flat_map(asked, &elem(ask_again(c, &1), 1)) ++
-      Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
+      settle_others(c)
   end
 
   defp release_all(c, member) do

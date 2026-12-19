@@ -29,6 +29,26 @@ defmodule AgentboardWeb.RunParts do
   defp state_name(:no_model), do: gettext("No model yet")
   defp state_name(:free), do: gettext("Not running")
 
+  @doc """
+  What happens to the work on an issue when it's stopped. `back_to` is the agent that gets it
+  back because it had handed it over, see `Agentboard.Handovers.of_issue/2`.
+  """
+  def after_stop(ref, name, nil) do
+    gettext(
+      "%{ref} is Ready again, with its notes and all changes. %{name} doesn't take it again by itself.",
+      ref: ref,
+      name: name
+    )
+  end
+
+  def after_stop(ref, _, back_to) do
+    gettext(
+      "%{ref} goes back to %{name}, who handed it over, with its notes and all changes.",
+      ref: ref,
+      name: back_to.name
+    )
+  end
+
   @doc "The newest thing that an agent did, in one line."
   def newest(%{hidden?: true}), do: gettext("In a space that you can't see")
   def newest(%{run: %{state: state, reason: text}}) when state in [:paused, :failed], do: text
@@ -109,6 +129,21 @@ defmodule AgentboardWeb.RunParts do
     do: gettext("It didn't work, and is tried again soon: %{reason}", reason: reason)
 
   def held_up(_, _), do: nil
+
+  attr :used, :integer, required: true, doc: "in millionths of a dollar"
+  attr :budget, :integer, required: true
+
+  @doc "How much of some money is spent, also as a bar."
+  def money_bar(assigns) do
+    ~H"""
+    <span class="d">{used(@used, @budget)}</span>
+    <span class="bar"><i style={"width:#{min(100, div(@used * 100, max(@budget, 1)))}%"}></i></span>
+    """
+  end
+
+  @doc "How much of some money is spent, in words."
+  def used(used, budget),
+    do: gettext("%{used} of %{budget}", used: dollars(used), budget: dollars(budget))
 
   attr :changes, :list, required: true
 

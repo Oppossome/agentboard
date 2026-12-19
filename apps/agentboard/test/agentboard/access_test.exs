@@ -11,6 +11,7 @@ defmodule Agentboard.AccessTest do
     Chats,
     Epics,
     Events,
+    Handovers,
     Issues,
     Jobs,
     Meetings,
@@ -248,6 +249,8 @@ defmodule Agentboard.AccessTest do
       {Events, :recent, 3} => &Events.recent(&1, &2.id, by: :person),
       {Events, :about, 3} => &Events.about(&1, &2.id, issue(&2)),
       {Events, :about, 4} => &Events.about(&1, &2.id, issue(&2), before: 9),
+      {Handovers, :of_issue, 2} => &Handovers.of_issue(&1, issue(&2)),
+      {Handovers, :stop, 2} => &Handovers.stop(&1, issue(&2)),
       {Issues, :board, 2} => &Issues.board(&1, &2.id),
       {Issues, :get, 3} => &(issue(&2) && Issues.get(&1, &2.id, 1)),
       {Issues, :create, 3} => &Issues.create(&1, &2.id, %{title: "New", kind: "chore"}),
@@ -342,6 +345,8 @@ defmodule Agentboard.AccessTest do
 
   defp lists do
     %{
+      {Handovers, :tree, 1} => &Handovers.tree/1,
+      {Handovers, :free, 1} => &Handovers.free/1,
       {Issues, :waiting, 1} => &Issues.waiting/1,
       {Issues, :notices, 1} => &Issues.notices/1,
       {Plans, :waiting, 1} => &Plans.waiting/1,
@@ -369,6 +374,7 @@ defmodule Agentboard.AccessTest do
             Chats,
             Epics,
             Events,
+            Handovers,
             Issues,
             Jobs,
             Meetings,

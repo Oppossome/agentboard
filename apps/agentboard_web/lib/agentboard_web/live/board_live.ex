@@ -9,7 +9,20 @@ defmodule AgentboardWeb.BoardLive do
   import AgentboardWeb.QuestionParts, only: [answered_questions: 1, ask_form: 1, question: 1]
   import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_results: 1]
   import AgentboardWeb.PlanParts, only: [plan: 1]
-  alias Agentboard.{Chats, Epics, Events, Issues, Plans, Questions, Runs, Spaces, Workflow}
+
+  alias Agentboard.{
+    Chats,
+    Epics,
+    Events,
+    Handovers,
+    Issues,
+    Plans,
+    Questions,
+    Runs,
+    Spaces,
+    Workflow
+  }
+
   alias AgentboardWeb.{PlanParts, QuestionParts}
 
   @impl true
@@ -138,12 +151,21 @@ defmodule AgentboardWeb.BoardLive do
         socket
         |> assign(page_title: "#{open.issue.ref} #{open.issue.title}", open: open)
         |> assign(asking: QuestionParts.with_able(assigns.current_scope, open.issue.questions))
+        |> assign(handed: handed(assigns.current_scope, open.issue))
         |> load_history()
 
       {:error, _} ->
         socket
         |> put_flash(:error, gettext("That issue doesn't exist."))
         |> push_navigate(to: ~p"/spaces/#{assigns.id}/board")
+    end
+  end
+
+  defp handed(scope, issue) do
+    case Handovers.of_issue(scope, issue.id) do
+      {:ok, handed} -> handed
+      # They lost access just now, and the page is about to say so.
+      {:error, _} -> %{handover: nil, back_to: nil, parts?: false, waits?: false}
     end
   end
 
@@ -370,7 +392,12 @@ defmodule AgentboardWeb.BoardLive do
   end
 
   def handle_event("release", _, socket) do
-    act(socket, &Issues.release(&1, &2.id), &gettext("%{ref} is Ready again", ref: &1.ref))
+    act(socket, &Issues.release(&1, &2.id), fn issue ->
+      case socket.assigns.handed.back_to do
+        nil -> gettext("%{ref} is Ready again", ref: issue.ref)
+        agent -> gettext("%{name} has %{ref} now", name: agent.name, ref: issue.ref)
+      end
+    end)
   end
 
   def handle_event("hand-in", %{"turn" => turn}, socket) do
@@ -866,6 +893,7 @@ defmodule AgentboardWeb.BoardLive do
       stage: stage,
       kinds: assigns.open.kinds,
       asking: assigns.asking,
+      handed: assigns.handed,
       answer: assigns.answer,
       askable: assigns.askable,
       ask: assigns.ask,
@@ -927,6 +955,7 @@ defmodule AgentboardWeb.BoardLive do
   attr :skipping?, :boolean, required: true
   attr :others, :list, required: true
   attr :workers, :list, required: true, doc: "who else can have it, as options"
+  attr :handed, :map, required: true, doc: "what `Agentboard.Handovers.of_issue/2` returned"
   attr :ready, :atom, required: true, doc: "whether agents can work here"
   attr :me, :string, required: true
   attr :mine?, :boolean, required: true
@@ -994,6 +1023,14 @@ defmodule AgentboardWeb.BoardLive do
       {gettext("Part of")}
       <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.parent.number}"}>{@open.parent.ref} {@open.parent.title}</.link>
     </p>
+    <p :if={@handed.handover} id="handed-over" class="m">
+      {gettext("%{from} handed it to %{to}. Spent: %{used}",
+        from: @handed.handover.from.name,
+        to: @handed.handover.to.name,
+        used: used(@handed.handover.used, @handed.handover.budget)
+      )}
+      <.link class="link" navigate={~p"/people/work?open=#{@issue.id}"}>{gettext("Who works for whom")}</.link>
+    </p>
     <.link :if={@agent} id="agent-now" class="nowbox" navigate={~p"/running/#{@agent.id}"}>
       <b :if={@running?}>
         {if @issue.waiting,
@@ -1006,7 +1043,11 @@ defmodule AgentboardWeb.BoardLive do
           do: gettext("%{name} isn't checking it right now", name: @agent.name),
           else: gettext("%{name} isn't working on it right now", name: @agent.name)}
       </b>
-      <span :if={!@running?} class="d">{idle(@agent, @ready, @run)}</span>
+      <span :if={!@running?} class="d">
+        {if @handed.waits? && !@issue.waiting,
+          do: gettext("It handed over parts, and goes on when all of them are finished."),
+          else: idle(@agent, @ready, @run)}
+      </span>
     </.link>
     <.by_itself :if={@issue.waiting in [:tests, :merge]} issue={@issue} ready={@ready} task={@task} />
     <.edit_form :if={@editing?} form={@edit} />
@@ -1158,7 +1199,9 @@ defmodule AgentboardWeb.BoardLive do
       }
       class="acts"
     >
-      <.button id="release" class="btn small" phx-click="release">{gettext("Make it Ready again")}</.button>
+      <.button id="release" class="btn small" phx-click="release">{if @handed.back_to,
+        do: gettext("Give it back to %{name}", name: @handed.back_to.name),
+        else: gettext("Make it Ready again")}</.button>
     </div>
 
     <.deciding
@@ -1220,6 +1263,7 @@ defmodule AgentboardWeb.BoardLive do
       space={@space}
       types={@stages}
       may?={@may?}
+      handed?={@handed.parts?}
     />
     <div :if={@may?} class="acts">
       <.button

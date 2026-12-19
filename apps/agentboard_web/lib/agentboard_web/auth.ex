@@ -72,8 +72,8 @@ defmodule AgentboardWeb.Auth do
     * `running` - how many agents are running
 
   Pages get `{:agentboard, message}` as well, to read again what they show, except for
-  `:unread_changed`, which changes nothing else, and `:runs_changed`, which only the page
-  about agents that run needs.
+  `:unread_changed`, which changes nothing else, and `:runs_changed`, which only the pages
+  about agents at work need.
   """
   def on_mount(:member, _params, session, socket) do
     case Accounts.scope_for_session(session["session_token"]) do
@@ -103,7 +103,7 @@ defmodule AgentboardWeb.Auth do
   defp refresh_rail({:agentboard, :runs_changed}, socket) do
     %{current_scope: scope, rail: rail} = socket.assigns
     rail = %{rail | running: Runs.running(scope)}
-    here? = socket.view == AgentboardWeb.RunningLive
+    here? = socket.view in [AgentboardWeb.RunningLive, AgentboardWeb.HandoversLive]
     {if(here?, do: :cont, else: :halt), Phoenix.Component.assign(socket, :rail, rail)}
   end
 
