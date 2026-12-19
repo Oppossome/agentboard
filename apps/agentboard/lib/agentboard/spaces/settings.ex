@@ -115,8 +115,8 @@ defmodule Agentboard.Spaces.Settings do
   defp stored(list) when is_list(list), do: list
   defp stored(value), do: to_string(value)
 
-  @doc "Each rule that differs, with its old and new value, for the event."
-  def differences(old, new) do
+  # Each rule that differs, with its old and new value, for the event.
+  defp differences(old, new) do
     {old, new} = {rules(old), rules(new)}
     for {key, value} <- new, old[key] != value, do: %{field: key, old: old[key], new: value}
   end
@@ -140,7 +140,27 @@ defmodule Agentboard.Spaces.Settings do
       select: %{settings: type(s.settings, :map), version: s.version}
   end
 
-  @doc "Saves settings as a new version, inside `Agentboard.Events.Log`."
+  @doc """
+  Saves changed rules as the version after the one that `newest/1` returned, inside
+  `Agentboard.Events.Log`. Returns `{:ok, event}`, or `:unchanged` if nothing differs.
+  """
+  def save_rules(space, {old, version}, new, by),
+    do: save(space, version, new, by, "settings.changed", differences(old, new), %{})
+
+  @doc "The same for a changed workflow. `more` goes into the event too."
+  def save_workflow(space, {old, version}, workflow, by, more \\ %{}) do
+    changes = Workflow.differences(old.workflow, workflow)
+    save(space, version, %{old | workflow: workflow}, by, "workflow.changed", changes, more)
+  end
+
+  defp save(_space, _version, _new, _by, _kind, [], _more), do: :unchanged
+
+  defp save(space, version, new, by, kind, changes, more) do
+    insert(space, version + 1, new, by)
+    {:ok, {by.id, kind, Map.merge(more, %{"version" => version + 1, "changes" => changes})}}
+  end
+
+  @doc "Saves settings as this version, for a new space."
   def insert(space, version, %__MODULE__{} = settings, by) do
     Repo.insert_all("space_settings", [
       %{

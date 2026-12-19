@@ -402,15 +402,14 @@ defmodule Agentboard.Spaces do
   @doc "Changes some settings and keeps the others. Needs `:change_settings`."
   def change_settings(scope, space_id, attrs) do
     change(scope, :change_settings, space_id, fn actor, space ->
-      {old, version} = Settings.newest(space)
+      {old, _} = newest = Settings.newest(space)
 
       with {:ok, new} <- Settings.update(old, attrs) do
-        case Settings.differences(old, new) do
-          [] ->
+        case Settings.save_rules(space, newest, new, actor) do
+          :unchanged ->
             {:unchanged, space}
 
-          changes ->
-            Settings.insert(space, version + 1, new, actor)
+          {:ok, changed} ->
             space = space |> Ecto.Changeset.change(access: new.access) |> Repo.update!()
 
             # Nobody waits for an answer to a question that can't be asked any more.
@@ -420,8 +419,6 @@ defmodule Agentboard.Spaces do
                   from r in "join_requests", where: r.space_id == type(^space.id, :binary_id)
                 )
 
-            body = %{"version" => version + 1, "changes" => changes}
-            changed = {actor.id, "settings.changed", body}
             {:ok, space, [changed | Moves.settle(space, actor)]}
         end
       end

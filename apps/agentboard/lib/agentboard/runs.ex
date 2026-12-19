@@ -11,9 +11,8 @@ defmodule Agentboard.Runs do
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.{Issues, Policy, Repo, Scope}
-  alias Agentboard.Issues.{Asking, Moves, Planning, Question}
-  alias Agentboard.Meetings.Flow
-  alias Agentboard.Runs.{Cost, Run, Runner, Share, Step}
+  alias Agentboard.Issues.Moves
+  alias Agentboard.Runs.{Cost, Run, Runner, Share, Step, TakeOver}
 
   @page 200
 
@@ -197,48 +196,20 @@ defmodule Agentboard.Runs do
         run.state != :running -> {:error, :ended}
         # Tests and merges belong to nobody, and end by themselves.
         run.member_id == nil -> {:error, :forbidden}
-        run.kind == :review -> stop_review(scope, run)
-        run.kind == :plan -> stop_plan(scope, run)
-        run.kind == :advise -> stop_advice(scope, run)
-        run.kind == :turn -> stop_turn(scope, run)
-        run.issue_id -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
-        true -> stop_answer(actor, run)
+        run.kind == :work -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
+        run.kind in [:answer, :listen] -> stop_answer(actor, run)
+        true -> stop_and_take_over(scope, run)
       end
     end
   end
 
-  defp stop_review(scope, run),
-    do: stop_and(scope, run, fn c -> Moves.ask_person(c, Asking.issue(run), nil) end)
-
-  defp stop_plan(scope, run) do
-    stop_and(scope, run, fn c ->
-      case Planning.pending(%{id: run.issue_id}) do
-        nil -> {nil, []}
-        plan -> Planning.failed(c, plan, "#{c.actor.name} stopped it.")
-      end
-    end)
-  end
-
-  # A person answers instead.
-  defp stop_advice(scope, run) do
-    stop_and(scope, run, fn c ->
-      question = Repo.get!(Question, run.question_id)
-      reason = "#{c.actor.name} stopped #{Repo.get!(Member, run.member_id).name}."
-      Asking.to_person(c, Asking.issue(question), question, reason)
-    end)
-  end
-
-  # The next one speaks.
-  defp stop_turn(scope, run),
-    do: stop_and(scope, run, fn c -> Flow.skip(c, Flow.read(run.meeting_id)) end)
-
-  defp stop_and(scope, run, fun) do
+  defp stop_and_take_over(scope, run) do
     with {:ok, _} <-
            Log.write(run.space_id, fn ->
              with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
                if Run.finish(run.id, :stopped) do
-                 {result, events} = fun.(Moves.context(space, actor))
-                 {:ok, result, events}
+                 c = Moves.context(space, actor)
+                 {:ok, run, TakeOver.events(c, run, why_stopped(actor, run))}
                else
                  {:unchanged, run}
                end
@@ -246,6 +217,14 @@ defmodule Agentboard.Runs do
            end),
          do: :ok
   end
+
+  # For whoever waited for it. Only plans and questions show it.
+  defp why_stopped(actor, %{kind: :plan}), do: "#{actor.name} stopped it."
+
+  defp why_stopped(actor, %{kind: :advise} = run),
+    do: "#{actor.name} stopped #{Repo.get!(Member, run.member_id).name}."
+
+  defp why_stopped(_actor, _run), do: nil
 
   defp stop_answer(actor, run) do
     with {:ok, _} <-

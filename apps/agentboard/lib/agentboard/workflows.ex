@@ -106,16 +106,14 @@ defmodule Agentboard.Workflows do
   end
 
   defp store(space, actor, old, version, workflow, stage, issues) do
-    case Workflow.differences(old.workflow, workflow) do
-      [] ->
+    case Settings.save_workflow(space, {old, version}, workflow, actor) do
+      :unchanged ->
         {:unchanged, workflow}
 
-      changes ->
-        Settings.insert(space, version + 1, %{old | workflow: workflow}, actor)
+      {:ok, changed} ->
         c = Moves.context(space, actor, %{old | workflow: workflow}, version + 1)
         moved = for issue <- issues, do: elem(Moves.enter(c, issue, stage), 1)
-        body = %{"version" => version + 1, "changes" => changes}
-        {:ok, workflow, Enum.concat([[{actor.id, "workflow.changed", body}] | moved])}
+        {:ok, workflow, Enum.concat([[changed] | moved])}
     end
   end
 
@@ -170,17 +168,12 @@ defmodule Agentboard.Workflows do
   end
 
   defp keep_safe(space, owner, required) do
-    {settings, version} = Settings.newest(space)
+    {settings, _} = newest = Settings.newest(space)
     workflow = Workflow.keep_safe(settings.workflow, required)
 
-    case Workflow.differences(settings.workflow, workflow) do
-      [] ->
-        []
-
-      changes ->
-        Settings.insert(space, version + 1, %{settings | workflow: workflow}, owner)
-        body = %{"version" => version + 1, "changes" => changes, "required" => required}
-        [{space.id, {owner.id, "workflow.changed", body}}]
+    case Settings.save_workflow(space, newest, workflow, owner, %{"required" => required}) do
+      :unchanged -> []
+      {:ok, changed} -> [{space.id, changed}]
     end
   end
 

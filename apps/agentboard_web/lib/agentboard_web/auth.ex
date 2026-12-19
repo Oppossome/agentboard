@@ -70,8 +70,9 @@ defmodule AgentboardWeb.Auth do
     * `running` - how many agents are running
 
   Pages get `{:agentboard, message}` as well, to read again what they show, except for
-  `:unread_changed`, which changes nothing else, `:runs_changed`, which only the pages
-  about agents at work need, and `{:message, space_id, number}`, which only chats do.
+  `:unread_changed` and `:messages_changed`, which change nothing else, `:runs_changed`,
+  which only the pages about agents at work need, and `{:message, space_id, number}`, which
+  only chats do.
   """
   def on_mount(:member, _params, session, socket) do
     case Accounts.scope_for_session(session["session_token"]) do
@@ -98,6 +99,13 @@ defmodule AgentboardWeb.Auth do
     {if(message == :unread_changed, do: :halt, else: :cont), socket}
   end
 
+  defp refresh_rail({:agentboard, :messages_changed}, socket) do
+    %{current_scope: scope, rail: rail} = socket.assigns
+    inbox = %{rail.inbox | mentions: Chats.mentions(scope)}
+    rail = with_unread(%{rail | inbox: inbox}, scope)
+    {:halt, Phoenix.Component.assign(socket, :rail, rail)}
+  end
+
   defp refresh_rail({:agentboard, :runs_changed}, socket) do
     %{current_scope: scope, rail: rail} = socket.assigns
     rail = %{rail | running: Runs.running(scope)}
@@ -111,18 +119,20 @@ defmodule AgentboardWeb.Auth do
   defp refresh_rail(_message, socket), do: {:cont, socket}
 
   defp rail(scope) do
-    unread = Chats.unread(scope)
     {inbox, asked} = Inbox.read(scope)
-    in_space = Enum.group_by(unread, & &1.space_id, & &1.count)
 
-    %{
-      spaces:
-        for(s <- Spaces.mine(scope), do: %{s | unread: Enum.sum(Map.get(in_space, s.id, []))}),
-      unread: Map.new(unread, &{&1.chat_id, &1.count}),
-      running: Runs.running(scope),
-      inbox: inbox,
-      asked: asked
-    }
+    with_unread(
+      %{spaces: Spaces.mine(scope), running: Runs.running(scope), inbox: inbox, asked: asked},
+      scope
+    )
+  end
+
+  # How many messages are new, in each chat and in each space.
+  defp with_unread(rail, scope) do
+    unread = Chats.unread(scope)
+    in_space = Enum.group_by(unread, & &1.space_id, & &1.count)
+    spaces = for s <- rail.spaces, do: %{s | unread: Enum.sum(Map.get(in_space, s.id, []))}
+    Map.merge(rail, %{spaces: spaces, unread: Map.new(unread, &{&1.chat_id, &1.count})})
   end
 
   @doc """

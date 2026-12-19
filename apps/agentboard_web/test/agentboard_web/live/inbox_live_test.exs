@@ -36,9 +36,11 @@ defmodule AgentboardWeb.InboxLiveTest do
     row = "#mention-#{space.id}-#{number}"
     assert has_element?(view, row, "Ready, @dana?")
     assert has_element?(view, "#rail-inbox .num", "1")
+    assert has_element?(view, "#rail-space-#{space.id} .num", "1")
 
     :ok = Chats.seen(scope(dana), chat.id, number, [number])
     assert has_element?(view, "#inbox-empty")
+    refute has_element?(view, "#rail-space-#{space.id} .num")
 
     {:ok, _} = Chats.post(scope(lead), chat.id, Ecto.UUID.generate(), "And now, @dana?")
     view |> element(".row") |> render_click()

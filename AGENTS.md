@@ -22,7 +22,7 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Runs of the kinds `advise`, `turn` and `listen` go on beside the work of an agent. They only read the project, so never give them a way to change it
 - What an agent proposes is an `Agentboard.Issues.Plan`, and only a person approves one, with `Agentboard.Plans`. Whether an issue waits is never saved. Ask `Issues.Order`, and call `Order.go_on/2` after a change that could end the wait
 - An agent hands parts of its work to others with `Desk.hand_over/2`. `Issues.Handing` decides who can get one and where it goes when it ends, and `Runs.Share` what it may cost. Ask `Share.today/1` for what an agent used today, not `Cost.today/1`, which leaves out what it handed over
-- Nobody may wait for something that nobody does. After a change that leaves a part without anyone, whoever waits for it has to be free again
+- Nobody may wait for something that nobody does. After a change that leaves a part without anyone, whoever waits for it has to be free again. Who goes on after a run that was stopped or failed is in `Runs.TakeOver`, and a new kind of run needs a clause there
 - Clean text from an agent with `Runs.Secrets.clean/1` before it's saved. The Desk does, so go through it
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
 - What needs a person gets into `Agentboard.Inbox`, and notifications come from there by themselves. Never send one from somewhere else. A new kind of thing in the inbox needs an `item` there and words in `InboxParts.in_words/1`. If it gets there without an event, call `Notifications.Look.at_member/1`

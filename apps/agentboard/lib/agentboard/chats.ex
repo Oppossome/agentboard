@@ -452,7 +452,7 @@ defmodule Agentboard.Chats do
           set: [seen_at: DateTime.utc_now()]
         )
 
-      if moved + saw > 0, do: Log.announce_unread([actor.id])
+      if moved + saw > 0, do: Log.announce_messages([actor.id])
       :ok
     end
   end

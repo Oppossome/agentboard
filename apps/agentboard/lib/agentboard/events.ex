@@ -16,8 +16,9 @@ defmodule Agentboard.Events do
   Sends `{:agentboard, :organisation_changed}` when members or spaces may have
   changed. Read again what you show.
 
-  Also sends `{:agentboard, :unread_changed}` when the member has more or less to
-  read, see `Agentboard.Chats`.
+  Also sends `{:agentboard, :unread_changed}` when something else may need the member, see
+  `Agentboard.Inbox`, and `{:agentboard, :messages_changed}` when only messages are new to
+  them, or not any more. Then only `Agentboard.Chats` has something else to say.
   """
   def subscribe(%Scope{member: member}) do
     :ok = Phoenix.PubSub.subscribe(Agentboard.PubSub, Log.member_topic(member.id))

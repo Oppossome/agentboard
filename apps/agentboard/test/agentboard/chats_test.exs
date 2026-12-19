@@ -1,7 +1,7 @@
 defmodule Agentboard.ChatsTest do
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Chats, Events, Spaces}
+  alias Agentboard.{Chats, Events, Issues, Spaces}
   alias Agentboard.Chats.Chat
 
   setup do
@@ -143,6 +143,18 @@ defmodule Agentboard.ChatsTest do
   describe "unread messages" do
     defp unread(member), do: Map.new(Chats.unread(scope(member)), &{&1.chat_id, &1.count})
 
+    test "are all that is read again after a message", %{lead: lead, member: member, space: space} do
+      :ok = Events.subscribe(scope(member))
+      {:ok, _} = say(lead, space, "Hello")
+      assert_receive {:agentboard, :messages_changed}
+      refute_received {:agentboard, :unread_changed}
+
+      # An issue can put something else in the inbox.
+      {:ok, _} = Issues.create(scope(lead), space.id, %{title: "Shop", kind: "chore"})
+      assert_receive {:agentboard, :unread_changed}
+      refute_received {:agentboard, :messages_changed}
+    end
+
     test "are counted for each chat, until they were read", %{
       lead: lead,
       member: member,
@@ -158,7 +170,8 @@ defmodule Agentboard.ChatsTest do
       {:ok, [first | _] = messages, _} = Chats.recent(scope(member), general.id)
       :ok = Events.subscribe(scope(member))
       :ok = Chats.seen(scope(member), general.id, first.number)
-      assert_receive {:agentboard, :unread_changed}
+      assert_receive {:agentboard, :messages_changed}
+      refute_received {:agentboard, :unread_changed}
       assert unread(member) == %{general.id => 2, beta.id => 1}
 
       :ok = Chats.seen(scope(member), general.id, List.last(messages).number)

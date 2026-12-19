@@ -189,17 +189,12 @@ defmodule Agentboard.Issues.Asking do
   @doc "Adds a command to the list of the space, so nobody is asked about it again."
   def always(c, words) do
     command = Settings.command(words)
-    {old, version} = Settings.newest(c.space)
+    {old, _} = newest = Settings.newest(c.space)
 
     with {:ok, new} <- Settings.update(old, %{command_list: old.command_list ++ [command]}) do
-      case Settings.differences(old, new) do
-        [] ->
-          {:ok, []}
-
-        changes ->
-          Settings.insert(c.space, version + 1, new, c.actor)
-          body = %{"version" => version + 1, "changes" => changes}
-          {:ok, [{c.actor.id, "settings.changed", body}]}
+      case Settings.save_rules(c.space, newest, new, c.actor) do
+        :unchanged -> {:ok, []}
+        {:ok, changed} -> {:ok, [changed]}
       end
     end
   end

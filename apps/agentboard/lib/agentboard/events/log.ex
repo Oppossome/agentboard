@@ -86,9 +86,14 @@ defmodule Agentboard.Events.Log do
   @doc "The number of the newest event. Inside `write/2` nobody else can add one."
   def last_number(space_id), do: Repo.one!(from l in log(space_id), select: l.last_number)
 
-  @doc "Tells the open pages of these members that they have more or less to read."
-  def announce_unread(member_ids),
-    do: member_ids |> Enum.map(&member_topic/1) |> Relay.broadcast_all(:unread_changed)
+  @doc "Tells the open pages of these members that something else may need them now."
+  def announce_unread(member_ids), do: announce_to(member_ids, :unread_changed)
+
+  @doc "The same, where only messages are new to them, or not any more."
+  def announce_messages(member_ids), do: announce_to(member_ids, :messages_changed)
+
+  defp announce_to(member_ids, message),
+    do: member_ids |> Enum.map(&member_topic/1) |> Relay.broadcast_all(message)
 
   def member_topic(member_id), do: "member:" <> member_id
 
@@ -147,16 +152,21 @@ defmodule Agentboard.Events.Log do
     events = Enum.reject(events, &String.starts_with?(&1.kind, ["session.", "notifications."]))
 
     for {id, events} <- Enum.group_by(events, & &1.space_id), id != nil do
-      # Only chats show messages, so nothing else has to be read again for one.
-      what = if Enum.all?(events, &message?/1), do: :message, else: :event
-      broadcast(topic(id), {what, id, List.last(events).number})
+      number = List.last(events).number
+
+      # Only chats and what is unread show messages, so nothing else has to be read again.
+      if Enum.all?(events, &message?/1) do
+        broadcast(topic(id), {:message, id, number})
+        announce_messages(members(id))
+      else
+        broadcast(topic(id), {:event, id, number})
+        if Enum.any?(events, &inside?(&1.kind)), do: announce_unread(members(id))
+      end
     end
 
     # What happens to work and what someone says changes no member or space, so only
     # that space hears of it.
     {inside, others} = Enum.split_with(events, &inside?(&1.kind))
-
-    for id <- inside |> Enum.map(& &1.space_id) |> Enum.uniq(), do: announce_unread(members(id))
     if others != [], do: broadcast(topic(nil), :organisation_changed)
 
     # An issue that moves can start or end the work of an agent.

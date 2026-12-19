@@ -39,7 +39,7 @@ defmodule Agentboard.Desk do
 
   alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.{Job, Member}
-  alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Share, Step}
+  alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Share, Step, TakeOver}
   alias Agentboard.Spaces.{Settings, Space}
 
   # After so many failures in a row, someone else has to look at it.
@@ -1894,7 +1894,7 @@ defmodule Agentboard.Desk do
             true -> [{run.member_id, "run.#{state}", body}]
           end
 
-        {:ok, :ended, event ++ after_failure(c, issue, %{run | reason: reason}, state)}
+        {:ok, :ended, event ++ after_failure(c, %{run | reason: reason}, state)}
       else
         {:unchanged, :ended}
       end
@@ -1905,36 +1905,17 @@ defmodule Agentboard.Desk do
   end
 
   # The program tries again by itself, see `task_rested?/1`.
-  defp after_failure(_c, _issue, %{member_id: nil}, _state), do: []
-  defp after_failure(_c, _issue, %{kind: kind}, _) when kind in [:answer, :listen], do: []
+  defp after_failure(_c, %{member_id: nil}, _state), do: []
+  # Nobody's work waits for what it says in a chat.
+  defp after_failure(_c, %{kind: kind}, _state) when kind in [:answer, :listen], do: []
 
-  defp after_failure(c, issue, run, :failed) do
-    cond do
-      length(failures(run)) < @most_failures ->
-        []
-
-      run.kind == :plan ->
-        with %Plan{} = plan <- Planning.pending(issue),
-             do: elem(Planning.failed(c, plan, run.reason), 1),
-             else: (_ -> [])
-
-      run.kind == :review ->
-        elem(Moves.ask_person(c, issue, run.reason), 1)
-
-      run.kind == :advise ->
-        question = Repo.get!(Question, run.question_id)
-        elem(Asking.to_person(c, issue, question, run.reason), 1)
-
-      run.kind == :turn ->
-        elem(Flow.skip(c, Flow.read(run.meeting_id)), 1)
-
-      true ->
-        {_, events} = Moves.release(c, issue)
-        [Moves.event(c, issue, "issue.released") | events]
-    end
+  defp after_failure(c, run, :failed) do
+    if length(failures(run)) < @most_failures,
+      do: [],
+      else: TakeOver.events(c, run, run.reason)
   end
 
-  defp after_failure(_c, _issue, _run, _state), do: []
+  defp after_failure(_c, _run, _state), do: []
 
   defp run(scope), do: Repo.get!(Run, scope.run_id)
 
