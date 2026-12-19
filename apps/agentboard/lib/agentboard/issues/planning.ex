@@ -19,20 +19,14 @@ defmodule Agentboard.Issues.Planning do
     {c.actor.id, kind, Map.put(body, "chat", chat), [plan.id]}
   end
 
-  def event(c, plan, kind, body), do: Moves.event(c, issue(plan), kind, body)
-
-  defp issue(%{issue_id: nil}), do: nil
-  defp issue(plan), do: Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^plan.issue_id)
+  def event(c, plan, kind, body), do: Moves.event(c, Asking.issue(plan), kind, body)
 
   @doc "The plan for an issue that isn't decided yet, or `nil`."
   def pending(issue), do: Repo.one(from p in Plan.pending(), where: p.issue_id == ^issue.id)
 
   @doc "The agents that can plan in a space, those with that job first."
   def agents(space) do
-    Repo.all(
-      from m in Policy.members_who(space, :work),
-        where: m.kind == :agent and not is_nil(m.model)
-    )
+    Repo.all(Policy.agents_who(space, :work))
     |> Enum.sort_by(&(&1.job != "Planner"))
   end
 
@@ -52,7 +46,7 @@ defmodule Agentboard.Issues.Planning do
 
   @doc "An agent was asked for a plan, and this is it."
   def made(c, plan, why, parts) do
-    {:ok, plan} = change_open(c, plan, %{state: :open, why: why, parts: parts, reason: nil})
+    {:ok, plan} = change_open(plan, %{state: :open, why: why, parts: parts, reason: nil})
     {plan, proposed(c, plan)}
   end
 
@@ -112,8 +106,8 @@ defmodule Agentboard.Issues.Planning do
 
   @doc "Makes the issues. Whoever had the issue doesn't have it any more."
   def approved(c, plan) do
-    {:ok, plan} = change_open(c, plan, %{state: :approved, answered_by_id: c.actor.id})
-    parent = issue(plan)
+    {:ok, plan} = change_open(plan, %{state: :approved, answered_by_id: c.actor.id})
+    parent = Asking.issue(plan)
     event = event(c, plan, "plan.approved", %{"count" => length(plan.parts)})
 
     {parent, released} =
@@ -128,7 +122,7 @@ defmodule Agentboard.Issues.Planning do
   @doc "Nobody wants it. An agent that has the issue goes on with that, and knows why."
   def declined(c, plan, reason) do
     {:ok, plan} =
-      change_open(c, plan, %{state: :declined, reason: reason, answered_by_id: c.actor.id})
+      change_open(plan, %{state: :declined, reason: reason, answered_by_id: c.actor.id})
 
     go_on(plan)
     body = if reason, do: %{"reason" => reason}, else: %{}
@@ -137,20 +131,20 @@ defmodule Agentboard.Issues.Planning do
 
   @doc "It has to be different. The agent makes a new one."
   def again(c, plan, text) do
-    {:ok, plan} = change_open(c, plan, %{state: :asked, reason: text})
+    {:ok, plan} = change_open(plan, %{state: :asked, reason: text})
     {plan, [event(c, plan, "plan.sent_back", %{"reason" => text})]}
   end
 
   @doc "The agent couldn't make one, or someone stopped it. Whoever asked for it hears of that."
   def failed(c, plan, reason) do
-    {:ok, plan} = change_open(c, plan, %{state: :withdrawn, reason: reason})
-    issue = issue(plan)
+    {:ok, plan} = change_open(plan, %{state: :withdrawn, reason: reason})
+    issue = Asking.issue(plan)
     Moves.notify(plan.to_id, issue, "plan_failed", %{"reason" => reason})
     go_on(plan)
     {plan, [event(c, plan, "plan.failed", %{"reason" => reason})]}
   end
 
-  def change_open(_c, plan, changes) do
+  def change_open(plan, changes) do
     plan |> change(Map.put(changes, :version, plan.version + 1)) |> Repo.update()
   end
 

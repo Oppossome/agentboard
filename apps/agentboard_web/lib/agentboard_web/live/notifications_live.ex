@@ -46,7 +46,7 @@ defmodule AgentboardWeb.NotificationsLive do
         {:noreply, put_flash(socket, :info, gettext("Turned on in this browser"))}
 
       {:error, _} ->
-        {:noreply, failed(socket)}
+        {:noreply, refused(socket)}
     end
   end
 
@@ -68,7 +68,7 @@ defmodule AgentboardWeb.NotificationsLive do
         {:noreply, put_flash(socket, :info, gettext("Turned off in this browser"))}
 
       {:error, _} ->
-        {:noreply, failed(socket)}
+        {:noreply, refused(socket)}
     end
   end
 
@@ -94,12 +94,9 @@ defmodule AgentboardWeb.NotificationsLive do
         {:noreply, socket |> assign(:saved, saved) |> put_flash(:info, gettext("Saved"))}
 
       {:error, _} ->
-        {:noreply, socket |> failed() |> put_back()}
+        {:noreply, refused(socket)}
     end
   end
-
-  defp failed(socket),
-    do: put_flash(socket, :error, gettext("That didn't work. Try again."))
 
   defp read(socket) do
     {:ok, saved} = Notifications.get(socket.assigns.current_scope)

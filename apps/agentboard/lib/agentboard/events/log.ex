@@ -88,7 +88,7 @@ defmodule Agentboard.Events.Log do
 
   @doc "Tells the open pages of these members that they have more or less to read."
   def announce_unread(member_ids),
-    do: Enum.each(member_ids, &broadcast(member_topic(&1), :unread_changed))
+    do: member_ids |> Enum.map(&member_topic/1) |> Relay.broadcast_all(:unread_changed)
 
   def member_topic(member_id), do: "member:" <> member_id
 
@@ -145,8 +145,12 @@ defmodule Agentboard.Events.Log do
   defp announce(events) do
     # Nothing that others can see changes when someone logs in or out, or wants to be told.
     events = Enum.reject(events, &String.starts_with?(&1.kind, ["session.", "notifications."]))
-    newest = for %{space_id: id} = e <- events, id != nil, into: %{}, do: {id, e.number}
-    for {id, number} <- newest, do: broadcast(topic(id), {:event, id, number})
+
+    for {id, events} <- Enum.group_by(events, & &1.space_id), id != nil do
+      # Only chats show messages, so nothing else has to be read again for one.
+      what = if Enum.all?(events, &message?/1), do: :message, else: :event
+      broadcast(topic(id), {what, id, List.last(events).number})
+    end
 
     # What happens to work and what someone says changes no member or space, so only
     # that space hears of it.
@@ -156,9 +160,11 @@ defmodule Agentboard.Events.Log do
     if others != [], do: broadcast(topic(nil), :organisation_changed)
 
     # An issue that moves can start or end the work of an agent.
-    if Enum.any?(inside, &(not String.starts_with?(&1.kind, "message."))),
+    if not Enum.all?(inside, &message?/1),
       do: broadcast(runs_topic(), :runs_changed)
   end
+
+  defp message?(event), do: String.starts_with?(event.kind, "message.")
 
   defp inside?(kind),
     do:

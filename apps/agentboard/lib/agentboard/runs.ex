@@ -11,7 +11,7 @@ defmodule Agentboard.Runs do
   alias Agentboard.Events.Log
   alias Agentboard.Members.Member
   alias Agentboard.{Issues, Policy, Repo, Scope}
-  alias Agentboard.Issues.{Asking, Moves, Plan, Planning, Question}
+  alias Agentboard.Issues.{Asking, Moves, Planning, Question}
   alias Agentboard.Meetings.Flow
   alias Agentboard.Runs.{Cost, Run, Runner, Share, Step}
 
@@ -27,7 +27,7 @@ defmodule Agentboard.Runs do
 
   @doc "How many agents that a member knows are running."
   def running(scope) do
-    with_actor(scope, 0, fn actor ->
+    Policy.with_actor(scope, 0, fn actor ->
       Repo.one(
         from r in Run.going_on(),
           join: m in subquery(Policy.known_members(actor)),
@@ -49,13 +49,13 @@ defmodule Agentboard.Runs do
     * `handed` - what it handed over today there, which comes out of the same money
   """
   def agents(scope) do
-    with_actor(scope, [], fn actor ->
+    Policy.with_actor(scope, fn actor ->
       members =
         Repo.all(from m in Policy.known_members(actor), where: m.kind == :agent, order_by: m.name)
 
       running = MapSet.new(Repo.all(from r in Run.going_on(), select: r.member_id))
 
-      runs = Map.new(newest_runs(actor), &{&1.member_id, &1})
+      runs = Map.new(newest_runs(actor, members), &{&1.member_id, &1})
       steps = newest_steps(Map.values(runs))
       spent = spent(actor)
 
@@ -87,42 +87,64 @@ defmodule Agentboard.Runs do
       where: not is_nil(r.member_id)
   end
 
-  # A running one first, because an agent can answer someone while it works.
-  defp newest_runs(actor) do
-    from(r in visible(actor),
-      distinct: r.member_id,
-      order_by: [r.member_id, desc: r.state == :running, desc: r.inserted_at]
-    )
-    |> Repo.all()
+  # A running one first, because an agent can answer someone while it works. The newest of
+  # each is looked up by itself, because there are ever more of them.
+  defp newest_runs(actor, members) do
+    ids = Enum.map(members, & &1.id)
+
+    newest =
+      from r in visible(actor),
+        where: r.member_id == parent_as(:agent).id,
+        order_by: [desc: r.inserted_at],
+        limit: 1
+
+    newest =
+      from m in Member,
+        as: :agent,
+        where: m.id in ^ids,
+        inner_lateral_join: r in subquery(newest),
+        on: true,
+        select: r
+
+    running =
+      from r in visible(actor),
+        where: r.state == :running and r.member_id in ^ids,
+        distinct: r.member_id,
+        order_by: [r.member_id, desc: r.inserted_at]
+
+    (Repo.all(newest) ++ Repo.all(running))
+    |> Map.new(&{&1.member_id, &1})
+    |> Map.values()
     |> preload()
   end
 
   defp preload(runs) do
     runs = Repo.preload(runs, [:space, :chat, :meeting, question: [:chat, :member]])
-    ids = for %{issue_id: id} when id != nil <- runs, do: id
-
-    issues =
-      Map.new(Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids), &{&1.id, &1})
-
+    issues = Moves.by_id(Enum.map(runs, & &1.issue_id))
     for r <- runs, do: %{r | issue: issues[r.issue_id]}
   end
 
   defp newest_steps(runs) do
-    ids = Enum.map(runs, & &1.id)
+    newest =
+      from s in Step, where: s.run_id == parent_as(:run).id, order_by: [desc: s.id], limit: 1
 
-    from(s in Step, where: s.run_id in ^ids, distinct: s.run_id, order_by: [s.run_id, desc: s.id])
+    from(r in Run,
+      as: :run,
+      where: r.id in ^Enum.map(runs, & &1.id),
+      inner_lateral_join: s in subquery(newest),
+      on: true,
+      select: {r.id, s}
+    )
     |> Repo.all()
-    |> Map.new(&{&1.run_id, &1})
+    |> Map.new()
   end
 
   defp spent(actor) do
-    midnight = DateTime.new!(Date.utc_today(), ~T[00:00:00.000000])
-
     Repo.all(
       from c in Cost,
         join: s in subquery(Policy.readable_spaces(actor)),
         on: s.id == c.space_id,
-        where: c.at >= ^midnight,
+        where: c.at >= ^Cost.midnight(),
         group_by: c.member_id,
         select: {c.member_id, type(sum(coalesce(c.cost, c.highest)), :integer)}
     )
@@ -139,7 +161,7 @@ defmodule Agentboard.Runs do
     * `:only` - `:thinking`, or `:actions` for everything else
   """
   def log(scope, member_id, opts \\ []) do
-    with_actor(scope, [], fn actor ->
+    Policy.with_actor(scope, fn actor ->
       case Ecto.UUID.cast(member_id) do
         {:ok, id} ->
           from(s in Step,
@@ -170,10 +192,7 @@ defmodule Agentboard.Runs do
   Needs `:take_back` in that space.
   """
   def stop(scope, run_id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(run_id),
-         %Run{} = run <- Repo.get(Run, id),
-         {:ok, actor, _} <- Policy.space(scope, :take_back, run.space_id) do
+    with {:ok, actor, _, run} <- Policy.record(scope, :take_back, Run, run_id) do
       cond do
         run.state != :running -> {:error, :ended}
         # Tests and merges belong to nobody, and end by themselves.
@@ -185,45 +204,19 @@ defmodule Agentboard.Runs do
         run.issue_id -> with {:ok, _} <- Issues.release(scope, run.issue_id), do: :ok
         true -> stop_answer(actor, run)
       end
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
     end
   end
 
-  defp stop_review(scope, run) do
-    with {:ok, _} <-
-           Log.write(run.space_id, fn ->
-             with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
-               issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^run.issue_id)
-
-               if Run.finish(run.id, :stopped) do
-                 {issue, events} = Moves.ask_person(Moves.context(space, actor), issue, nil)
-                 {:ok, issue, events}
-               else
-                 {:unchanged, issue}
-               end
-             end
-           end),
-         do: :ok
-  end
+  defp stop_review(scope, run),
+    do: stop_and(scope, run, fn c -> Moves.ask_person(c, Asking.issue(run), nil) end)
 
   defp stop_plan(scope, run) do
-    with {:ok, _} <-
-           Log.write(run.space_id, fn ->
-             with {:ok, actor, space} <- Policy.space(scope, :take_back, run.space_id) do
-               plan = Repo.one(from p in Plan.pending(), where: p.issue_id == ^run.issue_id)
-
-               if Run.finish(run.id, :stopped) and plan != nil do
-                 reason = "#{actor.name} stopped it."
-                 {plan, events} = Planning.failed(Moves.context(space, actor), plan, reason)
-                 {:ok, plan, events}
-               else
-                 {:unchanged, plan}
-               end
-             end
-           end),
-         do: :ok
+    stop_and(scope, run, fn c ->
+      case Planning.pending(%{id: run.issue_id}) do
+        nil -> {nil, []}
+        plan -> Planning.failed(c, plan, "#{c.actor.name} stopped it.")
+      end
+    end)
   end
 
   # A person answers instead.
@@ -287,11 +280,4 @@ defmodule Agentboard.Runs do
 
   @doc "Whether a runner is there to make agents work."
   def runner?(), do: Runner.alive() != []
-
-  defp with_actor(scope, nothing, fun) do
-    case Policy.actor(scope) do
-      {:ok, actor} -> fun.(actor)
-      {:error, _} -> nothing
-    end
-  end
 end

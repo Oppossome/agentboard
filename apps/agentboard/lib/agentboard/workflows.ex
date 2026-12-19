@@ -7,7 +7,7 @@ defmodule Agentboard.Workflows do
   """
   import Ecto.Query
   alias Agentboard.Events.Log
-  alias Agentboard.Issues.{Issue, Moves}
+  alias Agentboard.Issues.Moves
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Spaces.{Settings, Space}
 
@@ -16,19 +16,11 @@ defmodule Agentboard.Workflows do
     with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
       {settings, version} = Settings.newest(space)
 
-      counts =
-        Repo.all(
-          from i in Issue,
-            where: i.space_id == ^space.id,
-            group_by: i.stage,
-            select: {i.stage, count()}
-        )
-
       {:ok,
        %{
          workflow: settings.workflow,
          version: version,
-         counts: Map.new(counts),
+         counts: Moves.counts(space),
          required: required()
        }}
     end

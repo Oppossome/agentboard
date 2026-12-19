@@ -7,7 +7,7 @@ defmodule AgentboardWeb.RunningLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.RunParts
-  alias Agentboard.{Handovers, Runs, Spaces}
+  alias Agentboard.{Handovers, Runs}
 
   @filters %{"thinking" => :thinking, "actions" => :actions}
   @again 10_000
@@ -55,13 +55,6 @@ defmodule AgentboardWeb.RunningLive do
     )
   end
 
-  defp may_stop?(scope, run) do
-    case Spaces.get(scope, run.space_id) do
-      {:ok, space} -> :take_back in space.may
-      _ -> false
-    end
-  end
-
   defp load_log(%{assigns: %{open: nil}} = socket),
     do: socket |> assign(last: 0, empty?: true) |> stream(:steps, [], reset: true)
 
@@ -102,7 +95,7 @@ defmodule AgentboardWeb.RunningLive do
         {:noreply, socket |> put_flash(:info, gettext("It had ended already")) |> load()}
 
       {:error, _} ->
-        {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 

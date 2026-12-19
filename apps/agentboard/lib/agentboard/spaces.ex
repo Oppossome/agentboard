@@ -6,13 +6,13 @@ defmodule Agentboard.Spaces do
   alias Agentboard.Events.Log
   alias Agentboard.Issues.Moves
   alias Agentboard.Members.Member
-  alias Agentboard.Spaces.{Role, Settings, Space}
+  alias Agentboard.Spaces.{Membership, Role, Settings, Space}
 
   @doc "Every space the member may know about, also those they aren't in."
-  def list(scope), do: with_actor(scope, &Repo.all(describe(Policy.known_spaces(&1), &1)))
+  def list(scope), do: Policy.with_actor(scope, &Repo.all(describe(Policy.known_spaces(&1), &1)))
 
   @doc "The spaces the member is in."
-  def mine(scope), do: with_actor(scope, &Repo.all(describe(Policy.own_spaces(&1), &1)))
+  def mine(scope), do: Policy.with_actor(scope, &Repo.all(describe(Policy.own_spaces(&1), &1)))
 
   @doc "A space whose content the member can read, with what they may do there."
   def get(scope, space_id) do
@@ -46,7 +46,7 @@ defmodule Agentboard.Spaces do
 
   @doc "Who asks to join a space where the member may let them in, oldest first."
   def requests(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       Repo.all(
         from r in "join_requests",
           join: s in subquery(Policy.spaces_where(actor, :manage_members)),
@@ -57,13 +57,6 @@ defmodule Agentboard.Spaces do
           select: %{space_id: s.id, space: s.name, member: m}
       )
     end)
-  end
-
-  defp with_actor(scope, fun) do
-    case Policy.actor(scope) do
-      {:ok, actor} -> fun.(actor)
-      {:error, _} -> []
-    end
   end
 
   defp describe(query, actor) do
@@ -104,7 +97,7 @@ defmodule Agentboard.Spaces do
           workflow = Workflow.keep_safe(workflow, Workflows.required())
           Log.create(id)
           Role.insert_first(id)
-          insert_member(space, actor)
+          Membership.add(space, actor)
           Settings.insert(space, 1, %{settings | workflow: workflow}, actor)
           Repo.insert!(Chat.general(space))
           {:ok, space, {actor.id, "space.created", %{"name" => space.name}}}
@@ -127,7 +120,7 @@ defmodule Agentboard.Spaces do
   @doc "Joins an open space."
   def join(scope, space_id) do
     change(scope, :join, space_id, fn actor, space ->
-      case insert_member(space, actor) do
+      case Membership.add(space, actor) do
         1 -> {:ok, space, [{actor.id, "member.joined", %{}} | Moves.settle(space, actor)]}
         0 -> {:unchanged, space}
       end
@@ -158,7 +151,7 @@ defmodule Agentboard.Spaces do
     change(scope, :manage_members, space_id, fn actor, space ->
       with {:ok, member} <- member(member_id),
            {1, _} <- delete_request(space, member) do
-        insert_member(space, member)
+        Membership.add(space, member)
         let_in = {actor.id, "member.let_in", %{"member" => member.name}}
         {:ok, member, [let_in | Moves.settle(space, actor)]}
       else
@@ -173,7 +166,7 @@ defmodule Agentboard.Spaces do
       with {:ok, member} <- member(member_id) do
         delete_request(space, member)
 
-        case insert_member(space, member) do
+        case Membership.add(space, member) do
           1 ->
             brought_in = {actor.id, "member.brought_in", %{"member" => member.name}}
             {:ok, member, [brought_in | Moves.settle(space, actor)]}
@@ -195,7 +188,7 @@ defmodule Agentboard.Spaces do
       with {:ok, member} <- member(member_id),
            false <- member.id in [actor.id, space.lead_id],
            true <- Policy.covers?(actor, space, member) || :too_much,
-           {1, _} <- Repo.delete_all(row("space_members", space, member)) do
+           {1, _} <- Repo.delete_all(Membership.row("space_members", space, member)) do
         removed = {actor.id, "member.removed", %{"member" => member.name}}
         {:ok, member, [removed | Moves.hand_off(space, member, actor)]}
       else
@@ -211,7 +204,7 @@ defmodule Agentboard.Spaces do
       if actor.id == space.lead_id do
         {:error, :forbidden}
       else
-        {1, _} = Repo.delete_all(row("space_members", space, actor))
+        {1, _} = Repo.delete_all(Membership.row("space_members", space, actor))
         {:ok, space, [{actor.id, "member.left", %{}} | Moves.hand_off(space, actor, actor)]}
       end
     end)
@@ -374,7 +367,7 @@ defmodule Agentboard.Spaces do
   end
 
   defp set_role(space, actor, member, old, new) do
-    Repo.update_all(row("space_members", space, member), set: [role: new.key])
+    Repo.update_all(Membership.row("space_members", space, member), set: [role: new.key])
     body = %{"member" => member.name, "old" => old.name, "new" => new.name}
     {:ok, member, [{actor.id, "role.changed", body} | Moves.settle(space, actor)]}
   end
@@ -386,13 +379,11 @@ defmodule Agentboard.Spaces do
   def hand_over(scope, space_id, member_id) do
     change(scope, :hand_over, space_id, fn actor, space ->
       with {:ok, %{kind: :person} = member} <- member(member_id),
-           true <- Repo.exists?(row("space_members", space, member)) do
+           true <- Repo.exists?(Membership.row("space_members", space, member)) do
         if member.id == actor.id do
           {:unchanged, member}
         else
-          space = space |> Ecto.Changeset.change(lead_id: member.id) |> Repo.update!()
-          # They don't get an older role back when they hand it over again.
-          Repo.update_all(row("space_members", space, member), set: [role: "member"])
+          space = Membership.make_lead(space, member)
           body = %{"old" => actor.name, "new" => member.name}
           {:ok, member, [{actor.id, "lead.changed", body} | Moves.settle(space, actor)]}
         end
@@ -456,25 +447,6 @@ defmodule Agentboard.Spaces do
     end
   end
 
-  defp insert_member(space, member) do
-    row = %{
-      space_id: Ecto.UUID.dump!(space.id),
-      member_id: Ecto.UUID.dump!(member.id),
-      role: Role.first(member),
-      from_number: Log.last_number(space.id),
-      inserted_at: DateTime.utc_now()
-    }
-
-    {count, _} = Repo.insert_all("space_members", [row], on_conflict: :nothing)
-    count
-  end
-
-  defp delete_request(space, member), do: Repo.delete_all(row("join_requests", space, member))
-
-  defp row(table, space, member) do
-    from r in table,
-      where:
-        r.space_id == type(^space.id, :binary_id) and
-          r.member_id == type(^member.id, :binary_id)
-  end
+  defp delete_request(space, member),
+    do: Repo.delete_all(Membership.row("join_requests", space, member))
 end

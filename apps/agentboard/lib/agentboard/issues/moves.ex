@@ -38,6 +38,9 @@ defmodule Agentboard.Issues.Moves do
   # How often work may fail to fit into the project before a person is asked.
   @most_merges 3
 
+  # Who did what nobody in particular did.
+  @nobody %{id: nil, kind: nil}
+
   def claim_days, do: @claim_days
 
   @doc "What moving needs to know. Only valid inside one transaction."
@@ -50,13 +53,16 @@ defmodule Agentboard.Issues.Moves do
     %{
       space: space,
       # Nobody did it, when it was the program itself.
-      actor: actor || %{id: nil},
+      actor: actor || @nobody,
       settings: settings,
       flow: settings.workflow,
       version: version,
       required: Workflows.required()
     }
   end
+
+  @doc "The same, for what nobody in particular did. Then the history names nobody."
+  def nobody(c), do: %{c | actor: @nobody}
 
   @doc "Issues with their name, such as AB-12."
   def query do
@@ -65,6 +71,29 @@ defmodule Agentboard.Issues.Moves do
       join: s in assoc(i, :space),
       as: :space,
       select_merge: %{ref: fragment("? || '-' || ?::text", s.prefix, i.number)}
+  end
+
+  @doc "One issue as it is now, with its name."
+  def get!(id), do: Repo.get!(query(), id)
+
+  @doc "The issues with these ids, by id. `nil` can be among the ids."
+  def by_id(ids) do
+    case Enum.uniq(for id <- ids, id != nil, do: id) do
+      [] -> %{}
+      ids -> Map.new(Repo.all(from [issue: i] in query(), where: i.id in ^ids), &{&1.id, &1})
+    end
+  end
+
+  @doc "How many issues are in each stage of a space, finished ones too."
+  def counts(space) do
+    Map.new(
+      Repo.all(
+        from i in Issue,
+          where: i.space_id == ^space.id,
+          group_by: i.stage,
+          select: {i.stage, count()}
+      )
+    )
   end
 
   @doc "The stage an issue is in, as it was when the issue came in."
@@ -84,15 +113,18 @@ defmodule Agentboard.Issues.Moves do
 
   @doc "What was handed in as this version, if that was files."
   def handed_in(issue) do
-    Repo.one(
-      from c in Change,
-        where: c.issue_id == ^issue.id and c.version == ^issue.version,
-        order_by: [desc: c.inserted_at],
-        limit: 1
-    )
+    Repo.one(newest_change(issue))
   end
 
-  defp commit(issue), do: with(%{commit: commit} <- handed_in(issue), do: commit)
+  defp newest_change(issue) do
+    from c in Change,
+      where: c.issue_id == ^issue.id and c.version == ^issue.version,
+      order_by: [desc: c.inserted_at],
+      limit: 1
+  end
+
+  # Without its files, which can be large.
+  defp commit(issue), do: Repo.one(from c in newest_change(issue), select: c.commit)
 
   @doc """
   What kind of work it is, for the workflow: the one that someone chose, and `"touch"` if
@@ -322,10 +354,7 @@ defmodule Agentboard.Issues.Moves do
   end
 
   defp able_agents(space, job) do
-    from(m in Policy.members_who(space, :review),
-      where: m.kind == :agent and m.job == ^job and not is_nil(m.model)
-    )
-    |> exclude(:order_by)
+    from(m in Policy.agents_who(space, :review), where: m.job == ^job) |> exclude(:order_by)
   end
 
   # A person, where the stage asks for one or no agent can do it.
@@ -365,7 +394,7 @@ defmodule Agentboard.Issues.Moves do
     asked =
       for %{id: id} <- waiting,
           # Read again, because it may be Ready now.
-          issue = Repo.one!(from [issue: i] in query(), where: i.id == ^id),
+          issue = get!(id),
           event <- settle_check(c, issue),
           do: event
 
@@ -401,8 +430,8 @@ defmodule Agentboard.Issues.Moves do
         do: {space.id, event}
   end
 
-  @doc "Asks someone else, because whoever was asked is gone or there are no tests any more."
-  def ask_again(c, issue) do
+  # Whoever was asked is gone, or there are no tests any more.
+  defp ask_again(c, issue) do
     {reviewer, body} = ask(c, issue, stage(issue))
     waiting = if issue.waiting == :tests, do: :review, else: issue.waiting
     give_review(c, issue, reviewer, body, waiting)
@@ -463,7 +492,7 @@ defmodule Agentboard.Issues.Moves do
   def checked(c, issue, problems, summary \\ nil) do
     stage = stage(issue)
     passed? = problems == []
-    keep(c, issue, stage, member_id: c.actor.id, problems: problems, summary: summary)
+    keep(issue, stage, member_id: c.actor.id, problems: problems, summary: summary)
 
     event =
       event(c, issue, if(passed?, do: "issue.passed", else: "issue.failed"), %{
@@ -480,7 +509,7 @@ defmodule Agentboard.Issues.Moves do
   def tested(c, issue, problems) do
     stage = stage(issue)
     passed? = problems == []
-    keep(c, issue, stage, how: :tests, problems: problems)
+    keep(issue, stage, how: :tests, problems: problems)
 
     body = %{"stage" => stage.name, "version" => issue.version, "passed" => passed?}
     event = event(c, issue, "issue.tested", body)
@@ -506,7 +535,7 @@ defmodule Agentboard.Issues.Moves do
   defp and_escalate({issue, events}, c, stage, on),
     do: {issue, events ++ escalate(c, issue, stage, on)}
 
-  defp keep(_c, issue, stage, fields) do
+  defp keep(issue, stage, fields) do
     result = %Result{
       issue_id: issue.id,
       claim_id: Repo.one!(open_claim(issue)).id,
@@ -533,7 +562,7 @@ defmodule Agentboard.Issues.Moves do
   """
   def not_merged(c, issue, problems) do
     stage = stage(issue)
-    keep(c, issue, stage, how: :merge, problems: problems)
+    keep(issue, stage, how: :merge, problems: problems)
     body = %{"stage" => stage.name, "version" => issue.version, "problems" => problems}
 
     {issue, events} =
@@ -551,7 +580,7 @@ defmodule Agentboard.Issues.Moves do
   def skip(c, issue, reason) do
     stage = stage(issue)
 
-    keep(c, issue, stage, member_id: c.actor.id, passed: false, skipped: true, reason: reason)
+    keep(issue, stage, member_id: c.actor.id, passed: false, skipped: true, reason: reason)
 
     body = %{
       "stage" => stage.name,
@@ -570,10 +599,9 @@ defmodule Agentboard.Issues.Moves do
   requires one for. To skip that takes a permission from the owner.
   """
   def last_chance?(c, issue) do
-    kind = to_string(issue.kind)
     {next, _} = onward(c, issue, stage(issue), :pass)
 
-    kind in c.required and not seen_by_person?(issue) and
+    needs_person?(c, issue) and
       Workflow.unseen_to_end?(c.flow, next, kinds(c, issue))
   end
 
@@ -597,14 +625,14 @@ defmodule Agentboard.Issues.Moves do
 
     # The workflow has no way around a person. But an issue can be labelled when it's
     # already past that check, or the owner can decide it then.
-    if next.type == :done and to_string(issue.kind) in c.required and not seen_by_person?(issue),
+    if next.type == :done and needs_person?(c, issue),
       do: enter(c, issue, Workflow.person_check(c.flow, to_string(issue.kind))),
       else: finish(c, issue, next, automation)
   end
 
   # What was handed in goes into the project before it's done.
   defp finish(c, issue, %{type: :done} = next, automation) do
-    case handed_in(issue) do
+    case Repo.one(from c in newest_change(issue), select: %{merged: c.merged}) do
       %{merged: nil} ->
         Run.stop_checks(issue)
         stop_time(issue)
@@ -623,10 +651,8 @@ defmodule Agentboard.Issues.Moves do
   does, if nobody has.
   """
   def hold(c, %{waiting: :merge} = issue) do
-    kind = to_string(issue.kind)
-
-    if kind in c.required and not seen_by_person?(issue),
-      do: enter(c, issue, Workflow.person_check(c.flow, kind)),
+    if needs_person?(c, issue),
+      do: enter(c, issue, Workflow.person_check(c.flow, to_string(issue.kind))),
       else: {issue, []}
   end
 
@@ -634,6 +660,10 @@ defmodule Agentboard.Issues.Moves do
 
   defp onward(c, issue, stage, result),
     do: Workflow.onward(c.flow, Workflow.stage(c.flow, stage.id), kinds(c, issue), result)
+
+  # The owner requires a person for this kind of work, and none has passed this version.
+  defp needs_person?(c, issue),
+    do: to_string(issue.kind) in c.required and not seen_by_person?(issue)
 
   defp seen_by_person?(issue) do
     Repo.exists?(
@@ -704,8 +734,7 @@ defmodule Agentboard.Issues.Moves do
   work on the issue waits for what comes of it. It never counts as a check. Returns events.
   """
   def escalate(c, issue, stage, on) do
-    # Nobody in particular did this.
-    c = %{c | actor: %{id: nil}}
+    c = nobody(c)
 
     with false <- Order.held?(issue),
          {automation, key, claim, holder, others} <- escalation(c, issue, stage, on) do

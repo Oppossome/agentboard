@@ -91,8 +91,7 @@ defmodule AgentboardWeb.ChatFormLive do
      |> push_navigate(to: chat_path(socket.assigns.space, chat))}
   end
 
-  defp failed(socket),
-    do: {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+  defp failed(socket), do: {:noreply, socket |> refused() |> load()}
 
   @impl true
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}

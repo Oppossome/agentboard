@@ -192,11 +192,11 @@ defmodule AgentboardRunner.Project do
     end
   end
 
-  defp by(name) do
+  defp by(name, committer \\ nil) do
     [
       {"GIT_AUTHOR_NAME", name},
       {"GIT_AUTHOR_EMAIL", @email},
-      {"GIT_COMMITTER_NAME", name},
+      {"GIT_COMMITTER_NAME", committer || name},
       {"GIT_COMMITTER_EMAIL", @email}
     ]
   end
@@ -220,14 +220,14 @@ defmodule AgentboardRunner.Project do
          {_, 0} <- git(project, ["update-ref", "refs/heads/" <> branch, commit]),
          {_, 0} <- git(project, ["update-ref", "-d", arrived]) do
       base = base(project, commit)
+      changed = changed(project, base, commit)
 
       {:ok,
        %{
          commit: commit,
          branch: branch,
-         files: files(project, base, commit),
-         paths:
-           project |> changed(base, commit) |> Enum.map(&elem(&1, 2)) |> Enum.take(@most_paths)
+         files: files(project, base, commit, changed),
+         paths: changed |> Enum.take(@most_paths) |> Enum.map(&elem(&1, 2))
        }}
     else
       _ -> {:error, "Git didn't accept the commit."}
@@ -253,8 +253,8 @@ defmodule AgentboardRunner.Project do
   end
 
   # How two commits differ, with the first #{@most_files} files.
-  defp files(project, from, to) do
-    for {added, removed, path} <- project |> changed(from, to) |> Enum.take(@most_files) do
+  defp files(project, from, to, changed) do
+    for {added, removed, path} <- Enum.take(changed, @most_files) do
       {patch, 0} = git(project, @diff ++ [from, to, "--", path])
 
       %{
@@ -427,14 +427,8 @@ defmodule AgentboardRunner.Project do
       "#{task.issue.ref}: #{title}" | if(helped == [], do: [], else: ["-m", Enum.join(helped)])
     ]
 
-    who = [
-      {"GIT_AUTHOR_NAME", task.by},
-      {"GIT_AUTHOR_EMAIL", @email},
-      {"GIT_COMMITTER_NAME", "agentboard"},
-      {"GIT_COMMITTER_EMAIL", @email}
-    ]
-
-    with {new, 0} <- git(project, ["commit-tree", tree, "-p", old | message], who),
+    with {new, 0} <-
+           git(project, ["commit-tree", tree, "-p", old | message], by(task.by, "agentboard")),
          new = String.trim(new),
          {_, 0} <- git(project, ["update-ref", "refs/agentboard/commits/" <> new, new]),
          do: {:ok, new}

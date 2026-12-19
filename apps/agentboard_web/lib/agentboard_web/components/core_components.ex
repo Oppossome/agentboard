@@ -263,4 +263,7 @@ defmodule AgentboardWeb.CoreComponents do
       Gettext.dgettext(AgentboardWeb.Gettext, "errors", msg, opts)
     end
   end
+
+  @doc "What is wrong with one field, in words."
+  def errors_on(errors, field), do: for({^field, error} <- errors, do: translate_error(error))
 end

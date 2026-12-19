@@ -19,8 +19,8 @@ defmodule AgentboardWeb.RoleParts do
     end
   end
 
-  @doc "Whether someone who reaches this far can change a role."
-  def changes?(reach, role),
+  # Whether someone who reaches this far can change a role.
+  defp changes?(reach, role),
     do: :manage_roles in reach and role.key != "lead" and role.permissions -- reach == []
 
   @doc "The roles that they can give a member."

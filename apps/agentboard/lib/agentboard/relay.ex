@@ -14,13 +14,19 @@ defmodule Agentboard.Relay do
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   @doc "Sends `{:agentboard, message}` to everyone who listens to a topic, wherever they run."
-  def broadcast(topic, message) do
-    local(topic, message)
+  def broadcast(topic, message), do: broadcast_all([topic], message)
 
-    if on?() do
-      payload = {me(), topic, message} |> :erlang.term_to_binary() |> Base.encode64()
+  @doc "The same for several topics, in one request to the database."
+  def broadcast_all(topics, message) do
+    Enum.each(topics, &local(&1, message))
+
+    if topics != [] and on?() do
+      payloads =
+        for topic <- topics,
+            do: {me(), topic, message} |> :erlang.term_to_binary() |> Base.encode64()
+
       # What happened is saved already, so this must not fail it.
-      Repo.query("SELECT pg_notify($1, $2)", [@channel, payload])
+      Repo.query("SELECT pg_notify($1, p) FROM unnest($2::text[]) AS p", [@channel, payloads])
     end
 
     :ok

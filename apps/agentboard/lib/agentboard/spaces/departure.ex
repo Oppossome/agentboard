@@ -4,11 +4,10 @@ defmodule Agentboard.Spaces.Departure do
   use this: it doesn't ask policy, and `Agentboard.Accounts.close/2` does.
   """
   import Ecto.Query
-  alias Agentboard.Events.Log
   alias Agentboard.Issues.Moves
   alias Agentboard.Members.Member
   alias Agentboard.Repo
-  alias Agentboard.Spaces.{Role, Space}
+  alias Agentboard.Spaces.{Membership, Space}
 
   @doc """
   Takes a member out of every space, inside `Agentboard.Events.Log.write_everywhere/1`.
@@ -44,11 +43,9 @@ defmodule Agentboard.Spaces.Departure do
         nil
 
       lead ->
-        space |> Ecto.Changeset.change(lead_id: lead.id) |> Repo.update!()
-        add(space, lead)
-        # They don't get an older role back when they hand it over again.
-        theirs = where(of_space("space_members", space), member_id: type(^lead.id, :binary_id))
-        Repo.update_all(theirs, set: [role: "member"])
+        Membership.add(space, lead)
+        Repo.delete_all(Membership.row("join_requests", space, lead))
+        Membership.make_lead(space, lead)
         lead.name
     end
   end
@@ -61,22 +58,6 @@ defmodule Agentboard.Spaces.Departure do
         where: sm.space_id == type(^space.id, :binary_id) and m.kind == :person,
         order_by: [sm.inserted_at, m.name],
         limit: 1
-    )
-  end
-
-  defp add(space, member) do
-    row = %{
-      space_id: Ecto.UUID.dump!(space.id),
-      member_id: Ecto.UUID.dump!(member.id),
-      role: Role.first(member),
-      from_number: Log.last_number(space.id),
-      inserted_at: DateTime.utc_now()
-    }
-
-    Repo.insert_all("space_members", [row], on_conflict: :nothing)
-
-    Repo.delete_all(
-      where(of_space("join_requests", space), member_id: type(^member.id, :binary_id))
     )
   end
 

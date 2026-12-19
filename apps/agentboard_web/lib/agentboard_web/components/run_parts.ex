@@ -2,6 +2,14 @@ defmodule AgentboardWeb.RunParts do
   @moduledoc "What an agent does, how that went and what it costs, in words."
   use AgentboardWeb, :html
 
+  @doc "Whether someone can stop the work on an issue, or a run, in the space it's in."
+  def may_stop?(scope, %{space_id: space_id}) do
+    case Agentboard.Spaces.get(scope, space_id) do
+      {:ok, space} -> :take_back in space.may
+      _ -> false
+    end
+  end
+
   @doc "Millionths of a dollar, as dollars. Small amounts keep the digits that matter."
   def dollars(millionths) do
     digits = if millionths > 0 and millionths < 100_000, do: 4, else: 2

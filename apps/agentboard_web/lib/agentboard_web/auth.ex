@@ -70,8 +70,8 @@ defmodule AgentboardWeb.Auth do
     * `running` - how many agents are running
 
   Pages get `{:agentboard, message}` as well, to read again what they show, except for
-  `:unread_changed`, which changes nothing else, and `:runs_changed`, which only the pages
-  about agents at work need.
+  `:unread_changed`, which changes nothing else, `:runs_changed`, which only the pages
+  about agents at work need, and `{:message, space_id, number}`, which only chats do.
   """
   def on_mount(:member, _params, session, socket) do
     case Accounts.scope_for_session(session["session_token"]) do
@@ -105,6 +105,9 @@ defmodule AgentboardWeb.Auth do
     {if(here?, do: :cont, else: :halt), Phoenix.Component.assign(socket, :rail, rail)}
   end
 
+  defp refresh_rail({:agentboard, {:message, _, _}}, socket),
+    do: {if(socket.view == AgentboardWeb.ChatLive, do: :cont, else: :halt), socket}
+
   defp refresh_rail(_message, socket), do: {:cont, socket}
 
   defp rail(scope) do
@@ -120,6 +123,17 @@ defmodule AgentboardWeb.Auth do
       inbox: inbox,
       asked: asked
     }
+  end
+
+  @doc """
+  For a page whose address is a secret until it's used: gives it a title, and keeps it out of
+  caches and other sites.
+  """
+  def secret_page(conn, title) do
+    conn
+    |> assign(:page_title, title)
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("referrer-policy", "no-referrer")
   end
 
   @doc "The address someone connects from, as text."

@@ -26,7 +26,7 @@ defmodule Agentboard.Runs.Share do
     given = if spaces, do: where(given, [h], h.space_id in subquery(ids(spaces))), else: given
 
     recent =
-      from h in given, where: is_nil(h.ended_at) or h.ended_at >= ^midnight()
+      from h in given, where: is_nil(h.ended_at) or h.ended_at >= ^Cost.midnight()
 
     recent |> Repo.all() |> Enum.map(&charged_today/1) |> Enum.sum()
   end
@@ -35,9 +35,9 @@ defmodule Agentboard.Runs.Share do
 
   # What was set aside yesterday counted then, as far as it was spent.
   defp charged_today(%{ended_at: nil} = handover),
-    do: max(handover.budget - spent(handover, before: midnight()), 0)
+    do: max(handover.budget - spent(handover, before: Cost.midnight()), 0)
 
-  defp charged_today(handover), do: spent(handover, since: midnight())
+  defp charged_today(handover), do: spent(handover, since: Cost.midnight())
 
   @doc "What can't be used any more of the money for a part: spent, or handed on."
   def used(handover) do
@@ -119,6 +119,4 @@ defmodule Agentboard.Runs.Share do
     |> with_cte("tree", as: ^union_all(top, ^below))
     |> select([t], type(t.id, :binary_id))
   end
-
-  defp midnight, do: DateTime.new!(Date.utc_today(), ~T[00:00:00.000000])
 end

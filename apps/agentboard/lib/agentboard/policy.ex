@@ -88,6 +88,31 @@ defmodule Agentboard.Policy do
     end
   end
 
+  @doc """
+  Asks about something in a space, by its id, and returns it too. One in a space that someone
+  can't know about looks the same as none. Whoever changes it reads it again inside
+  `Agentboard.Events.Log`.
+  """
+  def record(scope, action, queryable, id) do
+    with {:ok, _} <- actor(scope),
+         {:ok, id} <- uuid(id),
+         %{space_id: space_id} = record <- Repo.get(queryable, id),
+         {:ok, actor, space} <- space(scope, action, space_id) do
+      {:ok, actor, space, record}
+    else
+      nil -> {:error, :not_found}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc "For lists: what `fun` finds for whoever asks, or `nothing` for someone without access."
+  def with_actor(scope, nothing \\ [], fun) do
+    case actor(scope) do
+      {:ok, actor} -> fun.(actor)
+      {:error, _} -> nothing
+    end
+  end
+
   # Without a role, someone isn't in the space.
   defp may?(%{kind: :person}, :read, space, nil), do: space.access == :open
   defp may?(%{kind: :person}, :join, space, nil), do: space.access == :open
@@ -161,6 +186,12 @@ defmodule Agentboard.Policy do
   @doc "The people in a space whose role allows this, the lead first."
   def people_who(space, permission),
     do: from([member: m] in members_who(space, permission), where: m.kind == :person)
+
+  @doc "The agents in a space who may do this and can work, because they have a model."
+  def agents_who(space, permission) do
+    from [member: m] in members_who(space, permission),
+      where: m.kind == :agent and not is_nil(m.model)
+  end
 
   @doc "The people and agents in a space who may do this, the lead first. An agent's job counts too."
   def members_who(space, permission) do

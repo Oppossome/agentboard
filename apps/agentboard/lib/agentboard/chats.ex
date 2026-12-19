@@ -117,16 +117,19 @@ defmodule Agentboard.Chats do
     * `:before` - only messages with a smaller number
     * `:from` - all messages from this number on, for a page that had them before.
       Beyond #{@most} only the newest.
+    * `:limit` - at most so many, if not all from a number on. Otherwise #{@page}
   """
   def recent(scope, chat_id, opts \\ []) do
     with {:ok, _actor, _space, chat} <- ask(scope, :read, chat_id) do
       messages = from e in messages(chat), order_by: [desc: e.number]
 
+      most = opts[:limit] || @page
+
       page =
         case {opts[:before], opts[:from]} do
-          {nil, nil} -> limit(messages, @page)
+          {nil, nil} -> limit(messages, ^most)
           {nil, from} -> messages |> where([e], e.number >= ^from) |> limit(@most)
-          {before, _} -> messages |> where([e], e.number < ^before) |> limit(@page)
+          {before, _} -> messages |> where([e], e.number < ^before) |> limit(^most)
         end
 
       page = page |> Repo.all() |> Enum.reverse() |> with_replies(chat)
@@ -212,13 +215,7 @@ defmodule Agentboard.Chats do
       found |> Map.values() |> Enum.map(&top_of/1) |> Enum.uniq()
 
     missing = Enum.reject(top_numbers, &Map.has_key?(found, &1))
-
-    messages =
-      if missing == [] do
-        found
-      else
-        Map.merge(found, messages_at(chat, missing))
-      end
+    messages = Map.merge(found, messages_at(chat, missing))
 
     top_numbers = Enum.filter(top_numbers, &Map.has_key?(messages, &1))
     replies = replies_to(chat, top_numbers) |> Enum.group_by(&top_of/1)
@@ -415,7 +412,10 @@ defmodule Agentboard.Chats do
   defp sent?(space, actor, id) do
     Repo.exists?(
       from e in Event,
-        where: e.space_id == ^space.id and e.kind == "message.posted" and e.actor_id == ^actor.id,
+        # The index on the ids of messages starts with the log.
+        join: l in "event_logs",
+        on: l.id == e.log_id and l.space_id == type(^space.id, :binary_id),
+        where: e.kind == "message.posted" and e.actor_id == ^actor.id,
         where: fragment("?->>'id'", e.body) == ^id
     )
   end
@@ -467,7 +467,7 @@ defmodule Agentboard.Chats do
   top message came after it. Someone named in a reply finds it in their inbox.
   """
   def unread(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       Repo.all(
         from sm in "space_members",
           join: c in Chat,
@@ -489,7 +489,7 @@ defmodule Agentboard.Chats do
 
   @doc "The messages that mention a member and weren't on their screen yet, oldest first."
   def mentions(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       Repo.all(
         from n in "mentions",
           join: s in subquery(Policy.own_spaces(actor)),
@@ -507,25 +507,7 @@ defmodule Agentboard.Chats do
     end)
   end
 
-  defp with_actor(scope, fun) do
-    case Policy.actor(scope) do
-      {:ok, actor} -> fun.(actor)
-      {:error, _} -> []
-    end
-  end
-
-  # Asks policy about the space of a chat. A chat that is hidden looks the same as none.
-  defp ask(scope, action, chat_id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(chat_id),
-         %Chat{} = chat <- Repo.get(Chat, id),
-         {:ok, actor, space} <- Policy.space(scope, action, chat.space_id) do
-      {:ok, actor, space, chat}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
-  end
+  defp ask(scope, action, chat_id), do: Policy.record(scope, action, Chat, chat_id)
 
   defp valid_id(id) do
     with :error <- Ecto.UUID.cast(id), do: {:error, :invalid}

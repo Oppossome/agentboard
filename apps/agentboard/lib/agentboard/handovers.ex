@@ -7,7 +7,7 @@ defmodule Agentboard.Handovers do
   """
   import Ecto.Query
   alias Agentboard.Events.Log
-  alias Agentboard.Issues.{Claim, Handing, Handover, Moves}
+  alias Agentboard.Issues.{Claim, Handing, Handover, Issue, Moves}
   alias Agentboard.{Policy, Repo}
   alias Agentboard.Runs.{Run, Share}
 
@@ -23,12 +23,7 @@ defmodule Agentboard.Handovers do
     * `below` - what they handed over, as more of these. Also what came back to them, without
       a handover
   """
-  def tree(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} -> trees(actor)
-      {:error, _} -> []
-    end
-  end
+  def tree(scope), do: Policy.with_actor(scope, &trees/1)
 
   defp trees(actor) do
     handed =
@@ -130,20 +125,19 @@ defmodule Agentboard.Handovers do
     * `waits?` - whether others still do some of them
   """
   def of_issue(scope, issue_id) do
-    with {:ok, issue, space} <- find(scope, :read, issue_id) do
+    with {:ok, _, space, issue} <- Policy.record(scope, :read, Moves.query(), issue_id) do
       handover =
         with %Handover{} = h <- Handing.open(issue),
              do: %{Repo.preload(h, [:from, :to]) | used: Share.used(h)}
 
-      unfinished = from i in subquery(Handing.unfinished()), select: i.parent_id
-      waits? = issue.id in Repo.all(unfinished)
+      unfinished = from h in Handing.unfinished(), where: h.parent_id == ^issue.id
 
       {:ok,
        %{
          handover: handover,
          back_to: handover && Handing.back_to(space, handover),
          parts?: Handing.parts?(issue),
-         waits?: waits?
+         waits?: Repo.exists?(unfinished)
        }}
     end
   end
@@ -156,10 +150,10 @@ defmodule Agentboard.Handovers do
   agent that handed it over.
   """
   def stop(scope, issue_id) do
-    with {:ok, _, space} <- find(scope, :take_back, issue_id) do
+    with {:ok, _, space, issue} <- Policy.record(scope, :take_back, Issue, issue_id) do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- Policy.space(scope, :take_back, space.id) do
-          issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue_id)
+          issue = Moves.get!(issue.id)
 
           if issue.finished_at do
             {:error, :finished}
@@ -172,33 +166,16 @@ defmodule Agentboard.Handovers do
     end
   end
 
-  # An issue that someone can't see looks the same as none.
-  defp find(scope, action, id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %{} = issue <- Repo.one(from [issue: i] in Moves.query(), where: i.id == ^id),
-         {:ok, _, space} <- Policy.space(scope, action, issue.space_id) do
-      {:ok, issue, space}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
-  end
-
   @doc "The agents that have nothing to do, by name."
   def free(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        busy = from c in Claim, where: is_nil(c.ended_at), select: c.member_id
+    Policy.with_actor(scope, fn actor ->
+      busy = from c in Claim, where: is_nil(c.ended_at), select: c.member_id
 
-        Repo.all(
-          from m in Policy.known_members(actor),
-            where: m.kind == :agent and m.id not in subquery(busy),
-            order_by: m.name
-        )
-
-      {:error, _} ->
-        []
-    end
+      Repo.all(
+        from m in Policy.known_members(actor),
+          where: m.kind == :agent and m.id not in subquery(busy),
+          order_by: m.name
+      )
+    end)
   end
 end

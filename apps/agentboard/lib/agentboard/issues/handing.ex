@@ -31,18 +31,16 @@ defmodule Agentboard.Issues.Handing do
       select: h.parent_id
   end
 
-  @doc """
-  The same, where someone has that part. What someone only gets later doesn't count, because
-  it can wait for something that nobody does.
-  """
-  def underway do
+  # The same, where someone has that part. What someone only gets later doesn't count, because
+  # it can wait for something that nobody does.
+  defp underway do
     from [h, i] in unfinished(),
       join: c in Claim,
       as: :held,
       on: c.issue_id == i.id and is_nil(c.ended_at)
   end
 
-  @doc "The same, where that is someone else. What came back to an agent keeps nobody else busy."
+  @doc "The same, where someone else has that part and works on it. What came back to an agent keeps nobody else busy."
   def underway_by_others(agent),
     do: from([held: c] in underway(), where: c.member_id != ^agent.id)
 
@@ -59,8 +57,8 @@ defmodule Agentboard.Issues.Handing do
   def helpers(space, agent, issue) do
     above = givers(issue)
 
-    for m <- Repo.all(Policy.members_who(space, :work)),
-        m.kind == :agent and m.model != nil and m.id != agent.id and m.id not in above,
+    for m <- Repo.all(Policy.agents_who(space, :work)),
+        m.id != agent.id and m.id not in above,
         :work not in Job.asks(m.job),
         do: m
   end
@@ -89,12 +87,8 @@ defmodule Agentboard.Issues.Handing do
     with %{from_id: id} <- Share.governing(agent, issue), do: able(space, :post, id)
   end
 
-  defp able(space, permission, id) do
-    Repo.one(
-      from m in Policy.members_who(space, permission),
-        where: m.id == ^id and m.kind == :agent and not is_nil(m.model)
-    )
-  end
+  defp able(space, permission, id),
+    do: Repo.one(from m in Policy.agents_who(space, permission), where: m.id == ^id)
 
   @doc """
   The handovers of parts that went back to the agent that handed them over, and that it does
@@ -171,7 +165,7 @@ defmodule Agentboard.Issues.Handing do
     to = if handover && !c[:split], do: back_to(c.space, handover)
 
     if to do
-      nobody = %{c | actor: %{id: nil, kind: nil}}
+      nobody = Moves.nobody(c)
       {issue, [_given | events]} = Making.give(nobody, issue, to)
       # It can wait for parts of its own that nobody has.
       wait_no_longer(issue)
@@ -239,7 +233,7 @@ defmodule Agentboard.Issues.Handing do
   end
 
   defp stop_one(c, id) do
-    issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
+    issue = Moves.get!(id)
 
     case Moves.holder(issue) do
       %{member: member} ->

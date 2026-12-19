@@ -90,8 +90,7 @@ defmodule AgentboardWeb.EpicLive do
     |> push_navigate(to: ~p"/spaces/#{epic.space_id}/board?epic=#{epic.id}")
   end
 
-  defp failed(socket),
-    do: {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+  defp failed(socket), do: {:noreply, socket |> refused() |> load()}
 
   @impl true
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}

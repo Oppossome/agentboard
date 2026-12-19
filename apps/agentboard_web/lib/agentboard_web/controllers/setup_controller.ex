@@ -40,7 +40,7 @@ defmodule AgentboardWeb.SetupController do
     if Accounts.setup_token?(token) do
       conn
       |> put_status(if errors == [], do: :ok, else: :unprocessable_entity)
-      |> page(gettext("Become the owner"))
+      |> Auth.secret_page(gettext("Become the owner"))
       |> render(:show,
         token: token,
         form: Phoenix.Component.to_form(params, as: :owner, errors: errors)
@@ -53,15 +53,7 @@ defmodule AgentboardWeb.SetupController do
   defp gone(conn) do
     conn
     |> put_status(:not_found)
-    |> page(gettext("This link doesn't work"))
+    |> Auth.secret_page(gettext("This link doesn't work"))
     |> render(:gone)
-  end
-
-  # The address is a secret until it's used: keep it out of caches and other sites.
-  defp page(conn, title) do
-    conn
-    |> assign(:page_title, title)
-    |> put_resp_header("cache-control", "no-store")
-    |> put_resp_header("referrer-policy", "no-referrer")
   end
 end

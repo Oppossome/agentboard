@@ -135,6 +135,12 @@ defmodule AgentboardWeb.Workplace do
   @doc "Shows what is saved again in every `pick/1` and `switch/1`, after a refusal."
   def put_back(socket), do: Phoenix.LiveView.push_event(socket, "put-back", %{})
 
+  @doc "Says that something wasn't done, and shows what is saved."
+  def refused(socket, text \\ nil) do
+    text = text || gettext("That didn't work. Try again.")
+    socket |> put_back() |> Phoenix.LiveView.put_flash(:error, text)
+  end
+
   @doc "Like `pick/1`, for something that is on or off."
   attr :id, :string, required: true
   attr :event, :string, required: true
@@ -160,6 +166,38 @@ defmodule AgentboardWeb.Workplace do
         data-saved={to_string(@on)}
       />
     </form>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "also the event, which gets `by` as 1 or -1"
+  attr :at, :integer, required: true
+  attr :least, :integer, default: 0
+  attr :most, :any, default: :infinity
+  attr :may?, :boolean, required: true
+  slot :inner_block, required: true
+
+  @doc "A number that goes up and down, one step at a time."
+  def amount(assigns) do
+    ~H"""
+    <div class="num">
+      <button
+        id={"#{@id}-less"}
+        type="button"
+        phx-click={@id}
+        phx-value-by="-1"
+        aria-label={gettext("Less")}
+        disabled={!@may? or @at == @least}
+      >−</button>
+      <output id={@id}>{render_slot(@inner_block)}</output>
+      <button
+        id={"#{@id}-more"}
+        type="button"
+        phx-click={@id}
+        phx-value-by="1"
+        aria-label={gettext("More")}
+        disabled={!@may? or @at == @most}
+      >+</button>
+    </div>
     """
   end
 

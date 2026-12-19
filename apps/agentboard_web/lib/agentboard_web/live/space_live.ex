@@ -5,6 +5,14 @@ defmodule AgentboardWeb.SpaceLive do
   alias Agentboard.{Chats, Events, Members, Runs, Spaces}
 
   @filters %{"people" => :person, "agents" => :agent}
+  # The limits that go up and down: the setting, by how much, and the most it can be.
+  # Any number is less than `:infinity`.
+  @amounts %{
+    "money" => {:money, 5, :infinity},
+    "hours" => {:answer_hours, 1, 168},
+    "speak" => {:speak, 1, 50},
+    "deep" => {:deep, 1, 10}
+  }
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -120,11 +128,7 @@ defmodule AgentboardWeb.SpaceLive do
          |> push_navigate(to: ~p"/spaces")}
 
       {:error, _} ->
-        {:noreply,
-         socket
-         |> put_back()
-         |> put_flash(:error, gettext("That didn't work. Try again."))
-         |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 
@@ -188,7 +192,7 @@ defmodule AgentboardWeb.SpaceLive do
         {:noreply, assign(socket, :form, form)}
 
       {:error, _} ->
-        {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 
@@ -204,41 +208,20 @@ defmodule AgentboardWeb.SpaceLive do
       when rule in ["skip_review", "files"],
       do: rules(socket, %{rule => on})
 
-  def handle_event("money", %{"by" => by}, %{assigns: %{settings: settings}} = socket),
-    do: rules(socket, %{"money" => max(0, settings.money + if(by == "1", do: 5, else: -5))})
-
-  def handle_event("hours", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
-    hours = settings.answer_hours + if(by == "1", do: 1, else: -1)
-    rules(socket, %{"answer_hours" => hours |> max(0) |> min(168)})
+  def handle_event(event, %{"by" => by}, socket) when is_map_key(@amounts, event) do
+    {key, step, most} = @amounts[event]
+    new = Map.fetch!(socket.assigns.settings, key) + if(by == "1", do: step, else: -step)
+    rules(socket, %{"#{key}" => new |> max(0) |> min(most)})
   end
 
-  def handle_event("speak", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
-    times = settings.speak + if(by == "1", do: 1, else: -1)
-    rules(socket, %{"speak" => times |> max(0) |> min(50)})
-  end
+  def handle_event("add-word", %{"word" => word}, socket), do: add(socket, :touch, word)
+  def handle_event("remove-word", %{"word" => word}, socket), do: remove(socket, :touch, word)
 
-  def handle_event("deep", %{"by" => by}, %{assigns: %{settings: settings}} = socket) do
-    times = settings.deep + if(by == "1", do: 1, else: -1)
-    rules(socket, %{"deep" => times |> max(0) |> min(10)})
-  end
+  def handle_event("add-command", %{"command" => command}, socket),
+    do: add(socket, :command_list, command)
 
-  def handle_event("add-word", %{"word" => word}, %{assigns: assigns} = socket) do
-    if String.trim(word) == "",
-      do: {:noreply, socket},
-      else: rules(socket, %{"touch" => assigns.settings.touch ++ [word]})
-  end
-
-  def handle_event("remove-word", %{"word" => word}, %{assigns: assigns} = socket),
-    do: rules(socket, %{"touch" => List.delete(assigns.settings.touch, word)})
-
-  def handle_event("add-command", %{"command" => command}, %{assigns: assigns} = socket) do
-    if String.trim(command) == "",
-      do: {:noreply, socket},
-      else: rules(socket, %{"command_list" => assigns.settings.command_list ++ [command]})
-  end
-
-  def handle_event("remove-command", %{"command" => command}, %{assigns: assigns} = socket),
-    do: rules(socket, %{"command_list" => List.delete(assigns.settings.command_list, command)})
+  def handle_event("remove-command", %{"command" => command}, socket),
+    do: remove(socket, :command_list, command)
 
   def handle_event("settings", %{"settings" => params}, socket) do
     rules(socket, Map.reject(params, fn {key, _} -> String.starts_with?(key, "_unused_") end))
@@ -247,6 +230,15 @@ defmodule AgentboardWeb.SpaceLive do
   def handle_event("join", _params, socket) do
     act(socket, &Spaces.join/2, &gettext("You joined %{space}", space: &1.name))
   end
+
+  defp add(socket, key, text) do
+    if String.trim(text) == "",
+      do: {:noreply, socket},
+      else: rules(socket, %{"#{key}" => Map.fetch!(socket.assigns.settings, key) ++ [text]})
+  end
+
+  defp remove(socket, key, text),
+    do: rules(socket, %{"#{key}" => List.delete(Map.fetch!(socket.assigns.settings, key), text)})
 
   defp rules(socket, rules),
     do: act(socket, &Spaces.change_settings(&1, &2, rules), fn _ -> gettext("Saved") end)
@@ -259,11 +251,7 @@ defmodule AgentboardWeb.SpaceLive do
         {:noreply, socket |> put_flash(:info, message.(result)) |> load()}
 
       {:error, _} ->
-        {:noreply,
-         socket
-         |> put_back()
-         |> put_flash(:error, gettext("That didn't work. Try again."))
-         |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 
@@ -505,34 +493,15 @@ defmodule AgentboardWeb.SpaceLive do
                 </span>
               </div>
             </div>
-            <div id="touch" class="cmds">
-              <span :for={w <- @settings.touch} class="cmd">
-                <code>{w}</code>
-                <button
-                  :if={:change_settings in @space.may}
-                  type="button"
-                  phx-click="remove-word"
-                  phx-value-word={w}
-                  aria-label={gettext("Remove %{command}", command: w)}
-                >×</button>
-              </span>
-              <span :if={@settings.touch == []} class="m">{gettext("Nothing counts as that.")}</span>
-              <form
-                :if={:change_settings in @space.may}
-                id={"add-word-#{length(@settings.touch)}"}
-                phx-submit="add-word"
-              >
-                <input
-                  class="entry"
-                  name="word"
-                  maxlength="100"
-                  autocomplete="off"
-                  aria-label={gettext("Add a part of a path")}
-                  placeholder={gettext("Add a part of a path")}
-                />
-                <button class="btn small">{gettext("Add")}</button>
-              </form>
-            </div>
+            <.entries
+              id="touch"
+              name="word"
+              items={@settings.touch}
+              longest="100"
+              none={gettext("Nothing counts as that.")}
+              add={gettext("Add a part of a path")}
+              may?={:change_settings in @space.may}
+            />
           </section>
           <section>
             <h4>{gettext("Limits for agents")}</h4>
@@ -543,25 +512,9 @@ defmodule AgentboardWeb.SpaceLive do
                   {gettext("All agents here together, in a day. A day starts at midnight UTC.")}
                 </span>
               </div>
-              <div class="num">
-                <button
-                  id="money-less"
-                  type="button"
-                  phx-click="money"
-                  phx-value-by="-1"
-                  aria-label={gettext("Less")}
-                  disabled={:change_settings not in @space.may or @settings.money == 0}
-                >−</button>
-                <output id="money">${@settings.money}</output>
-                <button
-                  id="money-more"
-                  type="button"
-                  phx-click="money"
-                  phx-value-by="1"
-                  aria-label={gettext("More")}
-                  disabled={:change_settings not in @space.may}
-                >+</button>
-              </div>
+              <.amount id="money" at={@settings.money} may?={:change_settings in @space.may}>
+                ${@settings.money}
+              </.amount>
             </div>
           </section>
           <section>
@@ -578,7 +531,12 @@ defmodule AgentboardWeb.SpaceLive do
                       )}
                 </span>
               </div>
-              <.amount id="deep" at={@settings.deep} most={10} may?={:change_settings in @space.may}>
+              <.amount
+                id="deep"
+                at={@settings.deep}
+                most={most("deep")}
+                may?={:change_settings in @space.may}
+              >
                 {if @settings.deep == 0,
                   do: gettext("Not at all"),
                   else: ngettext("1 level", "%{count} levels", @settings.deep)}
@@ -602,7 +560,7 @@ defmodule AgentboardWeb.SpaceLive do
               <.amount
                 id="hours"
                 at={@settings.answer_hours}
-                most={168}
+                most={most("hours")}
                 may?={:change_settings in @space.may}
               >
                 {if @settings.answer_hours == 0,
@@ -623,7 +581,7 @@ defmodule AgentboardWeb.SpaceLive do
               <.amount
                 id="speak"
                 at={@settings.speak}
-                most={50}
+                most={most("speak")}
                 may?={:change_settings in @space.may}
               >
                 {if @settings.speak == 0,
@@ -676,41 +634,22 @@ defmodule AgentboardWeb.SpaceLive do
                 disabled={:change_settings not in @space.may or not @settings.files}
               />
             </div>
-            <div :if={@settings.commands == :list} id="command-list" class="cmds">
-              <span :for={c <- @settings.command_list} class="cmd">
-                <code>{c}</code>
-                <button
-                  :if={:change_settings in @space.may}
-                  type="button"
-                  phx-click="remove-command"
-                  phx-value-command={c}
-                  aria-label={gettext("Remove %{command}", command: c)}
-                >×</button>
-              </span>
-              <span :if={@settings.command_list == []} class="m">
-                {gettext("No commands on the list yet.")}
-              </span>
-              <form
-                :if={:change_settings in @space.may}
-                id={"add-command-#{length(@settings.command_list)}"}
-                phx-submit="add-command"
-              >
-                <input
-                  class="entry"
-                  name="command"
-                  maxlength="200"
-                  autocomplete="off"
-                  aria-label={gettext("Add a command")}
-                  placeholder={gettext("Add a command")}
-                />
-                <button class="btn small">{gettext("Add")}</button>
-              </form>
+            <.entries
+              :if={@settings.commands == :list}
+              id="command-list"
+              name="command"
+              items={@settings.command_list}
+              longest="200"
+              none={gettext("No commands on the list yet.")}
+              add={gettext("Add a command")}
+              may?={:change_settings in @space.may}
+            >
               <span class="d">
                 {gettext(
                   "Agents run them exactly like this, with nothing added. They can ask for others."
                 )}
               </span>
-            </div>
+            </.entries>
 
             <div class="line">
               <div>
@@ -761,36 +700,48 @@ defmodule AgentboardWeb.SpaceLive do
     """
   end
 
-  attr :id, :string, required: true, doc: "also the event"
-  attr :at, :integer, required: true
-  attr :most, :integer, required: true
+  attr :id, :string, required: true
+  attr :name, :string, required: true, doc: "what one is called in `add-…` and `remove-…`"
+  attr :items, :list, required: true
+  attr :longest, :string, required: true
+  attr :none, :string, required: true
+  attr :add, :string, required: true
   attr :may?, :boolean, required: true
-  slot :inner_block, required: true
+  slot :inner_block
 
-  # A number that goes up and down by one.
-  defp amount(assigns) do
+  # A list of texts in the rules, to add to and remove from.
+  defp entries(assigns) do
     ~H"""
-    <div class="num">
-      <button
-        id={"#{@id}-less"}
-        type="button"
-        phx-click={@id}
-        phx-value-by="-1"
-        aria-label={gettext("Less")}
-        disabled={!@may? or @at == 0}
-      >−</button>
-      <output id={@id}>{render_slot(@inner_block)}</output>
-      <button
-        id={"#{@id}-more"}
-        type="button"
-        phx-click={@id}
-        phx-value-by="1"
-        aria-label={gettext("More")}
-        disabled={!@may? or @at == @most}
-      >+</button>
+    <div id={@id} class="cmds">
+      <span :for={item <- @items} class="cmd">
+        <code>{item}</code>
+        <button
+          :if={@may?}
+          type="button"
+          phx-click={"remove-#{@name}"}
+          {%{"phx-value-#{@name}" => item}}
+          aria-label={gettext("Remove %{command}", command: item)}
+        >×</button>
+      </span>
+      <span :if={@items == []} class="m">{@none}</span>
+      <%!-- Another id after each change, so that the field is empty again. --%>
+      <form :if={@may?} id={"add-#{@name}-#{length(@items)}"} phx-submit={"add-#{@name}"}>
+        <input
+          class="entry"
+          name={@name}
+          maxlength={@longest}
+          autocomplete="off"
+          aria-label={@add}
+          placeholder={@add}
+        />
+        <button class="btn small">{gettext("Add")}</button>
+      </form>
+      {render_slot(@inner_block)}
     </div>
     """
   end
+
+  defp most(amount), do: elem(@amounts[amount], 2)
 
   defp leaving(:open), do: gettext("You can join again whenever you like.")
   defp leaving(:by_request), do: gettext("To come back, you have to ask again.")

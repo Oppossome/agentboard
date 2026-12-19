@@ -12,20 +12,16 @@ defmodule Agentboard.Members do
   member who asks can't know about is left out.
   """
   def list(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        spaces = from s in Policy.known_spaces(actor), order_by: s.name
+    Policy.with_actor(scope, fn actor ->
+      spaces = from s in Policy.known_spaces(actor), order_by: s.name
 
-        # People first, as in the mock-up.
-        Repo.all(
-          from m in Policy.known_members(actor),
-            order_by: [desc: m.kind, asc: m.name],
-            preload: [spaces: ^spaces]
-        )
-
-      {:error, _} ->
-        []
-    end
+      # People first, as in the mock-up.
+      Repo.all(
+        from m in Policy.known_members(actor),
+          order_by: [desc: m.kind, asc: m.name],
+          preload: [spaces: ^spaces]
+      )
+    end)
   end
 
   @doc "Adds a person. The token is for a link where they choose a password, and is shown once."

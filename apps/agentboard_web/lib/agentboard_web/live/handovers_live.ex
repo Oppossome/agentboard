@@ -5,7 +5,7 @@ defmodule AgentboardWeb.HandoversLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.{PeopleParts, RunParts}
-  alias Agentboard.{Handovers, Issues, Spaces}
+  alias Agentboard.{Handovers, Issues}
 
   # What was spent changes without anyone saying so.
   @again 10_000
@@ -43,13 +43,6 @@ defmodule AgentboardWeb.HandoversLive do
     case Handovers.of_issue(scope, issue.id) do
       {:ok, handed} -> handed
       {:error, _} -> nil
-    end
-  end
-
-  defp may_stop?(scope, issue) do
-    case Spaces.get(scope, issue.space_id) do
-      {:ok, space} -> :take_back in space.may
-      _ -> false
     end
   end
 

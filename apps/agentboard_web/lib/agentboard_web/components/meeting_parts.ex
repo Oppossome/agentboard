@@ -5,9 +5,6 @@ defmodule AgentboardWeb.MeetingParts do
   def meeting_path(meeting), do: ~p"/spaces/#{meeting.space_id}/meetings/#{meeting.id}"
 
   @doc "Who called it, in words."
-  def called(%{automation: automation}) when automation != nil,
-    do: gettext("Called by an automation")
-
   def called(%{by: nil}), do: gettext("Called by an automation")
   def called(%{by: by}), do: gettext("Called by %{name}", name: by.name)
 

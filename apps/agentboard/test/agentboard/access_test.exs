@@ -43,6 +43,7 @@ defmodule Agentboard.AccessTest do
     {Accounts, :setup_token?, 1},
     {Accounts, :become_owner, 3},
     {Chats, :longest, 0},
+    {Events, :page, 0},
     # Only puts in order what `read/1` gave.
     {Inbox, :items, 1},
     {Issues, :claim_days, 0},

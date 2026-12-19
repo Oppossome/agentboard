@@ -23,7 +23,11 @@ defmodule AgentboardWeb.BoardLive do
     Workflow
   }
 
+  alias Agentboard.Issues.Plan
   alias AgentboardWeb.{PlanParts, QuestionParts}
+
+  # What someone types about an issue that is open, each as an assign.
+  @forms [:message, :edit, :drop, :again, :back, :ask, :answer, :skip]
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -65,11 +69,8 @@ defmodule AgentboardWeb.BoardLive do
      socket
      |> assign(at: at, number: number, mine?: params["show"] == "mine")
      |> filter(params["epic"])
-     |> assign(edit: to_form(%{}, as: :edit), drop: to_form(%{}, as: :drop))
-     |> assign(again: to_form(%{}, as: :again), preset: Map.take(params, ["parent", "epic"]))
-     |> assign(message: to_form(%{}, as: :message), back: to_form(%{}, as: :back))
-     |> assign(skip: to_form(%{}, as: :skip), answer: to_form(%{}, as: :answer))
-     |> assign(ask: to_form(%{}, as: :ask))
+     |> assign(preset: Map.take(params, ["parent", "epic"]))
+     |> blank(@forms)
      |> open(params["number"])}
   end
 
@@ -184,7 +185,7 @@ defmodule AgentboardWeb.BoardLive do
       {:ok, events} ->
         socket
         |> assign(last: hd(events).number, first: List.last(events).number)
-        |> assign(earlier?: length(events) >= 50)
+        |> assign(earlier?: length(events) >= Events.page())
         |> stream(:history, events, reset: true)
 
       {:error, _} ->
@@ -231,20 +232,10 @@ defmodule AgentboardWeb.BoardLive do
   def handle_event("typing", %{"issue" => params}, socket),
     do: {:noreply, assign(socket, :form, to_form(params, as: :issue))}
 
-  def handle_event("typing", %{"message" => params}, socket),
-    do: {:noreply, assign(socket, :message, to_form(params, as: :message))}
-
-  def handle_event("typing", %{"edit" => params}, socket),
-    do: {:noreply, assign(socket, :edit, to_form(params, as: :edit))}
-
-  def handle_event("typing", %{"drop" => params}, socket),
-    do: {:noreply, assign(socket, :drop, to_form(params, as: :drop))}
-
-  def handle_event("typing", %{"again" => params}, socket),
-    do: {:noreply, assign(socket, :again, to_form(params, as: :again))}
-
-  def handle_event("typing", %{"back" => params}, socket),
-    do: {:noreply, assign(socket, :back, to_form(params, as: :back))}
+  def handle_event("typing", params, socket) do
+    name = Enum.find(@forms, &is_map_key(params, "#{&1}"))
+    {:noreply, assign(socket, name, to_form(params["#{name}"], as: name))}
+  end
 
   def handle_event("claim", _, socket) do
     act(socket, &Issues.claim(&1, &2.id), &gettext("You have %{ref} now", ref: &1.ref))
@@ -254,7 +245,7 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("give", %{"member" => member_id}, socket) do
     act(socket, &Issues.give(&1, &2.id, member_id), fn issue ->
-      name = Enum.find_value(socket.assigns.members, &(&1.id == member_id && &1.name))
+      name = socket.assigns.names[member_id]
 
       if issue.for_id,
         do:
@@ -377,7 +368,7 @@ defmodule AgentboardWeb.BoardLive do
         {:noreply, socket |> assign(:planning?, false) |> put_flash(:info, text) |> again()}
 
       {:error, reason} ->
-        {:noreply, socket |> put_back() |> put_flash(:error, problem(reason)) |> again()}
+        {:noreply, socket |> refused(problem(reason)) |> again()}
     end
   end
 
@@ -400,11 +391,7 @@ defmodule AgentboardWeb.BoardLive do
     end)
   end
 
-  def handle_event("hand-in", %{"turn" => turn}, socket) do
-    act(socket, &Issues.result(&1, &2.id, number(turn), :passed), &moved(&1, socket))
-  end
-
-  def handle_event("approve", %{"turn" => turn}, socket) do
+  def handle_event(event, %{"turn" => turn}, socket) when event in ~w(hand-in approve) do
     act(socket, &Issues.result(&1, &2.id, number(turn), :passed), &moved(&1, socket))
   end
 
@@ -412,13 +399,8 @@ defmodule AgentboardWeb.BoardLive do
     do: {:noreply, assign(socket, :sending_back?, on == "true")}
 
   def handle_event("send-back", %{"back" => %{"problems" => text, "turn" => turn}}, socket) do
-    problems = text |> String.split("\n") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-
-    act(
-      socket,
-      &Issues.result(&1, &2.id, number(turn), {:failed, problems}),
-      &moved(&1, socket)
-    )
+    result = {:failed, lines(text)}
+    act(socket, &Issues.result(&1, &2.id, number(turn), result), &moved(&1, socket))
   end
 
   def handle_event("skipping", %{"on" => on}, socket),
@@ -449,15 +431,6 @@ defmodule AgentboardWeb.BoardLive do
       fn _ -> gettext("%{name} was asked", name: socket.assigns.names[id]) end
     )
   end
-
-  def handle_event("typing", %{"ask" => params}, socket),
-    do: {:noreply, assign(socket, :ask, to_form(params, as: :ask))}
-
-  def handle_event("typing", %{"answer" => params}, socket),
-    do: {:noreply, assign(socket, :answer, to_form(params, as: :answer))}
-
-  def handle_event("typing", %{"skip" => params}, socket),
-    do: {:noreply, assign(socket, :skip, to_form(params, as: :skip))}
 
   def handle_event("decide", %{"answer" => answer, "turn" => turn}, socket) do
     answer = if answer == "once_more", do: :once_more, else: :someone_else
@@ -499,7 +472,7 @@ defmodule AgentboardWeb.BoardLive do
 
         {:noreply,
          socket
-         |> assign(first: first, earlier?: length(events) >= 50)
+         |> assign(first: first, earlier?: length(events) >= Events.page())
          |> stream(:history, events, at: -1)}
 
       {:error, _} ->
@@ -514,12 +487,13 @@ defmodule AgentboardWeb.BoardLive do
     end
   end
 
-  defp gave(%{assigns: assigns}, member_id) do
-    name = Enum.find_value(assigns.members, &(&1.id == member_id && &1.name))
+  defp blank(socket, forms),
+    do: Enum.reduce(forms, socket, &assign(&2, &1, to_form(%{}, as: &1)))
 
+  defp gave(%{assigns: assigns}, member_id) do
     if member_id == assigns.current_scope.member.id,
       do: gettext("It's for you now"),
-      else: gettext("%{name} was asked", name: name)
+      else: gettext("%{name} was asked", name: assigns.names[member_id])
   end
 
   defp act(%{assigns: assigns} = socket, change, message) do
@@ -527,14 +501,13 @@ defmodule AgentboardWeb.BoardLive do
       {:ok, issue} ->
         {:noreply,
          socket
-         |> assign(sending_back?: false, back: to_form(%{}, as: :back))
-         |> assign(skipping?: false, skip: to_form(%{}, as: :skip), dropping?: false)
-         |> assign(answer: to_form(%{}, as: :answer), askable: nil)
+         |> assign(sending_back?: false, skipping?: false, dropping?: false, askable: nil)
+         |> blank([:back, :skip, :answer])
          |> put_flash(:info, message.(issue))
          |> again()}
 
       {:error, reason} ->
-        {:noreply, socket |> put_back() |> put_flash(:error, problem(reason)) |> again()}
+        {:noreply, socket |> refused(problem(reason)) |> again()}
     end
   end
 
@@ -543,12 +516,7 @@ defmodule AgentboardWeb.BoardLive do
     if socket.redirected || !socket.assigns.open, do: socket, else: open(socket, :again)
   end
 
-  defp failed(socket),
-    do:
-      socket
-      |> put_back()
-      |> put_flash(:error, gettext("That didn't work. Try again."))
-      |> again()
+  defp failed(socket), do: socket |> refused() |> again()
 
   defp problem({:taken, name}), do: gettext("%{name} has it already.", name: name)
   defp problem(:finished), do: gettext("It's done already.")
@@ -610,6 +578,8 @@ defmodule AgentboardWeb.BoardLive do
         <article>
           <h2 :if={!@editing?}>{@open.issue.title}</h2>
           <.details {detail_attrs(assigns)} />
+          <%!-- Not in there, because this can be large and would be sent again each time. --%>
+          <.what_changed changes={@open.issue.changes} />
         </article>
         <aside class="chatter" aria-label={gettext("History")}>
           <.writing :if={:work in @space.may} form={@message} sent={@sent} again?={@again?} />
@@ -834,6 +804,7 @@ defmodule AgentboardWeb.BoardLive do
         <div class="pin">
           <h3 :if={!@editing?}>{@open.issue.title}</h3>
           <.details {detail_attrs(assigns)} />
+          <.what_changed changes={@open.issue.changes} />
           <.history streams={@streams} earlier?={@earlier?} />
         </div>
         <.writing :if={:work in @space.may} form={@message} sent={@sent} again?={@again?} />
@@ -872,8 +843,7 @@ defmodule AgentboardWeb.BoardLive do
       |> Enum.reject(&(&1.id == scope.member.id))
       |> Enum.split_with(&(&1.kind == :person))
 
-    Enum.map(people, &{&1.name, &1.id}) ++
-      Enum.map(agents, &{gettext("%{name}, an agent", name: &1.name), &1.id})
+    Enum.map(people ++ agents, &{QuestionParts.name(&1), &1.id})
   end
 
   defp kind_hint(workflow) do
@@ -887,6 +857,7 @@ defmodule AgentboardWeb.BoardLive do
     for_someone? = assigns.space.mine and issue.waiting in [:review, :stuck]
     me = assigns.current_scope.member.id
     reviewer_ids = Enum.map(reviewers, & &1.id)
+    workers = others(assigns.workers, assigns.current_scope)
 
     %{
       issue: issue,
@@ -905,7 +876,7 @@ defmodule AgentboardWeb.BoardLive do
       skipping: skipping,
       skipping?: assigns.skipping?,
       others: Enum.reject(reviewers ++ assigns.open.agents, &(&1.id in [me, issue.reviewer_id])),
-      workers: others(assigns.workers, assigns.current_scope),
+      workers: workers,
       ready: assigns.ready,
       me: me,
       mine?: match?(%{member_id: ^me}, issue.claim),
@@ -917,9 +888,7 @@ defmodule AgentboardWeb.BoardLive do
       stages: assigns.stages,
       epics: assigns.epics,
       planners: Enum.map(assigns.planners, &{gettext("Ask %{name}", name: &1.name), &1.id}),
-      workers_and_me: [
-        {gettext("Me"), me} | others(assigns.workers, assigns.current_scope)
-      ],
+      workers_and_me: [{gettext("Me"), me} | workers],
       after_options: after_options(assigns),
       editing?: assigns.editing?,
       edit: assigns.edit,
@@ -1176,7 +1145,7 @@ defmodule AgentboardWeb.BoardLive do
         label={gettext("Give it to someone")}
       />
       <.pick
-        :if={@planners != [] && !pending?(@open.plan)}
+        :if={@planners != [] && !Plan.pending?(@open.plan)}
         id="ask-for-plan"
         event="ask-for-plan"
         name="member"
@@ -1285,11 +1254,8 @@ defmodule AgentboardWeb.BoardLive do
     <.answered_questions questions={@issue.questions} />
     <.meeting_results meetings={@issue.meetings} />
     <.rounds results={@issue.results} />
-    <.what_changed changes={@issue.changes} />
     """
   end
-
-  defp pending?(plan), do: plan != nil and plan.state in [:asked, :open]
 
   # The one it's in stays, also when that is finished.
   defp epic_options(epics, saved) do
@@ -1303,7 +1269,7 @@ defmodule AgentboardWeb.BoardLive do
     parts = for %{finished_at: nil} = i <- open.parts, do: i.ref
 
     cond do
-      pending?(plan) ->
+      Plan.pending?(plan) ->
         gettext("Agents leave it alone until someone has decided about the plan.")
 
       first != [] ->

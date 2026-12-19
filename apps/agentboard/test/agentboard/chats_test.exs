@@ -78,7 +78,7 @@ defmodule Agentboard.ChatsTest do
     :ok = Events.subscribe(scope(lead), space.id)
     {:ok, _} = say(lead, space, "Hello")
 
-    assert_receive {:agentboard, {:event, _, number}}
+    assert_receive {:agentboard, {:message, _, number}}
     refute_received {:agentboard, :organisation_changed}
     assert {:ok, [], false} = Chats.recent(scope(lead), general(other).id)
     assert {:ok, events} = Events.recent(scope(lead), space.id)

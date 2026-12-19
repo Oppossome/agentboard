@@ -234,23 +234,8 @@ defmodule AgentboardWeb.MeetingsLive do
   def handle_event("finish", _, socket),
     do: act(socket, &Meetings.finish/2, gettext("The meeting is over. Everyone has the minutes."))
 
-  def handle_event(event, params, %{assigns: assigns} = socket)
-      when event in ~w(answer pass-question) do
-    socket =
-      case QuestionParts.act(assigns.current_scope, event, params) do
-        :nothing ->
-          socket
-
-        {:ok, done} ->
-          text = QuestionParts.done(done, assigns.names, assigns.current_scope.member.id)
-          socket |> assign(:answer, to_form(%{}, as: :answer)) |> put_flash(:info, text)
-
-        {:error, reason} ->
-          socket |> put_back() |> put_flash(:error, problem(reason))
-      end
-
-    {:noreply, load(socket)}
-  end
+  def handle_event(event, params, socket) when event in ~w(answer pass-question),
+    do: {:noreply, socket |> QuestionParts.answered(event, params, &problem/1) |> load()}
 
   defp act(%{assigns: assigns} = socket, change, message) do
     socket =

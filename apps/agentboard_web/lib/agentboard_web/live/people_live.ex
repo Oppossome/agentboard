@@ -130,11 +130,7 @@ defmodule AgentboardWeb.PeopleLive do
         {:noreply, socket |> put_flash(:info, gettext("Saved")) |> load()}
 
       {:error, _} ->
-        {:noreply,
-         socket
-         |> put_back()
-         |> put_flash(:error, gettext("That didn't work. Try again."))
-         |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 
@@ -153,7 +149,7 @@ defmodule AgentboardWeb.PeopleLive do
         {:noreply, socket |> put_flash(:info, message) |> load()}
 
       {:error, _} ->
-        {:noreply, socket |> put_flash(:error, gettext("That didn't work. Try again.")) |> load()}
+        {:noreply, socket |> refused() |> load()}
     end
   end
 

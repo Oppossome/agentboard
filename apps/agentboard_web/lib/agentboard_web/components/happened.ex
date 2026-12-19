@@ -104,7 +104,7 @@ defmodule AgentboardWeb.Happened do
   defp answer_text(%{"answer" => "yes"}), do: gettext("Yes")
   defp answer_text(_), do: gettext("No")
 
-  def event_text(%{kind: kind, body: body} = event) do
+  defp event_text(%{kind: kind, body: body} = event) do
     ref = body["ref"]
 
     case kind do

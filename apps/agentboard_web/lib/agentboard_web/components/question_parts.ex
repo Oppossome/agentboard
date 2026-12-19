@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.QuestionParts do
   @moduledoc """
   What members ask each other, and the answers to pick from. Every page that shows a
-  question sends `answer`, `pass-question` and `typing`, and gives the first two to `act/3`.
+  question sends `answer`, `pass-question` and `typing`, and gives the first two to `act/3` or `answered/4`.
   """
   use AgentboardWeb, :html
   alias Agentboard.Issues.Question
@@ -61,10 +61,10 @@ defmodule AgentboardWeb.QuestionParts do
   `:nothing` if they chose nothing.
   """
   def act(scope, "answer", %{"answer" => %{"question" => id, "text" => text}}),
-    do: answered(Questions.answer(scope, id, text))
+    do: saved(Questions.answer(scope, id, text))
 
   def act(scope, "answer", %{"question" => id, "answer" => value}),
-    do: answered(Questions.answer(scope, id, read(value)))
+    do: saved(Questions.answer(scope, id, read(value)))
 
   def act(scope, "pass-question", %{"question" => id, "to" => to}), do: pass(scope, id, to)
 
@@ -75,8 +75,8 @@ defmodule AgentboardWeb.QuestionParts do
     end
   end
 
-  defp answered({:ok, question}), do: {:ok, {:answered, question}}
-  defp answered(error), do: error
+  defp saved({:ok, question}), do: {:ok, {:answered, question}}
+  defp saved(error), do: error
 
   defp pass(scope, id, to) do
     with {:ok, _} <- Questions.give(scope, id, to), do: {:ok, {:passed, to}}
@@ -95,6 +95,28 @@ defmodule AgentboardWeb.QuestionParts do
   def done({:answered, _}, _, _), do: gettext("The work goes on with your answer")
   def done({:passed, me}, _, me), do: gettext("It's for you now")
   def done({:passed, id}, names, _), do: gettext("%{name} was asked", name: names[id])
+
+  @doc """
+  `act/3` for a page with the form `:answer` and the `:names` of members, which says how it
+  went. `problem` puts a reason in words. The page reads again what it shows.
+  """
+  def answered(%{assigns: assigns} = socket, event, params, problem) do
+    case act(assigns.current_scope, event, params) do
+      :nothing ->
+        socket
+
+      {:ok, done} ->
+        socket
+        |> Phoenix.Component.assign(:answer, to_form(%{}, as: :answer))
+        |> Phoenix.LiveView.put_flash(
+          :info,
+          done(done, assigns.names, assigns.current_scope.member.id)
+        )
+
+      {:error, reason} ->
+        refused(socket, problem.(reason))
+    end
+  end
 
   attr :question, :map, required: true
   attr :me, :string, required: true

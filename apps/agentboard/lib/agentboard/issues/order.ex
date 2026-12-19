@@ -125,7 +125,7 @@ defmodule Agentboard.Issues.Order do
   def after_done(c, issue) do
     parent =
       issue.parent_id &&
-        Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue.parent_id)
+        Moves.get!(issue.parent_id)
 
     if(parent, do: go_on(c, parent), else: []) ++
       Enum.flat_map(later(issue), &go_on(c, &1))
@@ -137,7 +137,7 @@ defmodule Agentboard.Issues.Order do
   """
   def go_on(c, %{id: id}) do
     # Read again, because something before this may have moved it.
-    issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
+    issue = Moves.get!(id)
 
     cond do
       issue.finished_at -> []
@@ -175,16 +175,13 @@ defmodule Agentboard.Issues.Order do
 
   # Each part went through its own checks, and there's nothing else to look at.
   defp finish(c, issue) do
-    c = nobody(c)
+    c = Moves.nobody(c)
     {_, events} = Moves.enter(c, issue, List.last(c.flow.stages))
     [Moves.event(c, issue, "issue.parts_done") | events]
   end
 
-  # Nobody did this at that moment, so nobody is named.
-  defp nobody(c), do: %{c | actor: %{id: nil}}
-
   defp start(c, issue) do
-    c = nobody(c)
+    c = Moves.nobody(c)
 
     case Repo.one(from m in Policy.members_who(c.space, :work), where: m.id == ^issue.for_id) do
       nil ->

@@ -84,7 +84,7 @@ defmodule Agentboard.Meetings.Flow do
     end
 
     # Whoever works on it or checks it goes on when it's clear what to do.
-    if issue = issue(meeting) do
+    if issue = Asking.issue(meeting) do
       Run.restart(issue, nil)
       Moves.stop_time(issue)
     end
@@ -97,7 +97,7 @@ defmodule Agentboard.Meetings.Flow do
   end
 
   def event(c, meeting, kind, body \\ %{}) do
-    issue = issue(meeting)
+    issue = Asking.issue(meeting)
     body = Map.merge(%{"meeting" => meeting.id, "title" => meeting.title}, body)
 
     body =
@@ -106,19 +106,18 @@ defmodule Agentboard.Meetings.Flow do
     {c.actor.id, kind, body, [meeting.id | List.wrap(meeting.issue_id)]}
   end
 
-  defp issue(%{issue_id: nil}), do: nil
-  defp issue(%{issue_id: id}), do: Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
+  @doc "Those that a member can call to a meeting in a space, people first."
+  def able(space, member) do
+    for m <- Repo.all(Policy.members_who(space, :post)),
+        m.id != member.id and (m.kind == :person or m.model != nil),
+        do: m
+  end
 
   ## Whose turn it is
 
   @doc "The agents that can speak, in their order."
   def speakers(meeting) do
-    able =
-      Repo.all(
-        from m in Policy.members_who(meeting.space, :post),
-          where: m.kind == :agent and not is_nil(m.model),
-          select: m.id
-      )
+    able = Repo.all(from m in Policy.agents_who(meeting.space, :post), select: m.id)
 
     for s <- meeting.seats, s.member_id in able, do: s.member
   end
@@ -227,19 +226,17 @@ defmodule Agentboard.Meetings.Flow do
     meeting |> change(items: items, proposal: nil, agreed: []) |> Repo.update!()
     meeting = read(meeting.id)
     body = %{"item" => done["text"], "result" => result, "by" => done["by"]}
-    c = if by, do: c, else: nobody(c)
+    c = if by, do: c, else: Moves.nobody(c)
     {meeting, events} = next(c, meeting)
     {meeting, [event(c, meeting, "meeting.settled", body) | events]}
   end
-
-  defp nobody(c), do: %{c | actor: %{id: nil}}
 
   @doc "Lets a person decide about the open item. The meeting waits for that."
   def ask(c, meeting, why) do
     Run.stop_turn(meeting)
     item = Meeting.item(meeting)
     seats = Enum.map(meeting.seats, & &1.member)
-    agents = [c.actor | seats] |> Enum.filter(&(Map.get(&1, :kind) == :agent))
+    agents = [c.actor | seats] |> Enum.filter(&(&1.kind == :agent))
     asker = List.first(agents ++ seats)
 
     attrs = [
@@ -284,7 +281,7 @@ defmodule Agentboard.Meetings.Flow do
 
     results = for i <- meeting.items, do: Map.take(i, ["text", "result"])
     ended = event(c, meeting, "meeting.ended", %{"results" => results})
-    {meeting, [ended | minutes(meeting)] ++ go_on(c, issue(meeting))}
+    {meeting, [ended | minutes(meeting)] ++ go_on(c, Asking.issue(meeting))}
   end
 
   # Work on the issue goes on, or someone can take it now.
@@ -346,7 +343,7 @@ defmodule Agentboard.Meetings.Flow do
         |> Repo.update!()
 
         results = for i <- meeting.items, do: Map.take(i, ["text", "result"])
-        [event(nobody(c), meeting, "meeting.ended", %{"results" => results})]
+        [event(Moves.nobody(c), meeting, "meeting.ended", %{"results" => results})]
     end
   end
 
@@ -366,7 +363,7 @@ defmodule Agentboard.Meetings.Flow do
 
       if meeting.turn_id != nil and not speaking? do
         Run.stop_turn(meeting)
-        elem(next(nobody(c), meeting, meeting.turn_of), 1)
+        elem(next(Moves.nobody(c), meeting, meeting.turn_of), 1)
       else
         []
       end

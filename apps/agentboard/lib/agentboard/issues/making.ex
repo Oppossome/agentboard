@@ -34,7 +34,7 @@ defmodule Agentboard.Issues.Making do
 
       parent =
         issue.parent_id &&
-          Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue.parent_id)
+          Moves.get!(issue.parent_id)
 
       body = if parent, do: Map.put(body, "parent", parent.ref), else: body
       {issue, entered} = Moves.enter(c, issue, ready)

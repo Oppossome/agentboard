@@ -352,7 +352,7 @@ defmodule AgentboardRunner.Worker do
         messages = messages ++ [message]
 
         case message["tool_calls"] do
-          [_ | _] = calls -> calls |> use_tools(%{c | silent: 0}, []) |> go_on(c, messages)
+          [_ | _] = calls -> calls |> use_tools(c, []) |> go_on(c, messages)
           _ -> nudge(c, messages, finish)
         end
       end

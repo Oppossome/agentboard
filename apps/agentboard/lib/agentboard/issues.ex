@@ -23,7 +23,7 @@ defmodule Agentboard.Issues do
   alias Agentboard.Meetings.Meeting
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
-  alias Agentboard.Spaces.{Settings, Space}
+  alias Agentboard.Spaces.Settings
 
   @finished 30
   @problems 50
@@ -65,19 +65,11 @@ defmodule Agentboard.Issues do
             limit: @finished
         )
 
-      counts =
-        Repo.all(
-          from i in Issue,
-            where: i.space_id == ^space.id,
-            group_by: i.stage,
-            select: {i.stage, count()}
-        )
-
       {:ok,
        %{
          workflow: workflow,
          issues: Repo.preload(open ++ finished, [:reviewer, :space, :for, claim: :member]),
-         counts: Map.new(counts),
+         counts: Moves.counts(space),
          sent_back: sent_back(open, workflow),
          skipped: skipped(open ++ finished),
          asking: asking(space),
@@ -235,7 +227,7 @@ defmodule Agentboard.Issues do
   can check, where their role lets them skip that.
   """
   def waiting(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       Repo.all(
         from [issue: i] in Moves.query(),
           join: s in subquery(Policy.own_spaces(actor)),
@@ -258,7 +250,7 @@ defmodule Agentboard.Issues do
   them, oldest first.
   """
   def passed_on(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       Repo.all(
         from [issue: i] in Moves.query(),
           join: s in subquery(Policy.own_spaces(actor)),
@@ -272,7 +264,7 @@ defmodule Agentboard.Issues do
 
   @doc "What this member should know about issues and hasn't closed yet, oldest first."
   def notices(scope) do
-    with_actor(scope, fn actor ->
+    Policy.with_actor(scope, fn actor ->
       notices =
         Repo.all(
           from n in Notice,
@@ -284,15 +276,9 @@ defmodule Agentboard.Issues do
             limit: 50
         )
 
-      ids = Enum.map(notices, & &1.issue_id)
-
-      issues =
-        from([issue: i] in Moves.query(), where: i.id in ^ids)
-        |> Repo.all()
-        |> Repo.preload(:space)
-        |> Map.new(&{&1.id, &1})
-
-      for n <- notices, do: %{n | issue: issues[n.issue_id]}
+      issues = Moves.by_id(Enum.map(notices, & &1.issue_id))
+      notices = for n <- notices, do: %{n | issue: issues[n.issue_id]}
+      Repo.preload(notices, issue: :space)
     end)
   end
 
@@ -312,13 +298,6 @@ defmodule Agentboard.Issues do
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
-    end
-  end
-
-  defp with_actor(scope, fun) do
-    case Policy.actor(scope) do
-      {:ok, actor} -> fun.(actor)
-      {:error, _} -> []
     end
   end
 
@@ -418,7 +397,7 @@ defmodule Agentboard.Issues do
   the same issue.
   """
   def create_from_message(scope, chat_id, number) do
-    with {:ok, space} <- space_of(Chat, scope, :work, chat_id),
+    with {:ok, _, space, _} <- Policy.record(scope, :work, Chat, chat_id),
          true <- number in 1..0x7FFFFFFFFFFFFFFF || {:error, :not_found} do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- Policy.space(scope, :work, space.id) do
@@ -464,7 +443,7 @@ defmodule Agentboard.Issues do
 
   @doc "The issues that were made from messages in a chat, by the message's number."
   def from_messages(scope, chat_id) do
-    with {:ok, space} <- space_of(Chat, scope, :read, chat_id) do
+    with {:ok, _, space, _} <- Policy.record(scope, :read, Chat, chat_id) do
       issues =
         Repo.all(
           from [issue: i] in Moves.query(),
@@ -962,7 +941,7 @@ defmodule Agentboard.Issues do
     else
       {:error, reason} ->
         # Someone without access hears that, and not what's wrong with the text.
-        with {:ok, _} <- space_of(Issue, scope, :work, issue_id), do: {:error, reason}
+        with {:ok, _, _, _} <- Policy.record(scope, :work, Issue, issue_id), do: {:error, reason}
     end
   end
 
@@ -970,26 +949,13 @@ defmodule Agentboard.Issues do
   # again when nothing can change any more. The issue is read after that, so two members
   # who take it at the same moment can't both find it free.
   defp change(scope, action, issue_id, fun) do
-    with {:ok, space} <- space_of(Issue, scope, action, issue_id) do
+    with {:ok, _, space, _} <- Policy.record(scope, action, Issue, issue_id) do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- Policy.space(scope, action, space.id) do
-          issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue_id)
+          issue = Moves.get!(issue_id)
           fun.(Map.put(Moves.context(space, actor), :run_id, scope.run_id), issue)
         end
       end)
-    end
-  end
-
-  # The space of an issue or a chat. One that is hidden looks the same as none.
-  defp space_of(schema, scope, action, id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %{space_id: space_id} <- Repo.get(schema, id),
-         {:ok, _, %Space{} = space} <- Policy.space(scope, action, space_id) do
-      {:ok, space}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
     end
   end
 end

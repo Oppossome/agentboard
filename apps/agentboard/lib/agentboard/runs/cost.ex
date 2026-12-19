@@ -18,9 +18,11 @@ defmodule Agentboard.Runs.Cost do
 
   @doc "What was spent today, which starts at midnight UTC. `by` names a member or a space."
   def today(by) do
-    midnight = DateTime.new!(Date.utc_today(), ~T[00:00:00.000000])
-    total(from c in __MODULE__, where: ^by, where: c.at >= ^midnight)
+    total(from c in __MODULE__, where: ^by, where: c.at >= ^midnight())
   end
+
+  @doc "When today started, in UTC."
+  def midnight, do: DateTime.new!(Date.utc_today(), ~T[00:00:00.000000])
 
   @doc "All that these requests cost."
   def total(query),

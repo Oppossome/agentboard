@@ -5,7 +5,6 @@ defmodule Agentboard.Issues.WaitAlarm do
   anything.
   """
   use Oban.Worker, queue: :timers, max_attempts: 20
-  import Ecto.Query
   alias Agentboard.Events.Log
   alias Agentboard.Issues.{Issue, Moves}
   alias Agentboard.Notifications.Look
@@ -23,12 +22,12 @@ defmodule Agentboard.Issues.WaitAlarm do
 
     result =
       Log.write(space_id, fn ->
-        issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
+        issue = Moves.get!(id)
         issue = Repo.preload(issue, space: :lead)
 
         if issue.turn == turn do
           # Nobody did this, so the lead is told also when it's about their own work.
-          c = %{Moves.context(issue.space, issue.space.lead) | actor: %{id: nil}}
+          c = issue.space |> Moves.context(issue.space.lead) |> Moves.nobody()
           stage = Workflow.stage(c.flow, issue.stage)
           Moves.tell(c, issue, :wait, stage)
           # That can be all that happens, and it isn't an event.

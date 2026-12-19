@@ -57,9 +57,7 @@ defmodule Agentboard.Meetings do
   end
 
   defp with_about(meetings) do
-    ids = for %{issue_id: id} when id != nil <- meetings, do: id
-    issues = Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids)
-    issues = Map.new(issues, &{&1.id, &1})
+    issues = Moves.by_id(Enum.map(meetings, & &1.issue_id))
 
     for m <- Repo.preload(meetings, [:space, :by, :turn_of, seats: :member]),
         do: %{m | issue: issues[m.issue_id]}
@@ -88,27 +86,31 @@ defmodule Agentboard.Meetings do
 
   defp messages(meeting) do
     Repo.all(
-      from e in Event,
-        join: l in "event_links",
-        on: l.log_id == e.log_id and l.number == e.number,
-        where:
-          l.record_id == type(^meeting.id, :binary_id) and
-            e.kind in ["meeting.said", "meeting.settled"],
+      from e in events(meeting),
+        where: e.kind in ["meeting.said", "meeting.settled"],
         order_by: e.number,
         preload: :actor
     )
   end
 
+  defp said?(meeting, message_id) do
+    Repo.exists?(
+      from e in events(meeting),
+        where: e.kind == "meeting.said" and fragment("?->>'id'", e.body) == ^message_id
+    )
+  end
+
+  defp events(meeting) do
+    from e in Event,
+      join: l in "event_links",
+      on: l.log_id == e.log_id and l.number == e.number,
+      where: l.record_id == type(^meeting.id, :binary_id)
+  end
+
   @doc "Those that someone can call to a meeting, people first."
   def able(scope, space_id) do
     with {:ok, actor, space} <- Policy.space(scope, :call_meetings, space_id),
-         do: {:ok, able_for(actor, space)}
-  end
-
-  defp able_for(actor, space) do
-    for m <- Repo.all(Policy.members_who(space, :post)),
-        m.id != actor.id and (m.kind == :person or m.model != nil),
-        do: m
+         do: {:ok, Flow.able(space, actor)}
   end
 
   @doc """
@@ -140,7 +142,7 @@ defmodule Agentboard.Meetings do
   end
 
   defp members(actor, space, ids) do
-    members = for m <- able_for(actor, space), m.id in List.wrap(ids), do: m
+    members = for m <- Flow.able(space, actor), m.id in List.wrap(ids), do: m
     if members == [], do: {:error, :nobody}, else: {:ok, members}
   end
 
@@ -204,14 +206,12 @@ defmodule Agentboard.Meetings do
       with :ok <- for_people(c, meeting),
            {:ok, message_id} <- Ecto.UUID.cast(message_id),
            {:ok, text} <- Words.tidy(text, @longest) do
-        cond do
-          Enum.any?(messages(meeting), &(&1.body["id"] == message_id)) ->
-            {:unchanged, meeting}
-
-          true ->
-            if seat, do: seat(seat, :joined), else: take_seat(c, meeting)
-            {meeting, events} = Flow.say(c, Flow.read(meeting.id), message_id, :said, text)
-            {:ok, meeting, events}
+        if said?(meeting, message_id) do
+          {:unchanged, meeting}
+        else
+          if seat, do: seat(seat, :joined), else: take_seat(c, meeting)
+          {meeting, events} = Flow.say(c, Flow.read(meeting.id), message_id, :said, text)
+          {:ok, meeting, events}
         end
       else
         :error -> {:error, :invalid}
@@ -272,25 +272,21 @@ defmodule Agentboard.Meetings do
   whose minutes they haven't seen. The oldest first.
   """
   def waiting(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        Repo.all(
-          from m in Meeting,
-            join: s in Seat,
-            on: s.meeting_id == m.id and s.member_id == ^actor.id,
-            join: x in subquery(Policy.own_spaces(actor)),
-            on: x.id == m.space_id,
-            where:
-              (m.state == :open and s.answer == :invited) or
-                (m.state == :ended and is_nil(s.seen_at)),
-            order_by: m.inserted_at,
-            limit: @ended
-        )
-        |> with_about()
-
-      {:error, _} ->
-        []
-    end
+    Policy.with_actor(scope, fn actor ->
+      Repo.all(
+        from m in Meeting,
+          join: s in Seat,
+          on: s.meeting_id == m.id and s.member_id == ^actor.id,
+          join: x in subquery(Policy.own_spaces(actor)),
+          on: x.id == m.space_id,
+          where:
+            (m.state == :open and s.answer == :invited) or
+              (m.state == :ended and is_nil(s.seen_at)),
+          order_by: m.inserted_at,
+          limit: @ended
+      )
+      |> with_about()
+    end)
   end
 
   @doc "Closes the minutes of a meeting that this member has seen."
@@ -318,16 +314,7 @@ defmodule Agentboard.Meetings do
     end
   end
 
-  # One in a space that someone can't read looks the same as none.
   defp find(scope, id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %Meeting{} = meeting <- Repo.get(Meeting, id),
-         {:ok, _, _} <- Policy.space(scope, :read, meeting.space_id) do
-      {:ok, meeting}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
+    with {:ok, _, _, meeting} <- Policy.record(scope, :read, Meeting, id), do: {:ok, meeting}
   end
 end

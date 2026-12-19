@@ -138,8 +138,6 @@ defmodule AgentboardWeb.Markdown do
     fence(line) != nil or quote?(line) or bullet?(line) or ordered?(line)
   end
 
-  defp lazy?(line, depth), do: paragraph_line?(line, depth)
-
   defp fence(line) do
     case Regex.run(@fence, line) do
       [_, indent, mark, info] when mark != "```" ->
@@ -191,7 +189,7 @@ defmodule AgentboardWeb.Markdown do
   defp quote([line | rest], depth, lines) do
     cond do
       quote?(line) -> quote(rest, depth, [quoted(line) | lines])
-      lines != [] and lazy?(line, depth) -> quote(rest, depth, [line | lines])
+      lines != [] and paragraph_line?(line, depth) -> quote(rest, depth, [line | lines])
       true -> {{:quote, blocks(Enum.reverse(lines), depth + 1)}, [line | rest]}
     end
   end
@@ -290,7 +288,7 @@ defmodule AgentboardWeb.Markdown do
       indented?(line, width) ->
         item_lines(rest, width, [unindent(line, width) | lines])
 
-      not blank?(line) and not starts_block?(line) ->
+      not starts_block?(line) ->
         item_lines(rest, width, [line | lines])
 
       true ->

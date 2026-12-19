@@ -15,11 +15,14 @@ defmodule AgentboardRunner.Tools do
 
   @reads ~w(list_files read_file search)
   @writes ~w(write_file edit_file)
-  # Whoever checks work ends with one of these, and whoever does it with one of those.
-  @checks ~w(show_changes approve send_back pass_on)
-  @works ~w(write_message tick hand_in give_back)
-  # And these end the others.
-  @ends %{
+  # What only one kind of run has. Most of them end it.
+  @only %{
+    "approve" => :review,
+    "send_back" => :review,
+    "pass_on" => :review,
+    "write_message" => :work,
+    "hand_in" => :work,
+    "give_back" => :work,
     "answer" => :advise,
     "leave_to_a_person" => :advise,
     "speak" => :turn,
@@ -276,12 +279,10 @@ defmodule AgentboardRunner.Tools do
   defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
   defp allowed?("show_changes", may), do: may.compare? and may.files == :read
   defp allowed?("call_meeting", may), do: may.meet
-  defp allowed?(name, may) when is_map_key(@ends, name), do: @ends[name] == may.kind
+  defp allowed?(name, may) when is_map_key(@only, name), do: @only[name] == may.kind
   defp allowed?("hand_over", may), do: may.delegate
   defp allowed?("tick", may), do: may.kind == :work and may.checklist?
   defp allowed?("propose_split", may), do: may.kind in [:work, :plan]
-  defp allowed?(name, may) when name in @checks, do: may.kind == :review
-  defp allowed?(name, may) when name in @works, do: may.kind == :work
   defp allowed?(name, may), do: @asks[name] in may.ask
 
   @doc """
@@ -567,16 +568,8 @@ defmodule AgentboardRunner.Tools do
     end
   end
 
-  defp do_call("give_back", %{"reason" => reason}, c, _) do
-    case Desk.give_back(c.scope, reason) do
-      {:ok, _} ->
-        Desk.step(c.scope, :did, "Gave the issue back")
-        :end
-
-      other ->
-        refused(c, other)
-    end
-  end
+  defp do_call("give_back", %{"reason" => reason}, c, _),
+    do: ended(c, Desk.give_back(c.scope, reason), "Gave the issue back", nil)
 
   # `Agentboard.Desk` refuses what isn't asked any more, such as a review of an old commit.
   defp ended(c, refused, _, _) when elem(refused, 0) == :error, do: refused(c, refused)
@@ -586,16 +579,8 @@ defmodule AgentboardRunner.Tools do
     :end
   end
 
-  defp ask(c, question) do
-    case Desk.ask(c.scope, question) do
-      {:ok, _} ->
-        Desk.step(c.scope, :did, "Asked: " <> question.text, question.why)
-        :end
-
-      other ->
-        refused(c, other)
-    end
-  end
+  defp ask(c, question),
+    do: ended(c, Desk.ask(c.scope, question), "Asked: " <> question.text, question.why)
 
   # What commands left behind doesn't count for someone who can't change files.
   defp change(_, %{files: files}, _, _, _, _) when files != :change, do: {:ok, nil}

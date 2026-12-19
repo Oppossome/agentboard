@@ -72,7 +72,7 @@ defmodule AgentboardWeb.JobsLive do
         {:noreply, assign(socket, :form, form)}
 
       {:error, _} ->
-        {:noreply, refused(socket)}
+        {:noreply, only_owner(socket)}
     end
   end
 
@@ -85,7 +85,7 @@ defmodule AgentboardWeb.JobsLive do
         {:noreply, socket |> put_flash(:info, message) |> load()}
 
       _ ->
-        {:noreply, refused(socket)}
+        {:noreply, only_owner(socket)}
     end
   end
 
@@ -93,12 +93,8 @@ defmodule AgentboardWeb.JobsLive do
   defp describing(socket, name, about \\ ""),
     do: assign(socket, describing: name, about: to_form(%{"about" => about}, as: :about))
 
-  defp refused(socket) do
-    socket
-    |> put_back()
-    |> put_flash(:error, gettext("Only the owner can do that."))
-    |> load()
-  end
+  defp only_owner(socket),
+    do: socket |> refused(gettext("Only the owner can do that.")) |> load()
 
   @impl true
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}

@@ -27,7 +27,8 @@ defmodule Agentboard.Events do
   def subscribe(nil), do: {:error, :forbidden}
 
   @doc """
-  Sends `{:agentboard, {:event, space_id, number}}` for each event in a space.
+  Sends `{:agentboard, {:event, space_id, number}}` for what happens in a space, or with
+  `:message` in place of `:event` when someone only said something in a chat.
   Subscribe first and read after, then nothing falls between.
   """
   def subscribe(scope, space_id) do
@@ -45,6 +46,9 @@ defmodule Agentboard.Events do
        )}
     end
   end
+
+  @doc "How many events a page of history has, if there are more."
+  def page, do: @page
 
   @doc """
   What happened in a space, newest first, #{@page} at a time.

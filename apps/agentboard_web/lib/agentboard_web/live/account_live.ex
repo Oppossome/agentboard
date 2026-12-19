@@ -45,14 +45,12 @@ defmodule AgentboardWeb.AccountLive do
         {:noreply, assign(socket, :errors, errors)}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+        {:noreply, refused(socket)}
     end
   end
 
   @impl true
   def handle_info({:agentboard, _}, socket), do: {:noreply, socket}
-
-  defp messages(errors, field), do: for({^field, error} <- errors, do: translate_error(error))
 
   @impl true
   def render(assigns) do
@@ -96,7 +94,7 @@ defmodule AgentboardWeb.AccountLive do
           id={"account_#{field}_#{@round}"}
           name={"account[#{field}]"}
           value=""
-          errors={messages(@errors, field)}
+          errors={errors_on(@errors, field)}
           type="password"
           label={label}
           autocomplete={complete}

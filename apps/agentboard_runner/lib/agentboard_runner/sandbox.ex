@@ -90,9 +90,13 @@ defmodule AgentboardRunner.Sandbox do
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/ssl/certs/ca-bundle.crt",
         "/etc/pki/tls/certs/ca-bundle.crt"
-      ] ++ Path.wildcard("/nix/store/*/etc/ssl/certs/ca-bundle.crt")
+      ]
 
-    case Enum.find(candidates, &(&1 && File.regular?(&1))) do
+    usable? = &(&1 && File.regular?(&1))
+
+    # The Nix store can be huge, so only when there's nothing else.
+    case Enum.find(candidates, usable?) ||
+           Enum.find(Path.wildcard("/nix/store/*/etc/ssl/certs/ca-bundle.crt"), usable?) do
       nil ->
         nil
 

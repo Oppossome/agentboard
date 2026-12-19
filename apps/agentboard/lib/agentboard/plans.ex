@@ -8,29 +8,24 @@ defmodule Agentboard.Plans do
   the space can, and not only who was asked.
   """
   import Ecto.Query
-  alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.{Issue, Moves, Plan, Planning, Words}
-  alias Agentboard.{Policy, Repo}
+  alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
 
   @doc "The plans that wait for this member, the oldest first."
   def waiting(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        Repo.all(
-          from p in Plan,
-            join: s in subquery(Policy.own_spaces(actor)),
-            on: s.id == p.space_id,
-            where: p.state == :open and p.to_id == ^actor.id,
-            order_by: p.updated_at
-        )
-        |> load()
-
-      {:error, _} ->
-        []
-    end
+    Policy.with_actor(scope, fn actor ->
+      Repo.all(
+        from p in Plan,
+          join: s in subquery(Policy.own_spaces(actor)),
+          on: s.id == p.space_id,
+          where: p.state == :open and p.to_id == ^actor.id,
+          order_by: p.updated_at
+      )
+      |> load()
+    end)
   end
 
   @doc "One plan."
@@ -40,39 +35,39 @@ defmodule Agentboard.Plans do
 
   @doc "What agents proposed in a chat, by the number of the message that it belongs to."
   def in_chat(scope, chat_id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(chat_id),
-         %Chat{} = chat <- Repo.get(Chat, id),
-         {:ok, _, _} <- Policy.space(scope, :read, chat.space_id) do
-      plans = load(Repo.all(from p in Plan, where: p.chat_id == ^id and p.state != :withdrawn))
+    with {:ok, chat} <- Chats.get(scope, chat_id) do
+      plans =
+        load(Repo.all(from p in Plan, where: p.chat_id == ^chat.id and p.state != :withdrawn))
+
       {:ok, Map.new(plans, &{&1.message_number, &1})}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
     end
   end
 
   # With the issue and its own name, and the message. A message has the id of its run.
   defp load(plans) do
     plans = Repo.preload(plans, [:space, :chat, :member, :to, :answered_by])
-    ids = for %{issue_id: id} when id != nil <- plans, do: id
-
-    issues =
-      Map.new(Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids), &{&1.id, &1})
-
-    runs = for %{chat_id: id, run_id: run_id} when id != nil <- plans, do: run_id
-
-    messages =
-      Map.new(
-        Repo.all(
-          from e in Event,
-            where: e.space_id in ^Enum.map(plans, & &1.space_id),
-            where: fragment("?->>'id'", e.body) in ^runs and e.kind == "message.posted",
-            select: {fragment("?->>'id'", e.body), e.number}
-        )
-      )
-
+    issues = Moves.by_id(Enum.map(plans, & &1.issue_id))
+    messages = messages(for p <- plans, p.chat_id != nil, do: p)
     for p <- plans, do: %{p | issue: issues[p.issue_id], message_number: messages[p.run_id]}
+  end
+
+  # The numbers of the messages that came with these plans, by run.
+  defp messages([]), do: %{}
+
+  defp messages(plans) do
+    Map.new(
+      Repo.all(
+        from e in Event,
+          join: l in "event_logs",
+          on: l.id == e.log_id,
+          # The index on the ids of messages starts with the log and who wrote them.
+          where: l.space_id in type(^Enum.map(plans, & &1.space_id), {:array, :binary_id}),
+          where: e.actor_id in ^Enum.map(plans, & &1.member_id),
+          where: fragment("?->>'id'", e.body) in ^Enum.map(plans, & &1.run_id),
+          where: e.kind == "message.posted",
+          select: {fragment("?->>'id'", e.body), e.number}
+      )
+    )
   end
 
   @doc "The agents that can be asked for a plan in a space, the planners first."
@@ -86,12 +81,12 @@ defmodule Agentboard.Plans do
   on it can propose that themselves.
   """
   def ask(scope, issue_id, agent_id) do
-    with {:ok, issue} <- find_issue(scope, issue_id),
+    with {:ok, _, _, issue} <- Policy.record(scope, :read, Issue, issue_id),
          {:ok, _, space} <- Policy.space(scope, :work, issue.space_id) do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- person(scope, space.id) do
           c = Moves.context(space, actor)
-          issue = Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^issue.id)
+          issue = Moves.get!(issue.id)
           agent = Enum.find(Planning.agents(space), &(&1.id == agent_id))
 
           cond do
@@ -116,7 +111,7 @@ defmodule Agentboard.Plans do
   def change(scope, id, version, change) do
     decide(scope, id, version, fn c, plan ->
       with {:ok, parts} <- changed(c, plan.parts, change) do
-        {:ok, plan} = Planning.change_open(c, plan, %{parts: parts})
+        {:ok, plan} = Planning.change_open(plan, %{parts: parts})
         {:ok, plan, Planning.event(c, plan, "plan.changed", %{"count" => length(parts)})}
       end
     end)
@@ -185,18 +180,7 @@ defmodule Agentboard.Plans do
 
   defp with_events({plan, events}), do: {:ok, plan, events}
 
-  defp find_issue(scope, id), do: find(scope, id, Issue)
-
-  # One in a space that someone can't read looks the same as none.
-  defp find(scope, id, schema \\ Plan) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %{space_id: space_id} = found <- Repo.get(schema, id),
-         {:ok, _, _} <- Policy.space(scope, :read, space_id) do
-      {:ok, found}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
+  defp find(scope, id) do
+    with {:ok, _, _, plan} <- Policy.record(scope, :read, Plan, id), do: {:ok, plan}
   end
 end

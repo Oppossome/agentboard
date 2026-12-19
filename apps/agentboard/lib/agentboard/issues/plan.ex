@@ -23,6 +23,8 @@ defmodule Agentboard.Issues.Plan do
 
   @type t :: %__MODULE__{}
 
+  # While it's one of these, nobody has decided.
+  @pending [:asked, :open]
   @most_parts 20
   @most_items 20
   @item_length 300
@@ -47,7 +49,10 @@ defmodule Agentboard.Issues.Plan do
   end
 
   @doc "Those that aren't over yet."
-  def pending, do: from(p in __MODULE__, where: p.state in [:asked, :open])
+  def pending, do: from(p in __MODULE__, where: p.state in @pending)
+
+  @doc "Whether there is a plan and it isn't over yet."
+  def pending?(plan), do: plan != nil and plan.state in @pending
 
   @doc """
   Reads the parts that an agent wrote, with the names of `workers` who could do them.

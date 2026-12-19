@@ -15,29 +15,23 @@ defmodule Agentboard.Questions do
 
   @doc "The questions that wait for this member, the oldest first."
   def waiting(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        questions =
-          Repo.all(
-            from q in Question.open(),
-              join: s in subquery(Policy.own_spaces(actor)),
-              on: s.id == q.space_id,
-              where: q.to_id == ^actor.id,
-              order_by: q.inserted_at,
-              preload: [:space, :member, :to]
-          )
+    Policy.with_actor(scope, fn actor ->
+      questions =
+        Repo.all(
+          from q in Question.open(),
+            join: s in subquery(Policy.own_spaces(actor)),
+            on: s.id == q.space_id,
+            where: q.to_id == ^actor.id,
+            order_by: q.inserted_at,
+            preload: [:space, :member, :to]
+        )
 
-        with_about(questions)
-
-      {:error, _} ->
-        []
-    end
+      with_about(questions)
+    end)
   end
 
   defp with_about(questions) do
-    ids = for %{issue_id: id} when id != nil <- questions, do: id
-    issues = Repo.all(from [issue: i] in Moves.query(), where: i.id in ^ids)
-    issues = Map.new(issues, &{&1.id, &1})
+    issues = Moves.by_id(Enum.map(questions, & &1.issue_id))
 
     for q <- Repo.preload(questions, [:meeting, :chat]) do
       issue = issues[q.issue_id]
@@ -51,28 +45,24 @@ defmodule Agentboard.Questions do
   person asked.
   """
   def asked(scope) do
-    case Policy.actor(scope) do
-      {:ok, actor} ->
-        Repo.all(
-          from q in Question,
-            join: s in subquery(Policy.own_spaces(actor)),
-            on: s.id == q.space_id,
-            join: m in assoc(q, :member),
-            where: q.member_id == ^actor.id or q.given_by_id == ^actor.id,
-            where:
-              (q.state == :open and q.to_id != ^actor.id) or
-                (q.state == :answered and is_nil(q.seen_at) and
-                   (is_nil(q.answered_by_id) or q.answered_by_id != ^actor.id) and
-                   (q.member_id == ^actor.id or m.kind == :agent)),
-            order_by: q.inserted_at,
-            limit: 50,
-            preload: [:space, :member, :to, :answered_by]
-        )
-        |> with_about()
-
-      {:error, _} ->
-        []
-    end
+    Policy.with_actor(scope, fn actor ->
+      Repo.all(
+        from q in Question,
+          join: s in subquery(Policy.own_spaces(actor)),
+          on: s.id == q.space_id,
+          join: m in assoc(q, :member),
+          where: q.member_id == ^actor.id or q.given_by_id == ^actor.id,
+          where:
+            (q.state == :open and q.to_id != ^actor.id) or
+              (q.state == :answered and is_nil(q.seen_at) and
+                 (is_nil(q.answered_by_id) or q.answered_by_id != ^actor.id) and
+                 (q.member_id == ^actor.id or m.kind == :agent)),
+          order_by: q.inserted_at,
+          limit: 50,
+          preload: [:space, :member, :to, :answered_by]
+      )
+      |> with_about()
+    end)
   end
 
   @doc "Closes an answer that this member has seen."
@@ -138,15 +128,8 @@ defmodule Agentboard.Questions do
   end
 
   defp about(scope, {:issue, id}) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %{} = issue <- Repo.one(from [issue: i] in Moves.query(), where: i.id == ^id),
-         {:ok, _, _} <- Policy.space(scope, :read, issue.space_id) do
-      {:ok, issue.space_id, [issue: issue]}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
+    with {:ok, _, space, issue} <- Policy.record(scope, :read, Moves.query(), id),
+         do: {:ok, space.id, [issue: issue]}
   end
 
   @doc "The people who may answer a question, the lead first."
@@ -240,16 +223,7 @@ defmodule Agentboard.Questions do
     end
   end
 
-  # One in a space that someone can't read looks the same as none.
   defp find(scope, id) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %Question{} = question <- Repo.get(Question, id),
-         {:ok, _, _} <- Policy.space(scope, :read, question.space_id) do
-      {:ok, question}
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
-    end
+    with {:ok, _, _, question} <- Policy.record(scope, :read, Question, id), do: {:ok, question}
   end
 end

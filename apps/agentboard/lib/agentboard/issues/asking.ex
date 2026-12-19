@@ -46,16 +46,16 @@ defmodule Agentboard.Issues.Asking do
         if claim && question.holds, do: Moves.stop_time(issue)
 
         body = %{"kind" => "#{question.kind}", "question" => question.text, "asked" => to.name}
-        c = if asked_by, do: c, else: %{c | actor: %{id: nil}}
+        c = if asked_by, do: c, else: Moves.nobody(c)
         {:ok, question, event(c, issue, question, "asked", body)}
     end
   end
 
-  @doc "The issue that a question is about, or `nil`."
+  @doc "The issue that a question, a plan or a meeting is about, or `nil`."
   def issue(%{issue_id: nil}), do: nil
 
   def issue(%{issue_id: id}),
-    do: Repo.one!(from [issue: i] in Moves.query(), where: i.id == ^id)
+    do: Moves.get!(id)
 
   # What happens to a question about an issue is in the history of that.
   defp event(c, nil, question, what, body) do
@@ -125,10 +125,7 @@ defmodule Agentboard.Issues.Asking do
   def agents(_, %{meeting_id: id}, _) when id != nil, do: []
 
   def agents(space, question, job) do
-    able =
-      from m in Policy.members_who(space, :post),
-        where: m.kind == :agent and not is_nil(m.model)
-
+    able = Policy.agents_who(space, :post)
     able = if question.member_id, do: where(able, [m], m.id != ^question.member_id), else: able
     Repo.all(if job, do: where(able, [m], m.job == ^job), else: able)
   end

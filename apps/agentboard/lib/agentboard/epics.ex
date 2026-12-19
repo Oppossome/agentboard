@@ -99,17 +99,11 @@ defmodule Agentboard.Epics do
     do: {actor.id, kind, Map.put(body, "epic", epic.name), [epic.id]}
 
   defp write(scope, id, fun) do
-    with {:ok, _} <- Policy.actor(scope),
-         {:ok, id} <- Ecto.UUID.cast(id),
-         %Epic{space_id: space_id} <- Repo.get(Epic, id),
-         {:ok, _, _} <- Policy.space(scope, :work, space_id) do
-      Log.write(space_id, fn ->
-        with {:ok, actor, space} <- Policy.space(scope, :work, space_id),
-             do: fun.(actor, space, Repo.get!(Epic, id))
+    with {:ok, _, space, epic} <- Policy.record(scope, :work, Epic, id) do
+      Log.write(space.id, fn ->
+        with {:ok, actor, space} <- Policy.space(scope, :work, space.id),
+             do: fun.(actor, space, Repo.get!(Epic, epic.id))
       end)
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :not_found}
     end
   end
 end

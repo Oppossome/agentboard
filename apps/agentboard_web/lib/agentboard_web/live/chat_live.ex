@@ -38,7 +38,6 @@ defmodule AgentboardWeb.ChatLive do
         id: id,
         chat_id: params["chat"],
         at: at(params),
-        here: nil,
         thread: nil,
         first: nil,
         last: 0,
@@ -68,7 +67,7 @@ defmodule AgentboardWeb.ChatLive do
   # The address names a message, or nothing. A message comes with its thread, which
   # opens beside the chat; a message that is a reply shows in the thread of it.
   defp open(%{assigns: %{at: nil}} = socket),
-    do: assign(socket, here: nil, thread: nil, askable: nil)
+    do: assign(socket, thread: nil, askable: nil)
 
   defp open(
          %{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket
@@ -78,15 +77,18 @@ defmodule AgentboardWeb.ChatLive do
     else
       case Chats.thread(scope, chat.id, at) do
         {:ok, thread} ->
-          socket |> assign(here: thread.top.number, thread: thread, askable: nil) |> load_asking()
+          socket |> assign(thread: thread, askable: nil) |> load_asking()
 
         {:error, _} ->
-          assign(socket, here: nil, thread: nil, askable: nil)
+          assign(socket, thread: nil, askable: nil)
       end
     end
   end
 
   defp open(socket), do: socket
+
+  # The top message of the thread beside the chat, which stands out in the chat too.
+  defp here(thread), do: thread && thread.top.number
 
   # What someone has to answer in the thread beside the chat.
   defp load_asking(%{assigns: %{thread: nil}} = socket), do: assign(socket, :asking, [])
@@ -103,18 +105,12 @@ defmodule AgentboardWeb.ChatLive do
   defp beside?(_thread, _at), do: false
 
   # The message to open at, when the address names one.
-  defp at(%{"at" => at}) when is_binary(at) do
-    case Integer.parse(at) do
-      {n, ""} when n in @numbers -> n
-      _ -> nil
-    end
-  end
-
+  defp at(%{"at" => at}) when is_binary(at), do: message_number(at)
   defp at(_), do: nil
 
-  # The message a reply answers, when the box says. Nothing is a top message.
-  defp replied_to(asked) do
-    case asked |> to_string() |> Integer.parse() do
+  # A message in what a browser sent, or nothing.
+  defp message_number(text) do
+    case Integer.parse(text) do
       {n, ""} when n in @numbers -> n
       _ -> nil
     end
@@ -135,24 +131,17 @@ defmodule AgentboardWeb.ChatLive do
             m.id != scope.member.id,
             do: %{name: m.name, kind: m.kind, initials: initials(m.name)}
 
-      socket =
-        assign(socket,
-          page_title: "#{chat.name} · #{space.name}",
-          space: space,
-          chats: chats,
-          chat: chat,
-          count: length(members),
-          speak: settings.speak,
-          names: Map.new(members, &{&1.id, &1.name}),
-          workers: for(w <- workers, do: {w.name, w.id}),
-          mentionable: mentionable
-        )
-
-      if connected?(socket) do
-        push_event(socket, "mentionable", %{members: mentionable})
-      else
-        socket
-      end
+      assign(socket,
+        page_title: "#{chat.name} · #{space.name}",
+        space: space,
+        chats: chats,
+        chat: chat,
+        count: length(members),
+        speak: settings.speak,
+        names: Map.new(members, &{&1.id, &1.name}),
+        workers: for(w <- workers, do: {w.name, w.id}),
+        mentionable: mentionable
+      )
     else
       _ -> leave_hidden(socket)
     end
@@ -161,7 +150,9 @@ defmodule AgentboardWeb.ChatLive do
   defp chat([general | _], nil), do: general
   defp chat(chats, id), do: Enum.find(chats, &(&1.id == id))
 
-  defp load_messages(%{assigns: %{current_scope: scope, chat: chat, here: here}} = socket) do
+  defp load_messages(%{assigns: %{current_scope: scope, chat: chat, thread: thread}} = socket) do
+    here = here(thread)
+
     # A message in the address is where the chat opens; in a thread, its top message is.
     {opts, last} =
       case had(socket) do
@@ -254,7 +245,7 @@ defmodule AgentboardWeb.ChatLive do
   defp seen(%{id: id} = record), do: {id, Map.get(record, :version), Map.get(record, :state)}
 
   defp show_again(%{assigns: assigns} = socket, number) do
-    case Chats.recent(assigns.current_scope, assigns.chat.id, before: number + 1) do
+    case Chats.recent(assigns.current_scope, assigns.chat.id, before: number + 1, limit: 1) do
       {:ok, messages, _} ->
         stream_insert(socket, :messages, List.last(messages), update_only: true)
 
@@ -266,18 +257,16 @@ defmodule AgentboardWeb.ChatLive do
   # Asks for everything after the last one, also when the news of one got lost.
   # Top messages and replies are asked for from the same point, so neither can hide the
   # other when both came in while the news was away.
-  defp catch_up(%{assigns: assigns} = socket), do: catch_up(socket, assigns.last)
-
-  defp catch_up(%{assigns: assigns} = socket, from) do
+  defp catch_up(%{assigns: %{last: from}} = socket) do
     {socket, top} = catch_up_tops(socket, from)
     {socket, reply} = catch_up_replies(socket, from)
-    assign(socket, last: Enum.max([assigns.last || from, top || from, reply || from]))
+    assign(socket, last: max(top, reply))
   end
 
   defp catch_up_tops(%{assigns: assigns} = socket, from) do
     case Chats.since(assigns.current_scope, assigns.chat.id, from) do
       {:ok, [], _} ->
-        {socket, nil}
+        {socket, from}
 
       {:ok, messages, more?} ->
         to = number(List.last(messages))
@@ -290,7 +279,7 @@ defmodule AgentboardWeb.ChatLive do
         if more?, do: catch_up_tops(socket, to), else: {socket, to}
 
       {:error, _} ->
-        {leave_hidden(socket), nil}
+        {leave_hidden(socket), from}
     end
   end
 
@@ -299,7 +288,7 @@ defmodule AgentboardWeb.ChatLive do
   defp catch_up_replies(%{assigns: assigns} = socket, from) do
     case Chats.replies_since(assigns.current_scope, assigns.chat.id, from) do
       {:ok, [], _} ->
-        {socket, nil}
+        {socket, from}
 
       {:ok, replies, more?} ->
         to = number(List.last(replies))
@@ -313,7 +302,7 @@ defmodule AgentboardWeb.ChatLive do
         if more?, do: catch_up_replies(socket, to), else: {socket, to}
 
       {:error, _} ->
-        {leave_hidden(socket), nil}
+        {leave_hidden(socket), from}
     end
   end
 
@@ -345,7 +334,8 @@ defmodule AgentboardWeb.ChatLive do
 
   @impl true
   def handle_event("post", params, %{assigns: assigns} = socket) do
-    to = replied_to(params["reply_to"])
+    # Without one it's a top message.
+    to = message_number("#{params["reply_to"]}")
 
     case Chats.post(assigns.current_scope, assigns.chat.id, params["id"], params["text"], to) do
       # The message goes along with the answer, so it takes the place of the waiting one.
@@ -392,7 +382,7 @@ defmodule AgentboardWeb.ChatLive do
         {:noreply, put_flash(socket, :info, gettext("%{ref} is on the board", ref: issue.ref))}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+        {:noreply, refused(socket)}
     end
   end
 
@@ -404,12 +394,7 @@ defmodule AgentboardWeb.ChatLive do
           put_flash(socket, :info, text)
 
         {:error, reason} ->
-          message =
-            if reason == :moved,
-              do: gettext("It changed in the meantime, so have another look."),
-              else: gettext("That didn't work. Try again.")
-
-          socket |> put_back() |> put_flash(:error, message)
+          refused(socket, if(reason == :moved, do: problem(reason)))
       end
 
     {:noreply, load_made(socket)}
@@ -440,27 +425,13 @@ defmodule AgentboardWeb.ChatLive do
         {:noreply, socket |> assign(:askable, nil) |> put_flash(:info, message) |> load_made()}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+        {:noreply, refused(socket)}
     end
   end
 
-  def handle_event(event, params, %{assigns: assigns} = socket)
-      when event in ~w(answer pass-question) do
-    socket =
-      case QuestionParts.act(assigns.current_scope, event, params) do
-        :nothing ->
-          socket
-
-        {:ok, done} ->
-          text = QuestionParts.done(done, assigns.names, assigns.current_scope.member.id)
-          socket |> assign(:answer, to_form(%{}, as: :answer)) |> put_flash(:info, text)
-
-        {:error, _} ->
-          message = gettext("It changed in the meantime, so have another look.")
-          socket |> put_back() |> put_flash(:error, message)
-      end
-
-    {:noreply, load_made(socket)}
+  def handle_event(event, params, socket) when event in ~w(answer pass-question) do
+    {:noreply,
+     socket |> QuestionParts.answered(event, params, fn _ -> problem(:moved) end) |> load_made()}
   end
 
   def handle_event("bring-back", _params, %{assigns: assigns} = socket) do
@@ -469,7 +440,7 @@ defmodule AgentboardWeb.ChatLive do
         {:noreply, load(socket)}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, gettext("That didn't work. Try again."))}
+        {:noreply, refused(socket)}
     end
   end
 
@@ -480,11 +451,13 @@ defmodule AgentboardWeb.ChatLive do
           put_flash(socket, :info, gettext("You joined %{space}", space: space.name))
 
         {:error, _} ->
-          put_flash(socket, :error, gettext("That didn't work. Try again."))
+          refused(socket)
       end
 
     {:noreply, load(socket)}
   end
+
+  defp problem(:moved), do: gettext("It changed in the meantime, so have another look.")
 
   # Says so when a mention doesn't do what the writer may expect.
   defp tell(socket, %{told: told, absent: absent}) do
@@ -515,6 +488,8 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   @impl true
+  def handle_info({:agentboard, {:message, _, _}}, socket), do: {:noreply, catch_up(socket)}
+
   def handle_info({:agentboard, {:event, _, _}}, socket),
     do: {:noreply, socket |> catch_up() |> load_made()}
 
@@ -549,7 +524,7 @@ defmodule AgentboardWeb.ChatLive do
         <span><b>{gettext("Meeting now:")}</b> {@meeting_now.title}</span>
         <.button class="btn small" navigate={meeting_path(@meeting_now)}>{gettext("Go to it")}</.button>
       </div>
-      <div id="talk" class="msgs" phx-hook=".Talk" data-at={@here}>
+      <div id="talk" class="msgs" phx-hook=".Talk" data-at={here(@thread)}>
         <div :if={@earlier?} class="earlier">
           <.button id="earlier" class="btn small" phx-click="earlier">
             {gettext("Show earlier")}
@@ -569,7 +544,7 @@ defmodule AgentboardWeb.ChatLive do
             class={[
               "msg",
               mine?(message, @current_scope) && "forme",
-              message.number == @here && "here"
+              message.number == here(@thread) && "here"
             ]}
             data-number={message.number}
             data-mention={mine?(message, @current_scope)}
@@ -619,7 +594,6 @@ defmodule AgentboardWeb.ChatLive do
       <.composer
         :if={:post in @space.may && !@chat.archived_at}
         id="composer"
-        event="post"
         keep={"chat:#{@current_scope.member.id}:#{@chat.id}"}
         list="#waiting"
         messages="#messages"
@@ -778,9 +752,8 @@ defmodule AgentboardWeb.ChatLive do
         mounted() {
           this.box = this.el.querySelector("textarea")
           this.suggestions = this.el.querySelector(".mentions")
-          this.event = this.el.dataset.event || "post"
-          this.listSelector = this.el.dataset.list || "#waiting"
-          this.messagesSelector = this.el.dataset.messages || "#messages"
+          this.listSelector = this.el.dataset.list
+          this.messagesSelector = this.el.dataset.messages
           this.members = []
           this.membersJson = "[]"
           this.options = []
@@ -788,10 +761,6 @@ defmodule AgentboardWeb.ChatLive do
 
           this.enter(true)
 
-          this.handleEvent("mentionable", ({members}) => {
-            this.members = members || []
-            if (document.activeElement === this.box) this.suggest()
-          })
           this.box.addEventListener("input", () => { this.save(); this.suggest() })
           this.box.addEventListener("keydown", e => this.key(e))
           this.box.addEventListener("click", () => this.close())
@@ -1014,7 +983,7 @@ defmodule AgentboardWeb.ChatLive do
           const sent = this.replyTo
             ? {...message, reply_to: Number(this.replyTo)}
             : message
-          this.pushEvent(this.event, sent).then(({sent}) => {
+          this.pushEvent("post", sent).then(({sent}) => {
             if (!this.waiting.some(m => m.id === message.id)) return
             if (!sent) this.box.value = [message.text, this.box.value].filter(Boolean).join("\n")
             this.done([message.id])
@@ -1101,7 +1070,6 @@ defmodule AgentboardWeb.ChatLive do
   end
 
   attr :id, :string, required: true
-  attr :event, :string, required: true
   attr :keep, :string, default: nil
   attr :list, :string, required: true
   attr :messages, :string, required: true
@@ -1119,7 +1087,6 @@ defmodule AgentboardWeb.ChatLive do
       phx-hook=".Composer"
       phx-update="ignore"
       data-keep={@keep}
-      data-event={@event}
       data-list={@list}
       data-messages={@messages}
       data-members={if @mentionable, do: Jason.encode!(@mentionable)}
@@ -1266,7 +1233,6 @@ defmodule AgentboardWeb.ChatLive do
         <.composer
           :if={:post in @space.may && !@chat.archived_at}
           id="thread-composer"
-          event="post"
           list="#thread-waiting"
           messages="#thread-replies"
           mentions="thread-mentions"

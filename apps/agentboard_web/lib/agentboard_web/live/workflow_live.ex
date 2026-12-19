@@ -266,7 +266,7 @@ defmodule AgentboardWeb.WorkflowLive do
   # Loads again, so that a choice that was refused doesn't stay on the screen.
   defp refuse(socket, problems) do
     text = problems |> Enum.map(&problem/1) |> Enum.uniq() |> Enum.join(" ")
-    {:noreply, socket |> put_back() |> assign(:sure, nil) |> put_flash(:error, text) |> load()}
+    {:noreply, socket |> assign(:sure, nil) |> refused(text) |> load()}
   end
 
   defp problem(:ends), do: gettext("The first stage stays first, and the last stays last.")
@@ -749,25 +749,9 @@ defmodule AgentboardWeb.WorkflowLive do
           <b>{gettext("Failed too often")}</b>
           <span class="d">{gettext("Then a person decides what happens")}</span>
         </span>
-        <div class="num">
-          <button
-            id="limit-less"
-            type="button"
-            phx-click="limit"
-            phx-value-by="-1"
-            aria-label={gettext("Less")}
-            disabled={!@may? || @stage.limit == 1}
-          >−</button>
-          <output>{ngettext("1 time", "%{count} times", @stage.limit)}</output>
-          <button
-            id="limit-more"
-            type="button"
-            phx-click="limit"
-            phx-value-by="1"
-            aria-label={gettext("More")}
-            disabled={!@may? || @stage.limit == Workflow.most_failures()}
-          >+</button>
-        </div>
+        <.amount id="limit" at={@stage.limit} least={1} most={Workflow.most_failures()} may?={@may?}>
+          {ngettext("1 time", "%{count} times", @stage.limit)}
+        </.amount>
       </div>
 
       <div :if={@middle? && @may?} class="acts">

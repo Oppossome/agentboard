@@ -15,7 +15,7 @@ defmodule AgentboardWeb.LinkHTML do
           id="account_password"
           name="account[password]"
           value=""
-          errors={messages(@form, :password)}
+          errors={errors_on(@form.errors, :password)}
           type="password"
           label={gettext("New password, at least 12 characters")}
           autocomplete="new-password"
@@ -26,7 +26,7 @@ defmodule AgentboardWeb.LinkHTML do
           id="account_again"
           name="account[again]"
           value=""
-          errors={messages(@form, :again)}
+          errors={errors_on(@form.errors, :again)}
           type="password"
           label={gettext("The same again")}
           autocomplete="new-password"
@@ -47,6 +47,4 @@ defmodule AgentboardWeb.LinkHTML do
     </Layouts.door>
     """
   end
-
-  defp messages(form, field), do: for({^field, error} <- form.errors, do: translate_error(error))
 end
