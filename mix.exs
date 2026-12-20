@@ -8,8 +8,14 @@ defmodule Agentboard.Umbrella.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
+      releases: releases(),
       listeners: [Phoenix.CodeReloader]
     ]
+  end
+
+  # What the Dockerfile builds. Agents work with `mix agentboard.runner`, so that isn't in it.
+  defp releases do
+    [agentboard: [applications: [agentboard: :permanent, agentboard_web: :permanent]]]
   end
 
   def cli do

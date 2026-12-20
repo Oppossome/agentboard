@@ -6,6 +6,8 @@ pkgs.mkShell {
     (pkgs.postgresql.withPackages (ps: [ ps.pgvector ]))
     # For the projects that agents work on.
     pkgs.git
+    # For the tests of the mock-up.
+    pkgs.zsh
   ]
     # The sandbox for agents. It only exists for Linux.
     ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap

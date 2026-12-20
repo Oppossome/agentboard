@@ -1,0 +1,6 @@
+#!/bin/sh
+# Brings the database up to date and starts the server.
+set -eu
+cd "$(dirname "$0")"
+./agentboard eval Agentboard.Release.migrate
+exec ./agentboard start

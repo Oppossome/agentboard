@@ -30,6 +30,8 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - Tell other programs that something happened through `Log` or `Agentboard.Relay`. A plain PubSub broadcast stays in one program
 - What needs a person gets into `Agentboard.Inbox`, and notifications come from there by themselves. Never send one from somewhere else. A new kind of thing in the inbox needs an `item` there and words in `InboxParts.in_words/1`. If it gets there without an event, call `Notifications.Look.at_member/1`
 - What a browser gives as its address is called by the server, so check it with `Notifications.Browser.new/1`
+- All tables up to now are made by one migration, `all_tables`. Databases have it already, so never change it: each change is a new migration
+- `.github/workflows/ci.yaml` runs the same `make precommit` as you do, and publishes an image from `main`. When `nixpkgs` gets newer here, change its version there too. After a change to `config/runtime.exs`, the `Dockerfile` or a dependency, run `make image`
 - `PGPORT` has no effect on Ecto. To use another database, set `port` in the configuration of the repo
 - For a choice that is saved at once, use `pick` or `switch` from `Workplace`, and `put_back` after a refusal. A browser keeps a refused choice otherwise
 - Never use `phx-value-value`: a browser sends the value of the button in its place. Tests of LiveView don't notice, so try new buttons in a browser

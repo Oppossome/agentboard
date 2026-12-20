@@ -69,7 +69,21 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
+  # Links are made from it, and only pages from there can connect.
+  address =
+    System.get_env("AGENTBOARD_URL") ||
+      raise """
+      environment variable AGENTBOARD_URL is missing.
+      It's the address that people open, such as https://agentboard.example.com
+      """
+
+  %URI{scheme: scheme, host: host, port: port} = URI.parse(address)
+
+  if scheme not in ["http", "https"] or host in [nil, ""],
+    do: raise("AGENTBOARD_URL has to start with http:// or https://, but it is #{address}")
+
   config :agentboard_web, AgentboardWeb.Endpoint,
+    url: [scheme: scheme, host: host, port: port],
     http: [
       # Enable IPv6 and bind on all interfaces.
       # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
@@ -77,15 +91,10 @@ if config_env() == :prod do
     ],
     secret_key_base: secret_key_base
 
-  # ## Using releases
-  #
-  # If you are doing OTP releases, you need to instruct Phoenix
-  # to start each relevant endpoint:
-  #
-  #     config :agentboard_web, AgentboardWeb.Endpoint, server: true
-  #
-  # Then you can assemble a release by calling `mix release`.
-  # See `mix help release` for more information.
+  # A release has no `mix phx.server` that would say so. RELEASE_NAME is only set in one, and
+  # RELEASE_COMMAND is something else for `eval`.
+  if System.get_env("RELEASE_NAME") && System.get_env("RELEASE_COMMAND") == "start",
+    do: config(:agentboard_web, AgentboardWeb.Endpoint, server: true)
 
   # ## SSL Support
   #

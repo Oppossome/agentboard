@@ -15,6 +15,25 @@ defmodule AgentboardWeb.Setup do
       else: []
   end
 
+  @doc """
+  Prints a link with which the owner chooses a new password. `mix agentboard.owner` calls it,
+  and in a release `bin/agentboard rpc AgentboardWeb.Setup.owner_link`.
+  """
+  def owner_link do
+    case Agentboard.Install.owner_link() do
+      {:ok, token} ->
+        IO.puts("""
+
+        Open this link to choose a password. It works once, within #{Accounts.link_days()} days:
+
+            #{url(~p"/link/#{token}")}
+        """)
+
+      {:error, :no_owner} ->
+        {:error, "There is no owner yet. Start the server: it prints a link to become the owner."}
+    end
+  end
+
   def announce do
     if token = Accounts.setup_token() do
       IO.puts("""

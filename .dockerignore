@@ -1,0 +1,11 @@
+# Only what the image is built from. So keys, projects and builds of this computer never get in.
+*
+!apps
+!config
+!mix.exs
+!mix.lock
+!rel
+apps/*/test
+apps/*/tmp
+apps/agentboard_web/priv/static/assets
+apps/agentboard_web/priv/static/cache_manifest.json

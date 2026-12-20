@@ -49,6 +49,10 @@ defmodule AgentboardWeb.NotificationsBrowserTest do
     meeting
   end
 
+  # A real one comes seconds later. Until the open page knows about it too, it would take it away.
+  defp wait_for_page(c),
+    do: Browser.wait(c.page, "document.getElementById('still').dataset.still")
+
   # What the server sends now, brought to the browser.
   defp arrive(c) do
     PushService.answer(201)
@@ -67,6 +71,7 @@ defmodule AgentboardWeb.NotificationsBrowserTest do
              key |> Base.url_decode64!(padding: false) |> Base.encode64()
 
     colors = meet(c, "Colors")
+    wait_for_page(c)
     arrive(c)
     first = "Something needs you|/spaces/#{c.space.id}/meetings/#{colors.id}"
     wait_for(c, first)
@@ -77,6 +82,7 @@ defmodule AgentboardWeb.NotificationsBrowserTest do
 
     # And nothing stays when someone logs out.
     meet(c, "Shapes")
+    wait_for_page(c)
     arrive(c)
     Browser.wait(c.page, "#{@shown}.then(all => all !== '')")
     go(c.page, c.port, "/account")

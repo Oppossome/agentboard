@@ -10,7 +10,6 @@ defmodule Mix.Tasks.Agentboard.Owner do
   """
   use Boundary, classify_to: AgentboardWeb
   use Mix.Task
-  use AgentboardWeb, :verified_routes
 
   @requirements ["app.start"]
 
@@ -19,19 +18,6 @@ defmodule Mix.Tasks.Agentboard.Owner do
     # Otherwise the link disappears between the queries.
     Logger.configure(level: :warning)
 
-    case Agentboard.Install.owner_link() do
-      {:ok, token} ->
-        Mix.shell().info("""
-
-        Open this link to choose a password. It works once, within #{Agentboard.Accounts.link_days()} days:
-
-            #{url(~p"/link/#{token}")}
-        """)
-
-      {:error, :no_owner} ->
-        Mix.raise(
-          "There is no owner yet. Start the server: it prints a link to become the owner."
-        )
-    end
+    with {:error, why} <- AgentboardWeb.Setup.owner_link(), do: Mix.raise(why)
   end
 end

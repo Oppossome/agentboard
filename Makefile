@@ -7,7 +7,7 @@ NIX = $(if $(IN_NIX_SHELL),sh -c,nix-shell --run)
 
 .DEFAULT_GOAL := help
 .PHONY: help setup deps db db-stop db-status psql migrate rollback run run-steady iex \
-	runner test test-all format precommit owner-link project key mockup mockup-test
+	runner test test-all format precommit image owner-link project key mockup mockup-test
 
 help: ## Lists the commands
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -80,6 +80,10 @@ format: ## Formats the code
 
 precommit: db ## Checks everything before a commit, in about two minutes
 	$(NIX) 'mix precommit'
+
+image: ## Builds the image for a server and tries it out
+	docker build --tag agentboard .
+	rel/test-image.sh agentboard
 
 ## The mock-up
 

@@ -120,6 +120,28 @@ If you give an address instead, finished work goes into a copy in `.agentboard/p
 
 On a Mac, Nix has no Chromium. Set `CHROMIUM` to the path of Chromium or Google Chrome for `mix precommit`.
 
+## On a server
+
+Each commit on `main` that passes its checks becomes an image, `ghcr.io/oppossome/agentboard:main`. A tag such as `v1.2.3` makes one called `1.2.3` and `latest`. `make image` builds and tries out the same one here. GitHub keeps the image private until you change that in the settings of the package.
+
+It needs a PostgreSQL 18 with pgvector, such as the one in `docker-compose.yaml`, with an empty database. And it needs something in front that does HTTPS and sends `X-Forwarded-Proto`, which tells agentboard that it did.
+
+```sh
+docker run --detach --name agentboard --publish 127.0.0.1:4000:4000 --volume agentboard:/data \
+  --env DATABASE_URL=ecto://USER:PASSWORD@HOST/DATABASE \
+  --env SECRET_KEY_BASE="$SECRET" \
+  --env AGENTBOARD_URL=https://agentboard.example.com \
+  ghcr.io/oppossome/agentboard:latest
+```
+
+Make the secret once with `openssl rand -base64 48` and keep it: with another one, everyone has to log in again. Each start brings the database up to date first. `docker logs agentboard` shows the link to become the owner, and this prints a new link for an owner who forgot their password:
+
+```sh
+docker exec agentboard /app/bin/agentboard rpc "AgentboardWeb.Setup.owner_link()"
+```
+
+The image has no runner, because agents need the programs and projects of a real computer. Run it from this folder on one that reaches the same database, with the same three variables and `MIX_ENV=prod`: `mix agentboard.runner`.
+
 ## What is where
 
 | Folder | What it holds |
@@ -128,6 +150,8 @@ On a Mac, Nix has no Chromium. Set `CHROMIUM` to the path of Chromium or Google 
 | `apps/agentboard_web` | The screens, made with Phoenix LiveView. |
 | `apps/agentboard_runner` | The second program. It starts and stops agents, and has their sandbox. |
 | `config` | Settings for all three. |
+| `Dockerfile`, `rel` | What becomes the image for a server. |
+| `.github` | The checks that GitHub runs, and what publishes the image. |
 | `docs/mockup` | The guide, the mock-up, the notes for building and the milestones. |
 
 ## License
