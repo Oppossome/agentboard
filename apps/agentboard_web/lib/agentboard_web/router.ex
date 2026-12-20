@@ -52,6 +52,7 @@ defmodule AgentboardWeb.Router do
       live "/spaces/:id", ChatLive
       live "/spaces/:id/chats/new", ChatFormLive, :new
       live "/spaces/:id/chats/:chat", ChatLive
+      live "/spaces/:id/chats/:chat/threads/:number", ChatLive, :thread
       live "/spaces/:id/chats/:chat/change", ChatFormLive, :change
       live "/spaces/:id/board", BoardLive, :board
       live "/spaces/:id/board/new", BoardLive, :new

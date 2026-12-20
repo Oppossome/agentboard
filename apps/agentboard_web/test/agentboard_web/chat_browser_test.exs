@@ -22,7 +22,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
     # Only sam has the bad line.
     page = open(browser, BadLine.port(line), sam, space)
     other = open(browser, server, dana, space)
-    %{proxy: line, page: page, other: other, sam: sam, dana: dana, space: space}
+    %{proxy: line, page: page, other: other, sam: sam, dana: dana, space: space, server: server}
   end
 
   defp open(browser, port, member, space) do
@@ -588,5 +588,88 @@ defmodule AgentboardWeb.ChatBrowserTest do
              "@#{dana.name}"
 
     assert saved(sam, space) == ["@#{dana.name} hi"]
+  end
+
+  test "a thread page keeps the panel's draft and goes back to the thread", %{
+    page: page,
+    space: space
+  } do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+    open_thread(page, root)
+    Browser.type(page, "Half written")
+
+    Browser.eval(page, "document.querySelector('#thread-page').click()")
+
+    Browser.wait(
+      page,
+      "location.pathname.endsWith('/chats/#{general(space).id}/threads/#{root}') && document.querySelector('#thread.thread-page #thread-composer textarea')"
+    )
+
+    Browser.wait(
+      page,
+      "document.querySelector('#thread-composer textarea').value === 'Half written'"
+    )
+
+    Browser.eval(page, "document.querySelector('#back-to-chat').click()")
+
+    Browser.wait(
+      page,
+      "location.pathname + location.search === '/spaces/#{space.id}/chats/#{general(space).id}?at=#{root}' && document.querySelector('#thread #thread-composer textarea')"
+    )
+
+    Browser.wait(
+      page,
+      "document.querySelector('#thread-composer textarea').value === 'Half written'"
+    )
+
+    Browser.eval(page, "document.querySelector('#thread-page').click()")
+    Browser.wait(page, "document.querySelector('#thread.thread-page #thread-composer textarea')")
+
+    Browser.wait(
+      page,
+      "document.querySelector('#thread-composer textarea').value === 'Half written'"
+    )
+  end
+
+  test "a thread page opened at a reply scrolls to it, and mentions on it are seen", %{
+    page: page,
+    server: port,
+    space: space,
+    sam: sam,
+    dana: dana
+  } do
+    say(page, "Root")
+    wait_for(page, ["Root"])
+    root = root_of(page)
+
+    id = Ecto.UUID.generate()
+
+    {:ok, _} =
+      Chats.post(scope(dana), general(space).id, id, "@#{sam.name} look in the thread", root)
+
+    mention = number_of(id)
+
+    for i <- 1..12 do
+      {:ok, _} =
+        Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Reply #{i}", root)
+    end
+
+    inbox = "document.querySelector('#rail-inbox .num')?.textContent"
+    Browser.wait(page, "#{inbox} === '1'")
+
+    go(page, port, "/spaces/#{space.id}/chats/#{general(space).id}/threads/#{mention}")
+
+    Browser.wait(page, "document.querySelector('#thread-message-#{root}.top')")
+    Browser.wait(page, "document.querySelector('#thread-message-#{mention}.here[data-mention]')")
+
+    Browser.wait(page, """
+    (() => { const m = document.querySelector('#thread-message-#{mention}'); if (!m) return false
+    const a = m.getBoundingClientRect(), b = document.querySelector('#thread-talk').getBoundingClientRect()
+    return a.top >= b.top && a.bottom <= b.bottom })()
+    """)
+
+    Browser.wait(page, "!#{inbox}")
   end
 end

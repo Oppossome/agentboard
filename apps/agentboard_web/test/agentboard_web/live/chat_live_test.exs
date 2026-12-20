@@ -508,4 +508,192 @@ defmodule AgentboardWeb.ChatLiveTest do
              "#1"
            )
   end
+
+  test "a thread opens on a page of its own, with its messages and a reply box", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    chat = general(space)
+    top = say(lead, space, "root")
+    answer = reply(lead, space, "back", top)
+
+    {:ok, view, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}")
+
+    assert has_element?(view, "#thread.thread-panel.thread-page")
+    assert has_element?(view, "#thread-message-#{top}.top", "root")
+    assert has_element?(view, "#thread-message-#{answer} .said", "back")
+    assert has_element?(view, "#thread-composer")
+    refute has_element?(view, "#talk")
+    refute has_element?(view, "#messages")
+  end
+
+  test "replies posted on the thread page show for others, and theirs show here", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+    reply(lead, space, "back", top)
+
+    {:ok, view, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}")
+
+    id = Ecto.UUID.generate()
+
+    view
+    |> element("#thread-composer")
+    |> render_hook("post", %{id: id, text: "mine", reply_to: top})
+
+    assert has_element?(view, "#thread-replies [data-sent='#{id}'] .said", "mine")
+
+    {:ok, _} = Chats.post(scope(member), chat.id, Ecto.UUID.generate(), "theirs", top)
+    assert has_element?(view, "#thread-replies .said", "theirs")
+  end
+
+  test "an agent's answer to a ping in the thread shows on its page", %{conn: conn} do
+    lead = person()
+    awake = agent(name: "ada", model: "a/model")
+    space = space(lead, :open, [awake])
+    chat = general(space)
+    top = say(lead, space, "root")
+
+    {:ok, view, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}")
+
+    :ok = Agentboard.Desk.seen("r", [], false)
+    id = Ecto.UUID.generate()
+
+    view
+    |> element("#thread-composer")
+    |> render_hook("post", %{id: id, text: "@ada hi", reply_to: top})
+
+    {_, scope} = Agentboard.Desk.next(runner: "r", projects: [], sandbox: false)
+    :ok = Agentboard.Desk.answer(scope, "Hi @#{lead.name}")
+    assert has_element?(view, "#thread-replies .msg.forme .said", "Hi")
+  end
+
+  test "the chat links to a thread's page, and the page goes back to the thread", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    chat = general(space)
+    top = say(lead, space, "root")
+    answer = reply(lead, space, "back", top)
+    page_path = ~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}"
+
+    {:ok, view, _} = open(conn, lead, space)
+    assert has_element?(view, ~s(#thread-page-#{top}[href="#{page_path}"]))
+
+    {:ok, page, _} =
+      view
+      |> element("#thread-page-#{top}")
+      |> render_click()
+      |> follow_redirect(log_in(conn, lead))
+
+    assert has_element?(page, "#thread.thread-panel.thread-page")
+    assert has_element?(page, "#thread-message-#{answer} .said", "back")
+
+    {:ok, back, _} =
+      page
+      |> element("#back-to-chat")
+      |> render_click()
+      |> follow_redirect(log_in(conn, lead))
+
+    assert has_element?(back, "#message-#{top}.msg.here")
+    assert has_element?(back, "#thread #thread-message-#{top}.top")
+    assert has_element?(back, "#thread #thread-page")
+
+    {:ok, page, _} =
+      back
+      |> element("#thread-page")
+      |> render_click()
+      |> follow_redirect(log_in(conn, lead))
+
+    assert has_element?(page, "#thread.thread-panel.thread-page")
+  end
+
+  test "a thread page opened at a reply shows its thread, and goes back to its top", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    chat = general(space)
+    top = say(lead, space, "root")
+    answer = reply(lead, space, "back", top)
+
+    {:ok, view, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{answer}")
+
+    assert has_element?(view, "#thread-message-#{top}.top")
+    assert has_element?(view, "#thread-message-#{answer}.here .said", "back")
+    refute has_element?(view, "#thread-message-#{top}.here")
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element("#back-to-chat") |> render_click()
+
+    assert to == ~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}"
+  end
+
+  test "a mention in a reply stands out on the thread's page and is seen there", %{conn: conn} do
+    [lead, member] = [person(), person()]
+    space = space(lead, :private, [member])
+    chat = general(space)
+    top = say(lead, space, "root")
+    answer = reply(lead, space, "hey @#{member.name}", top)
+
+    assert Enum.any?(Chats.mentions(scope(member)), &(&1.message.number == answer))
+
+    {:ok, view, _} =
+      conn
+      |> log_in(member)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}")
+
+    assert has_element?(view, "#thread-message-#{answer}.forme[data-mention]")
+    assert has_element?(view, "#seen")
+
+    view |> render_hook("seen", %{number: 0, mentions: [answer]})
+    refute Enum.any?(Chats.mentions(scope(member)), &(&1.message.number == answer))
+  end
+
+  test "the panel and the page share the same thread draft", %{conn: conn} do
+    lead = person()
+    space = space(lead)
+    chat = general(space)
+    top = say(lead, space, "root")
+    key = "thread:#{lead.id}:#{chat.id}:#{top}"
+
+    {:ok, panel, _} =
+      conn |> log_in(lead) |> live(~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{top}")
+
+    {:ok, page, _} =
+      conn
+      |> log_in(lead)
+      |> live(~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{top}")
+
+    assert has_element?(panel, ~s(#thread-body[data-keep="#{key}"]))
+    assert has_element?(page, ~s(#thread-body[data-keep="#{key}"]))
+  end
+
+  test "a thread page only opens in its own space, and an unknown thread goes to the chat", %{
+    conn: conn
+  } do
+    lead = person()
+    space = space(lead, :private, [])
+    chat = general(space)
+    top = say(lead, space, "root")
+    url = fn number -> ~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{number}" end
+
+    assert {:error, {:live_redirect, %{to: "/spaces"}}} =
+             conn |> log_in(person()) |> live(url.(top))
+
+    assert {:error, {:live_redirect, %{to: to, flash: flash}}} =
+             conn |> log_in(lead) |> live(url.(999))
+
+    assert to == ~p"/spaces/#{space.id}/chats/#{chat.id}"
+    assert flash["error"] == "That thread doesn't exist."
+  end
 end

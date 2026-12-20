@@ -65,28 +65,45 @@ defmodule AgentboardWeb.ChatLive do
   def handle_params(params, _uri, socket),
     do: {:noreply, socket |> assign(at: at(params)) |> open()}
 
+  # A thread on a page of its own. What its number names has to be a message here:
+  # the top one, or a reply in the thread of it.
+  defp open(%{assigns: %{live_action: :thread, chat: %{} = chat} = assigns} = socket) do
+    case open_thread(socket, chat, assigns.at) do
+      {:ok, socket} ->
+        socket
+
+      :error ->
+        socket
+        |> put_flash(:error, gettext("That thread doesn't exist."))
+        |> push_navigate(to: ~p"/spaces/#{assigns.id}/chats/#{chat.id}")
+    end
+  end
+
   # The address names a message, or nothing. A message comes with its thread, which
   # opens beside the chat; a message that is a reply shows in the thread of it.
   defp open(%{assigns: %{at: nil}} = socket),
     do: assign(socket, thread: nil, askable: nil)
 
-  defp open(
-         %{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket
-       ) do
-    if beside?(thread, at) do
-      socket
-    else
-      case Chats.thread(scope, chat.id, at) do
-        {:ok, thread} ->
-          socket |> assign(thread: thread, askable: nil) |> load_asking()
-
-        {:error, _} ->
-          assign(socket, thread: nil, askable: nil)
-      end
+  defp open(%{assigns: %{at: at, chat: %{} = chat}} = socket) do
+    case open_thread(socket, chat, at) do
+      {:ok, socket} -> socket
+      :error -> assign(socket, thread: nil, askable: nil)
     end
   end
 
   defp open(socket), do: socket
+
+  # The message the address names, with its thread, unless it already is beside the chat.
+  defp open_thread(%{assigns: %{current_scope: scope, thread: thread}} = socket, chat, at) do
+    if beside?(thread, at) do
+      {:ok, socket}
+    else
+      case Chats.thread(scope, chat.id, at) do
+        {:ok, thread} -> {:ok, socket |> assign(thread: thread, askable: nil) |> load_asking()}
+        {:error, _} -> :error
+      end
+    end
+  end
 
   # The top message of the thread beside the chat, which stands out in the chat too.
   defp here(thread), do: thread && thread.top.number
@@ -105,7 +122,8 @@ defmodule AgentboardWeb.ChatLive do
 
   defp beside?(_thread, _at), do: false
 
-  # The message to open at, when the address names one.
+  # The message to open at: the thread whose own page this is, or the one the address names.
+  defp at(%{"number" => number}) when is_binary(number), do: message_number(number)
   defp at(%{"at" => at}) when is_binary(at), do: message_number(at)
   defp at(_), do: nil
 
@@ -133,7 +151,7 @@ defmodule AgentboardWeb.ChatLive do
             do: %{name: m.name, kind: m.kind, initials: initials(m.name)}
 
       assign(socket,
-        page_title: "#{chat.name} · #{space.name}",
+        page_title: page_title(socket.assigns, chat, space),
         space: space,
         chats: chats,
         chat: chat,
@@ -150,6 +168,26 @@ defmodule AgentboardWeb.ChatLive do
 
   defp chat([general | _], nil), do: general
   defp chat(chats, id), do: Enum.find(chats, &(&1.id == id))
+
+  # What the tab says: the chat, or the thread that has a page of its own.
+  defp page_title(%{live_action: :thread}, chat, space),
+    do: "#{gettext("Thread")} · #{chat.name} · #{space.name}"
+
+  defp page_title(_assigns, chat, space), do: "#{chat.name} · #{space.name}"
+
+  # A thread's own page shows nothing of the chat, so it has no list to fill. Where news of
+  # the chat starts from is the newest message in the thread, and what belongs to its
+  # messages is read as it is.
+  defp load_messages(%{assigns: %{live_action: :thread, thread: thread}} = socket) do
+    newest =
+      case thread do
+        %{top: top, replies: []} -> top.number
+        %{replies: replies} -> List.last(replies).number
+        _ -> 0
+      end
+
+    socket |> load_made() |> assign(first: nil) |> assign(last: newest)
+  end
 
   defp load_messages(%{assigns: %{current_scope: scope, chat: chat, thread: thread}} = socket) do
     here = here(thread)
@@ -257,6 +295,13 @@ defmodule AgentboardWeb.ChatLive do
       {:error, _} ->
         socket
     end
+  end
+
+  # On a thread's own page only the thread shows, so only what came into it matters. Its
+  # top message is in the thread it names, not in a list here.
+  defp catch_up(%{assigns: %{live_action: :thread, last: from}} = socket) do
+    {socket, reply} = catch_up_replies(socket, from)
+    assign(socket, last: max(from, reply))
   end
 
   # Asks for everything after the last one, also when the news of one got lost.
@@ -500,6 +545,41 @@ defmodule AgentboardWeb.ChatLive do
 
   def handle_info({:agentboard, _}, socket), do: {:noreply, load(socket)}
 
+  # A thread on a page of its own, where the chat would be. The same thread as beside the
+  # chat, with the chat's header around it.
+  @impl true
+  def render(%{live_action: :thread} = assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rail={@rail}
+      here={@space.id}
+      crumb={@space.name}
+      title={@chat.name}
+      sub={gettext("Thread")}
+      flush
+    >
+      <:menu><.space_menu space={@space} chats={@chats} rail={@rail} current={@chat.id} /></:menu>
+
+      <:actions :if={@thread}>
+        <.button id="back-to-chat" navigate={thread_path(@space, @chat, @thread.top.number)}>
+          {gettext("Back to the chat")}
+        </.button>
+      </:actions>
+
+      <.thread :if={@thread} {thread_attrs(assigns)} page? />
+      <span :if={@space.mine} id="seen" phx-hook=".Seen" hidden></span>
+      <div class="thread-page-foot"><.no_writing space={@space} chat={@chat} /></div>
+
+      <:foot>
+        {ngettext("%{count} member", "%{count} members", @count)}. {readers(@space.access)}
+        {speaks(@chat, @speak)}
+      </:foot>
+    </Layouts.app>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -589,6 +669,12 @@ defmodule AgentboardWeb.ChatLive do
                   <span class="m">·
                   <.time id={"last-reply-#{message.number}"} at={message.last_reply_at} /></span>
                 </.link>
+                <.link
+                  :if={(message.replies || 0) > 0}
+                  id={"thread-page-#{message.number}"}
+                  class="link"
+                  navigate={thread_page_path(@space, @chat, message.number)}
+                >{gettext("Full page")}</.link>
               </div>
             </div>
           </div>
@@ -608,43 +694,10 @@ defmodule AgentboardWeb.ChatLive do
         label={gettext("Message %{chat}", chat: @chat.name)}
         placeholder={gettext("Message %{chat}, or mention someone with @", chat: @chat.name)}
       />
-      <div :if={@chat.archived_at} id="chat-archived" class="compose">
-        <span class="m">{gettext("This chat is archived. You can read it, but nobody writes in it.")}</span>
-        <.button :if={:arrange_chats in @space.may} id="bring-back" phx-click="bring-back">{gettext(
-          "Bring back"
-        )}</.button>
-      </div>
-      <div
-        :if={@space.mine && :post not in @space.may && !@chat.archived_at}
-        id="no-writing"
-        class="compose"
-      >
-        <span class="m">{gettext("Your role here doesn't let you write in chats.")}</span>
-      </div>
-      <div :if={!@space.mine && !@chat.archived_at} id="not-in" class="compose">
-        <span class="m">{gettext("Join this space to write here.")}</span>
-        <.button id="join-space" variant="primary" phx-click="join">{gettext("Join")}</.button>
-      </div>
+      <.no_writing space={@space} chat={@chat} />
 
       <:panel :if={@thread}>
-        <.thread
-          thread={@thread}
-          space={@space}
-          chat={@chat}
-          current_scope={@current_scope}
-          mentionable={@mentionable}
-          made={@made}
-          plans={@plans}
-          workers={@workers}
-          artifacts={@artifacts}
-          at={@at}
-          questions={Map.get(@questions, @thread.top.number, [])}
-          meetings={Map.get(@meetings, @thread.top.number, [])}
-          asking={@asking}
-          askable={@askable}
-          ask={@ask}
-          answer={@answer}
-        />
+        <.thread {thread_attrs(assigns)} />
       </:panel>
 
       <:foot>
@@ -718,15 +771,19 @@ defmodule AgentboardWeb.ChatLive do
         },
         check() {
           if (document.hidden) return
-          const box = this.talk.getBoundingClientRect(), last = this.messages.lastElementChild
-          const atEnd = last && last.getBoundingClientRect().bottom <= box.bottom + 40
-          const number = atEnd ? Math.max(this.upTo, Number(last.dataset.number)) : this.upTo
           const inside = (el, area) => {
             const {top, bottom} = el.getBoundingClientRect()
             return !this.told.has(el.dataset.number) && bottom > area.top && top < area.bottom
           }
-          const mentions = [...this.messages.querySelectorAll("[data-mention]")]
-            .filter(m => inside(m, box))
+          let number = this.upTo
+          const mentions = []
+          if (this.talk && this.messages) {
+            const box = this.talk.getBoundingClientRect(), last = this.messages.lastElementChild
+            const atEnd = last && last.getBoundingClientRect().bottom <= box.bottom + 40
+            number = atEnd ? Math.max(this.upTo, Number(last.dataset.number)) : this.upTo
+            mentions.push(...[...this.messages.querySelectorAll("[data-mention]")]
+              .filter(m => inside(m, box)))
+          }
           const threadTalk = document.getElementById("thread-talk")
           const threadMessages = document.getElementById("thread-replies")
           if (threadTalk && threadMessages) {
@@ -1076,6 +1133,33 @@ defmodule AgentboardWeb.ChatLive do
     """
   end
 
+  # Why someone can't write here, in the place the box would be: in the chat, and on a
+  # thread's own page.
+  attr :space, :map, required: true
+  attr :chat, :map, required: true
+
+  defp no_writing(assigns) do
+    ~H"""
+    <div :if={@chat.archived_at} id="chat-archived" class="compose">
+      <span class="m">{gettext("This chat is archived. You can read it, but nobody writes in it.")}</span>
+      <.button :if={:arrange_chats in @space.may} id="bring-back" phx-click="bring-back">{gettext(
+        "Bring back"
+      )}</.button>
+    </div>
+    <div
+      :if={@space.mine && :post not in @space.may && !@chat.archived_at}
+      id="no-writing"
+      class="compose"
+    >
+      <span class="m">{gettext("Your role here doesn't let you write in chats.")}</span>
+    </div>
+    <div :if={!@space.mine && !@chat.archived_at} id="not-in" class="compose">
+      <span class="m">{gettext("Join this space to write here.")}</span>
+      <.button id="join-space" variant="primary" phx-click="join">{gettext("Join")}</.button>
+    </div>
+    """
+  end
+
   attr :id, :string, required: true
   attr :keep, :string, default: nil
   attr :list, :string, required: true
@@ -1134,6 +1218,30 @@ defmodule AgentboardWeb.ChatLive do
     """
   end
 
+  # All that the thread shows, both beside the chat and on a page of its own.
+  defp thread_attrs(%{thread: nil}), do: %{}
+
+  defp thread_attrs(assigns) do
+    %{
+      thread: assigns.thread,
+      space: assigns.space,
+      chat: assigns.chat,
+      current_scope: assigns.current_scope,
+      mentionable: assigns.mentionable,
+      made: assigns.made,
+      plans: assigns.plans,
+      workers: assigns.workers,
+      artifacts: assigns.artifacts,
+      at: assigns.at,
+      questions: Map.get(assigns.questions, assigns.thread.top.number, []),
+      meetings: Map.get(assigns.meetings, assigns.thread.top.number, []),
+      asking: assigns.asking,
+      askable: assigns.askable,
+      ask: assigns.ask,
+      answer: assigns.answer
+    }
+  end
+
   attr :thread, :map, required: true
   attr :space, :map, required: true
   attr :chat, :map, required: true
@@ -1144,6 +1252,7 @@ defmodule AgentboardWeb.ChatLive do
   attr :workers, :list, default: []
   attr :artifacts, :map, default: %{}
   attr :at, :any, default: nil
+  attr :page?, :boolean, default: false, doc: "on a page of its own, where the chat would be"
   attr :questions, :list, required: true
   attr :meetings, :list, required: true
   attr :asking, :list, required: true, doc: "the open questions, with who could answer them"
@@ -1153,9 +1262,14 @@ defmodule AgentboardWeb.ChatLive do
 
   defp thread(assigns) do
     ~H"""
-    <div id="thread" class="thread-panel">
-      <div class="ptop">
+    <div id="thread" class={["thread-panel", @page? && "thread-page"]}>
+      <div :if={!@page?} class="ptop">
         <span>{gettext("Thread")}</span>
+        <.button
+          id="thread-page"
+          class="btn small"
+          navigate={thread_page_path(@space, @chat, @thread.top.number)}
+        >{gettext("Full page")}</.button>
         <.link
           id="close-thread"
           class="link"
@@ -1321,6 +1435,10 @@ defmodule AgentboardWeb.ChatLive do
   # The chat, or the thread of a message beside it.
   defp thread_path(space, chat, nil), do: ~p"/spaces/#{space.id}/chats/#{chat.id}"
   defp thread_path(space, chat, number), do: ~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{number}"
+
+  # A thread on a page of its own.
+  defp thread_page_path(space, chat, number),
+    do: ~p"/spaces/#{space.id}/chats/#{chat.id}/threads/#{number}"
 
   defp mine?(message, scope), do: scope.member.name in (message.body["mentions"] || [])
 
