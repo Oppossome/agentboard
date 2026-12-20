@@ -99,7 +99,7 @@ defmodule AgentboardRunner.ProjectTest do
     assert link["patch"] =~ secret
     refute inspect(files) =~ "very-secret"
     refute File.exists?(Path.join(c.project, "hooks/pre-commit"))
-    assert git(c.project, ~w(config --list --local)) =~ "core.bare=true"
+    refute File.exists?(Path.join(c.from, "evil"))
     refute git(c.project, ~w(config --list --local)) =~ "evil"
   end
 
@@ -117,19 +117,46 @@ defmodule AgentboardRunner.ProjectTest do
     assert File.read!(Path.join(c.copy, "a.txt")) == "not finished\n"
   end
 
-  test "a project can be brought up to date", c do
+  test "what someone commits in their folder is there at once", c do
     save(c.from, %{"a.txt" => "new\n"})
-    assert :ok = Project.add(c.home, "AB", c.from)
-    assert git(c.project, ~w(show main:a.txt)) == "new"
     {:ok, copy} = Project.copy(c.home, "AB", Ecto.UUID.generate())
     assert File.read!(Path.join(copy, "a.txt")) == "new\n"
     # Work that began before starts from where it was.
     assert File.read!(Path.join(c.copy, "a.txt")) == "one\ntwo\n"
 
-    assert Project.prefixes(c.home) == ["AB"]
+    # Only the branch from the beginning counts, and only what's committed.
+    git(c.from, ~w(switch --quiet -c other))
+    save(c.from, %{"a.txt" => "other\n"})
+    File.write!(Path.join(c.from, "secret"), "very-secret")
+    blob = git(c.from, ~w(hash-object -w secret))
+    {:ok, copy} = Project.copy(c.home, "AB", Ecto.UUID.generate())
+    assert File.read!(Path.join(copy, "a.txt")) == "new\n"
+
+    assert {_, 128} =
+             System.cmd("git", ["cat-file", "-p", blob], cd: copy, stderr_to_stdout: true)
+  end
+
+  test "only a whole repository with a branch can be a project", c do
+    assert Project.main_branch(c.home, "AB") == "main"
     assert {:error, _} = Project.add(c.home, "../X", c.from)
     assert {:error, _} = Project.add(c.home, "XY", Path.join(c.dir, "nothing"))
-    assert {:error, _} = Project.copy(c.home, "XY", Ecto.UUID.generate())
+    File.mkdir_p!(Path.join(c.from, "inside"))
+    assert {:error, text} = Project.add(c.home, "XY", Path.join(c.from, "inside"))
+    assert text =~ "isn't the top folder"
+
+    git(c.from, ~w(switch --quiet --detach))
+    assert {:error, "Check out the branch" <> _} = Project.add(c.home, "XY", c.from)
+    git(c.from, ~w(switch --quiet main))
+    git(c.from, ~w(branch agentboard-old))
+    assert :ok = Project.add(c.home, "XY", c.from)
+
+    assert {:error, _} = Project.copy(c.home, "ZZ", Ecto.UUID.generate())
+    assert Project.prefixes(c.home) == ["AB", "XY"]
+
+    # A folder that is gone has no work for agents, and can come back somewhere else.
+    File.rename!(c.from, c.from <> "-moved")
+    assert Project.prefixes(c.home) == []
+    assert :ok = Project.add(c.home, "AB", c.from <> "-moved")
     assert Project.prefixes(c.home) == ["AB"]
   end
 
@@ -191,26 +218,166 @@ defmodule AgentboardRunner.ProjectTest do
     end
   end
 
-  test "work of agents stays when the project is brought up to date", c do
-    sh(c, "echo three >> a.txt")
-    {:ok, change} = hand_in(c)
-    {:ok, merged} = merge(c, change)
+  describe "in someone's own folder" do
+    setup c do
+      sh(c, "echo three >> a.txt; echo new > new.txt")
+      {:ok, change} = hand_in(c)
+      %{change: change}
+    end
 
-    # Nothing new over there.
-    assert :ok = Project.add(c.home, "AB", c.from)
-    assert git(c.project, ~w(rev-parse main)) == merged
+    test "the files change with the branch, and what isn't committed stays", c do
+      File.write!(Path.join(c.from, "b.txt"), "not committed\n")
+      File.write!(Path.join(c.from, "mine.txt"), "mine\n")
+      git(c.from, ~w(add mine.txt))
+      assert {:ok, commit} = merge(c, c.change)
+      assert git(c.from, ~w(rev-parse HEAD)) == commit
+      assert git(c.from, ~w(symbolic-ref HEAD)) == "refs/heads/main"
+      assert File.read!(Path.join(c.from, "a.txt")) == "one\ntwo\nthree\n"
+      assert File.read!(Path.join(c.from, "b.txt")) == "not committed\n"
+      assert git(c.from, ~w(status --short)) == "M b.txt\nA  mine.txt"
+    end
 
-    # Both have something new.
-    save(c.from, %{"b.txt" => "mine\n"})
-    assert {:error, text} = Project.add(c.home, "AB", c.from)
-    assert text =~ "git pull #{c.project} main"
-    assert git(c.project, ~w(rev-parse main)) == merged
+    test "nothing changes if it would overwrite something, and it works later", c do
+      main = git(c.from, ~w(rev-parse main))
 
-    # As it says there.
-    git(c.from, ["pull", "--quiet", "--no-rebase", "--no-edit", c.project, "main"])
-    assert :ok = Project.add(c.home, "AB", c.from)
-    assert git(c.project, ~w(show main:b.txt)) == "mine"
-    assert git(c.project, ~w(show main:a.txt)) =~ "three"
+      for name <- ["a.txt", "new.txt"] do
+        File.write!(Path.join(c.from, name), "mine\n")
+        assert {:error, "main couldn't move on: " <> text} = merge(c, c.change)
+        assert text =~ name
+        assert git(c.from, ~w(rev-parse main)) == main
+        assert File.read!(Path.join(c.from, name)) == "mine\n"
+        git(c.from, ~w(stash --quiet --include-untracked))
+      end
+
+      assert {:ok, _} = merge(c, c.change)
+      assert git(c.from, ~w(status --short)) == ""
+    end
+
+    test "another branch that is checked out isn't touched", c do
+      git(c.from, ~w(switch --quiet -c other))
+      File.write!(Path.join(c.from, "a.txt"), "mine\n")
+      assert {:ok, commit} = merge(c, c.change)
+      assert git(c.from, ~w(rev-parse main)) == commit
+      assert git(c.from, ~w(symbolic-ref HEAD)) == "refs/heads/other"
+      assert File.read!(Path.join(c.from, "a.txt")) == "mine\n"
+      refute File.exists?(Path.join(c.from, "new.txt"))
+    end
+
+    test "a branch in another worktree moves on there", c do
+      git(c.from, ~w(switch --quiet -c other))
+      git(c.from, ~w(worktree add --quiet ../second main))
+      assert {:ok, _} = merge(c, c.change)
+      assert File.read!(Path.join(c.dir, "second/new.txt")) == "new\n"
+      refute File.exists?(Path.join(c.from, "new.txt"))
+    end
+
+    test "what someone commits meanwhile is brought together with it", c do
+      save(c.from, %{"b.txt" => "mine\n"})
+      mine = git(c.from, ~w(rev-parse main))
+      assert {:ok, commit} = merge(c, c.change)
+      assert git(c.from, ["rev-parse", commit <> "^"]) == mine
+      assert File.read!(Path.join(c.from, "b.txt")) == "mine\n"
+      assert File.read!(Path.join(c.from, "a.txt")) =~ "three"
+    end
+
+    test "a branch of an issue that someone looks at stays in line with its files", c do
+      git(c.from, ~w(switch --quiet agentboard/ab-12))
+      sh(c, "echo four >> a.txt")
+      {:ok, %{commit: second}} = hand_in(c)
+      assert git(c.from, ~w(rev-parse HEAD)) == second
+      assert File.read!(Path.join(c.from, "a.txt")) =~ "four"
+
+      File.write!(Path.join(c.from, "a.txt"), "mine\n")
+      sh(c, "echo five >> a.txt")
+      {:ok, %{commit: third}} = hand_in(c)
+      assert git(c.from, ~w(rev-parse HEAD)) == second
+      assert File.read!(Path.join(c.from, "a.txt")) == "mine\n"
+      git(c.from, ~w(checkout --quiet -- a.txt))
+      assert {:ok, _} = merge(c, %{commit: third})
+    end
+
+    test "its hooks don't run, because an agent could have changed them", c do
+      outside = Path.join(c.dir, "touched")
+      File.mkdir_p!(Path.join(c.from, "hooks"))
+
+      for hook <- ~w(post-merge post-checkout reference-transaction) do
+        path = Path.join([c.from, "hooks", hook])
+        File.write!(path, "#!/bin/sh\ntouch #{outside}\n")
+        File.chmod!(path, 0o755)
+      end
+
+      git(c.from, ["config", "core.hooksPath", Path.join(c.from, "hooks")])
+      assert {:ok, _} = merge(c, c.change)
+      refute File.exists?(outside)
+    end
+  end
+
+  describe "an address" do
+    setup c do
+      address = "file://" <> c.from
+      :ok = Project.add(c.home, "XY", address)
+      copy = Path.join([c.home, "projects", "XY.git"])
+      {:ok, work} = Project.copy(c.home, "XY", c.issue.id <> "-xy")
+      issue = %{id: c.issue.id <> "-xy", ref: "XY-1"}
+      %{address: address, mirror: copy, work: work, other: issue}
+    end
+
+    defp finish_there(c) do
+      {:ok, 0, _} = Sandbox.run(c.box, c.work, ["sh", "-c", "echo three >> a.txt"])
+      {:ok, change} = Project.hand_in(c.box, c.home, c.other, "XY", "ada", "Work")
+      task = %{task(change, []) | prefix: "XY"}
+      {:ok, merged} = Project.merge(c.box, c.home, task, Ecto.UUID.generate(), fn -> true end)
+      {change, merged}
+    end
+
+    test "gets a copy, and work of agents stays when that is brought up to date", c do
+      {_, merged} = finish_there(c)
+      assert git(c.mirror, ~w(rev-parse main)) == merged
+      refute File.read!(Path.join(c.from, "a.txt")) =~ "three"
+
+      # Nothing new over there.
+      assert :ok = Project.add(c.home, "XY", c.address)
+      assert git(c.mirror, ~w(rev-parse main)) == merged
+
+      # Both have something new.
+      save(c.from, %{"b.txt" => "mine\n"})
+      assert {:error, text} = Project.add(c.home, "XY", c.address)
+      assert text =~ "git pull #{c.mirror} main"
+      assert git(c.mirror, ~w(rev-parse main)) == merged
+
+      # As it says there.
+      git(c.from, ["pull", "--quiet", "--no-rebase", "--no-edit", c.mirror, "main"])
+      assert :ok = Project.add(c.home, "XY", c.address)
+      assert git(c.mirror, ~w(show main:b.txt)) == "mine"
+      assert git(c.mirror, ~w(show main:a.txt)) =~ "three"
+    end
+
+    test "can become a folder, and what was handed in comes along", c do
+      {change, merged} = finish_there(c)
+      # As it was before folders could be used.
+      git(c.mirror, ~w(symbolic-ref --delete refs/agentboard/main/XY))
+
+      assert {:error, text} = Project.add(c.home, "XY", c.from)
+      assert text =~ "git pull #{c.mirror} main"
+      assert {:error, _} = File.read_link(c.mirror)
+
+      git(c.from, ["pull", "--quiet", "--ff-only", c.mirror, "main"])
+      assert :ok = Project.add(c.home, "XY", c.from)
+      assert File.read_link(c.mirror) == {:ok, Path.join(c.from, ".git")}
+      assert git(c.from, ~w(rev-parse agentboard/xy-1)) == change.commit
+
+      assert {:ok, _, _} =
+               Project.review(c.box, c.home, "XY", change.commit, Ecto.UUID.generate())
+
+      assert git(c.from, ~w(rev-parse main)) == merged
+
+      # What was there before is kept, but isn't a project.
+      assert [_] = Path.wildcard(c.mirror <> ".before-*")
+      assert Project.prefixes(c.home) == ["AB", "XY"]
+
+      # Its branches are someone's own now.
+      assert {:error, "Agents use a folder" <> _} = Project.add(c.home, "XY", c.address)
+    end
   end
 
   test "a review has exactly the commit, and nothing that it does stays", c do

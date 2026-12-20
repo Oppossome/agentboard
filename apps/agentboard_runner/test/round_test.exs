@@ -156,7 +156,8 @@ defmodule AgentboardRunner.RoundTest do
 
     assert Enum.map(results, & &1.commit) |> List.last() == List.last(changes).commit
     refute File.exists?(Path.join(c.from, "notes"))
-    assert File.read!(Path.join(c.from, "add.sh")) =~ "-"
+    # It's in someone's own folder at once.
+    assert File.read!(Path.join(c.from, "add.sh")) == "echo $(($1 + $2))\n"
   end
 
   describe "two at the same time" do

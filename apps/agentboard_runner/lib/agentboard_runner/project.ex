@@ -1,8 +1,10 @@
 defmodule AgentboardRunner.Project do
   @moduledoc """
-  The projects that agents work on, as Git repositories in the runner's own folder:
+  The projects that agents work on. In the runner's own folder there are:
 
-    * `projects/AB.git` - the project of the space with the prefix AB, without a worktree
+    * `projects/AB.git` - the project of the space with the prefix AB. For a folder on this
+      computer it's a link to the repository there, so there is only one. For an address
+      it's a copy without a worktree
     * `copies/<issue id>` - a copy for each issue, that its agent works in
     * `reviews/<run id>` - a copy of one exact commit, for whoever checks it or for the tests.
       It's gone afterwards
@@ -16,7 +18,12 @@ defmodule AgentboardRunner.Project do
   branch such as `agentboard/ab-12`.
 
   Only `merge/6` changes the main branch, after every check has passed. No agent can call
-  it, and the folder that the project came from is never touched.
+  it. The main branch is the one that was checked out when the project was added, and
+  `refs/agentboard/main/AB` points to it. `HEAD` doesn't count, because in someone's own
+  folder that is whatever they look at now.
+
+  In someone's own folder, a branch that is checked out only moves together with its files,
+  and only if Git can do that without losing anything that isn't committed.
   """
   alias AgentboardRunner.Sandbox
 
@@ -26,30 +33,196 @@ defmodule AgentboardRunner.Project do
   @most_tries 3
   @email "agents@agentboard.invalid"
 
+  # Whatever someone chose for their own repository, this only gets what it asks for.
+  @fetch ~w(fetch --quiet --no-tags --no-prune --no-write-fetch-head --no-auto-maintenance) ++
+           ~w(--no-recurse-submodules)
+
   @doc "The prefixes of the spaces whose project is here."
   def prefixes(home) do
+    # A folder can be gone, or on a disk that isn't there now.
     for path <- Path.wildcard(Path.join([home, "projects", "*.git"])),
+        File.dir?(path),
         do: Path.basename(path, ".git")
   end
 
   @doc """
-  Adds the project of a space, or gets what's new in it. `from` is a folder or an address,
-  and works with whatever Git needs to read it. Run by a person, see `mix agentboard.project`.
+  Adds the project of a space. Run by a person, see `mix agentboard.project`.
 
-  Nothing that is only here gets lost. If both sides have something new on the same branch,
-  someone has to bring it together over there first.
+  If `from` is a folder, agents use the repository there from now on. What they finished in
+  the one before comes along. If that has something new on its main branch, someone has to
+  bring it over first.
+
+  If it's an address, this makes a copy, or gets what's new into the one that's there. It
+  works with whatever Git needs to read it. Nothing that is only here gets lost. If both
+  sides have something new on the same branch, someone has to bring it together over there
+  first.
   """
   def add(home, prefix, from) do
     to = project(home, prefix)
 
     with :ok <- valid(prefix),
          :ok <- File.mkdir_p(Path.dirname(to)),
-         :ok <- if(File.dir?(to), do: update(to, from), else: clone(to, from)),
-         {_, 0} <- git(to, ["rev-parse", "--verify", "HEAD^{commit}"]) do
+         :ok <- if(File.dir?(from), do: use_folder(to, prefix, from), else: mirror(to, from)),
+         {_, 0} <- git(to, ["rev-parse", "--verify", main(prefix) <> "^{commit}"]) do
       :ok
     else
-      {:error, reason} -> {:error, reason}
+      {:error, reason} when is_binary(reason) -> {:error, reason}
+      {:error, reason} -> {:error, "#{:file.format_error(reason)}"}
       {output, _} -> {:error, String.trim(output)}
+    end
+  end
+
+  @doc "The name of the branch that finished work goes into."
+  def main_branch(home, prefix) do
+    {branch, 0} = git(project(home, prefix), ["symbolic-ref", "--short", main(prefix)])
+    String.trim(branch)
+  end
+
+  defp main(prefix), do: "refs/agentboard/main/" <> prefix
+
+  ## A folder on this computer
+
+  defp use_folder(to, prefix, from) do
+    with {:ok, repository} <- repository(from),
+         {:ok, branch} <- checked_out(from),
+         :ok <- usable(repository, branch),
+         :ok <- bring_along(to, prefix, repository, branch),
+         {_, 0} <- git(repository, ["symbolic-ref", main(prefix), branch]),
+         do: link(to, repository)
+  end
+
+  # Not a folder inside of one, or a repository further up would be used by accident.
+  defp repository(from) do
+    args = ~w(rev-parse --path-format=absolute --show-prefix --git-common-dir)
+
+    case git(from, args) do
+      {output, 0} ->
+        case String.split(output, "\n") do
+          ["", repository, ""] -> {:ok, repository}
+          _ -> {:error, "#{from} isn't the top folder of a Git repository."}
+        end
+
+      {output, _} ->
+        {:error, String.trim(output)}
+    end
+  end
+
+  defp checked_out(from) do
+    with {branch, 0} <- git(from, ["symbolic-ref", "--quiet", "HEAD"]),
+         branch = String.trim(branch),
+         {:ok, _} <- sha(from, branch) do
+      {:ok, branch}
+    else
+      _ ->
+        {:error,
+         "Check out the branch in #{from} that finished work goes into. It needs a commit."}
+    end
+  end
+
+  defp usable(repository, branch) do
+    folder = folder(repository, branch)
+
+    cond do
+      match?({:ok, _}, sha(repository, "refs/heads/agentboard")) ->
+        {:error,
+         "There's a branch agentboard, so none can be called agentboard/ab-12. Rename it."}
+
+      folder && not match?({"true" <> _, 0}, git(folder, ~w(rev-parse --is-inside-work-tree))) ->
+        {:error, "Git keeps the files of that repository in an unusual place. Clone it first."}
+
+      true ->
+        :ok
+    end
+  end
+
+  # Issues that aren't finished need what was handed in for them.
+  defp bring_along(to, prefix, repository, branch) do
+    arrived = "refs/agentboard/arrived/" <> prefix
+
+    if not File.dir?(to) or File.read_link(to) == {:ok, repository} do
+      :ok
+    else
+      old = if match?({:ok, _}, sha(to, main(prefix))), do: main(prefix), else: "HEAD"
+
+      refs = [
+        "+#{old}:#{arrived}",
+        "+refs/agentboard/commits/*:refs/agentboard/commits/*",
+        "+refs/heads/agentboard/*:refs/heads/agentboard/*"
+      ]
+
+      with {_, 0} <- git(repository, @fetch ++ [to | refs]),
+           here? = within?(repository, arrived, branch),
+           {_, 0} <- git(repository, ["update-ref", "-d", arrived]),
+           {name, 0} <- git(to, ["symbolic-ref", "--short", old]) do
+        if here?,
+          do: :ok,
+          else:
+            {:error,
+             "Agents finished work that isn't in that folder yet. " <>
+               "Pull it there first: git pull #{to} #{String.trim(name)}"}
+      else
+        {output, _} -> {:error, String.trim(output)}
+      end
+    end
+  end
+
+  # A copy that was there before is kept next to it.
+  defp link(to, repository) do
+    case File.read_link(to) do
+      {:ok, ^repository} ->
+        :ok
+
+      {:ok, _} ->
+        with :ok <- File.rm(to), do: File.ln_s(repository, to)
+
+      {:error, _} ->
+        before = "#{to}.before-#{System.system_time(:second)}"
+
+        with :ok <- if(File.dir?(to), do: File.rename(to, before), else: :ok),
+             do: File.ln_s(repository, to)
+    end
+  end
+
+  # Where a branch is checked out, or `nil`.
+  defp folder(project, branch) do
+    {list, 0} = git(project, ~w(worktree list --porcelain -z))
+
+    list
+    |> String.split(<<0, 0>>, trim: true)
+    |> Enum.map(&String.split(&1, <<0>>))
+    |> Enum.find_value(fn ["worktree " <> path | about] ->
+      if ("branch " <> branch) in about, do: path
+    end)
+  end
+
+  # Moves a branch on to a commit that was kept by its name. Git refuses if the branch has
+  # something else by now, or if files would be lost that aren't committed.
+  defp forward(project, branch, commit) do
+    kept = "refs/agentboard/commits/" <> commit
+
+    case folder(project, branch) do
+      nil ->
+        git(project, @fetch ++ [".", "#{kept}:#{branch}"])
+
+      folder ->
+        # Files are written the way their owner set it up, for example with Git LFS.
+        own = [{"GIT_CONFIG_GLOBAL", nil}, {"GIT_CONFIG_NOSYSTEM", nil}]
+        args = ~w(merge --quiet --ff-only --no-autostash --no-verify-signatures)
+        git(folder, args ++ [kept], own)
+    end
+  end
+
+  ## An address
+
+  defp mirror(to, from) do
+    if match?({:ok, _}, File.read_link(to)) do
+      {:error, "Agents use a folder for that now. To use an address instead, remove #{to} first."}
+    else
+      with :ok <- if(File.dir?(to), do: update(to, from), else: clone(to, from)),
+           {branch, 0} <- git(to, ["symbolic-ref", "HEAD"]),
+           {_, 0} <-
+             git(to, ["symbolic-ref", main(Path.basename(to, ".git")), String.trim(branch)]),
+           do: :ok
     end
   end
 
@@ -132,17 +305,15 @@ defmodule AgentboardRunner.Project do
       File.rm_rf!(new)
       File.mkdir_p!(Path.dirname(to))
 
-      with {:ok, start} <- sha(project(home, prefix), "HEAD"),
-           {_, 0} <-
-             git(project(home, prefix), [
-               "clone",
-               "--quiet",
-               "--no-hardlinks",
-               "--template=",
-               ".",
-               new
-             ]),
-           {_, 0} <- git(new, ["remote", "remove", "origin"]) do
+      project = project(home, prefix)
+
+      # Over Git's own protocol, so only what's committed on a branch gets there. A folder
+      # can have more in it that nobody meant to share.
+      with {:ok, _} <- sha(project, main(prefix)),
+           args = ~w(clone --quiet --no-local --template= --branch),
+           {_, 0} <- git(project, args ++ [main_branch(home, prefix), ".", new]),
+           {_, 0} <- git(new, ["remote", "remove", "origin"]),
+           {:ok, start} <- sha(new, "HEAD") do
         File.write!(to <> ".start", start)
         File.rename!(new, to)
         {:ok, to}
@@ -181,7 +352,7 @@ defmodule AgentboardRunner.Project do
              Sandbox.run(box, copy, ["git", "bundle", "create", "-", "HEAD", "^" <> start],
                output: file
              ) do
-        bring_in(project(home, prefix), file, issue)
+        bring_in(project(home, prefix), main(prefix), file, issue)
       else
         true -> {:ok, nil}
         {:ok, _, output} -> {:error, "Git says: " <> String.trim(output)}
@@ -203,23 +374,20 @@ defmodule AgentboardRunner.Project do
 
   # From here on nothing is believed that the sandbox said. What counts is what Git finds
   # in the project itself.
-  defp bring_in(project, file, issue) do
+  defp bring_in(project, main, file, issue) do
     branch = "agentboard/" <> String.downcase(issue.ref)
     arrived = "refs/agentboard/arrived/" <> issue.id
     check = ["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"]
 
-    fetch =
-      check ++
-        ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance"] ++
-        [file, "+HEAD:" <> arrived]
+    fetch = check ++ @fetch ++ [file, "+HEAD:" <> arrived]
 
     with {_, 0} <- git(project, fetch),
          {:ok, commit} <- sha(project, arrived),
          # Kept by its own name too, so it stays when the next one replaces the branch.
          {_, 0} <- git(project, ["update-ref", "refs/agentboard/commits/" <> commit, commit]),
-         {_, 0} <- git(project, ["update-ref", "refs/heads/" <> branch, commit]),
+         {_, 0} <- show(project, "refs/heads/" <> branch, commit),
          {_, 0} <- git(project, ["update-ref", "-d", arrived]) do
-      base = base(project, commit)
+      base = base(project, main, commit)
       changed = changed(project, base, commit)
 
       {:ok,
@@ -234,9 +402,20 @@ defmodule AgentboardRunner.Project do
     end
   end
 
+  # The branch is there for people to look at. If someone has it checked out and it doesn't
+  # fit there, theirs stays as it is. What counts is the commit.
+  defp show(project, branch, commit) do
+    if folder(project, branch) do
+      forward(project, branch, commit)
+      {"", 0}
+    else
+      git(project, ["update-ref", branch, commit])
+    end
+  end
+
   # Where it left the main branch, so nothing counts that others finished in the meantime.
-  defp base(project, commit) do
-    {base, 0} = git(project, ["merge-base", "HEAD", commit])
+  defp base(project, main, commit) do
+    {base, 0} = git(project, ["merge-base", main, commit])
     String.trim(base)
   end
 
@@ -294,7 +473,7 @@ defmodule AgentboardRunner.Project do
 
     with {:ok, commit} <- sha(project, "refs/agentboard/commits/" <> commit),
          {:ok, to} <- copy_of(box, home, project, commit, run_id) do
-      {:ok, to, base(project, commit)}
+      {:ok, to, base(project, main(prefix), commit)}
     else
       _ -> {:error, "The commit that was handed in isn't in the project here."}
     end
@@ -304,7 +483,7 @@ defmodule AgentboardRunner.Project do
   def look(box, home, prefix, run_id) do
     project = project(home, prefix)
 
-    with {:ok, commit} <- sha(project, "HEAD"),
+    with {:ok, commit} <- sha(project, main(prefix)),
          {:ok, to} <- copy_of(box, home, project, commit, run_id) do
       {:ok, to}
     else
@@ -318,7 +497,7 @@ defmodule AgentboardRunner.Project do
 
     # Without its files. Those are only written in the sandbox.
     with {_, 0} <-
-           git(project, ~w(clone --quiet --no-checkout --no-hardlinks --template= .) ++ [to]),
+           git(project, ~w(clone --quiet --no-checkout --no-local --template= .) ++ [to]),
          {_, 0} <- git(to, ~w(fetch --quiet --no-tags origin) ++ [commit]),
          {_, 0} <- git(to, ["remote", "remove", "origin"]),
          {:ok, 0, _} <- Sandbox.run(box, to, ["git", "checkout", "--quiet", "--detach", commit]),
@@ -380,22 +559,45 @@ defmodule AgentboardRunner.Project do
     project = project(home, task.prefix)
 
     with {:ok, commit} <- sha(project, "refs/agentboard/commits/" <> task.commit),
-         {:ok, old} <- sha(project, "HEAD"),
+         {_, {:ok, old}} <- {:main, sha(project, main(task.prefix))},
          {:ok, new} <- together(project, old, commit, task),
          :ok <- test_merge(box, home, task, new, [old, commit], run_id),
          true <- go?.() || {:error, "It was stopped."},
-         {main, 0} <- git(project, ["symbolic-ref", "HEAD"]) do
-      cond do
-        move(project, String.trim(main), new, old) -> {:ok, new}
+         said = if(new == old, do: "", else: move_main(home, task.prefix, new)) do
+      case sha(project, main(task.prefix)) do
+        {:ok, ^new} ->
+          {:ok, new}
+
+        # Git knows why, such as files that aren't committed.
+        {:ok, ^old} ->
+          {:error, "#{main_branch(home, task.prefix)} couldn't move on: " <> String.trim(said)}
+
         # Someone brought something new in at this moment.
-        try < @most_tries -> merge(box, home, task, run_id, go?, try + 1)
-        true -> {:error, "The project kept changing."}
+        _ when try < @most_tries ->
+          merge(box, home, task, run_id, go?, try + 1)
+
+        _ ->
+          {:error, "The project kept changing."}
       end
     else
-      {:error, :not_found} -> {:error, "The commit that was handed in isn't in the project here."}
-      {output, status} when is_integer(status) -> {:error, "Git says: " <> String.trim(output)}
-      other -> other
+      {:main, _} ->
+        {:error, "The main branch of #{task.prefix} is gone. Add the project again."}
+
+      {:error, :not_found} ->
+        {:error, "The commit that was handed in isn't in the project here."}
+
+      {output, status} when is_integer(status) ->
+        {:error, "Git says: " <> String.trim(output)}
+
+      other ->
+        other
     end
+  end
+
+  defp move_main(home, prefix, commit) do
+    branch = "refs/heads/" <> main_branch(home, prefix)
+    {said, _} = forward(project(home, prefix), branch, commit)
+    said
   end
 
   # Everything the issue changed as one commit on top of the main branch, however many it
@@ -470,13 +672,14 @@ defmodule AgentboardRunner.Project do
       git diff --cached --quiet ||
         git commit --quiet --no-verify --no-gpg-sign -m "Not finished" || exit 1
     fi
-    cat > /tmp/main && git fetch --quiet --no-tags /tmp/main +HEAD:refs/agentboard/main &&
+    cat > /tmp/main && git fetch --quiet --no-tags /tmp/main +#{main(prefix)}:refs/agentboard/main &&
       { git merge --quiet --no-edit --no-verify --no-gpg-sign refs/agentboard/main || :; }
     """
 
     try do
-      with {:ok, head} when head != start <- sha(project, "HEAD"),
-           {_, 0} <- git(project, ["bundle", "create", "--quiet", file, "HEAD", "^" <> start]),
+      with {:ok, head} when head != start <- sha(project, main(prefix)),
+           {_, 0} <-
+             git(project, ["bundle", "create", "--quiet", file, main(prefix), "^" <> start]),
            {:ok, 0, _} <-
              Sandbox.run(box, copy, ["sh", "-c", script], input_file: file, env: by(author)) do
         :ok
@@ -500,18 +703,20 @@ defmodule AgentboardRunner.Project do
     end
   end
 
-  # Without anyone's own settings, and it never asks for a password.
+  # Without anyone's own settings, and it never asks for a password. Nor does it run what a
+  # repository wants to run by itself, because an agent may have changed those programs.
   defp git(dir, args, more \\ []) do
-    System.cmd("git", args,
+    env = %{
+      "GIT_CONFIG_GLOBAL" => "/dev/null",
+      "GIT_CONFIG_NOSYSTEM" => "1",
+      "GIT_TERMINAL_PROMPT" => "0",
+      "GIT_DIR" => nil
+    }
+
+    System.cmd("git", ~w(-c core.hooksPath=/dev/null -c core.fsmonitor=false) ++ args,
       cd: dir,
       stderr_to_stdout: true,
-      env: [
-        {"GIT_CONFIG_GLOBAL", "/dev/null"},
-        {"GIT_CONFIG_NOSYSTEM", "1"},
-        {"GIT_TERMINAL_PROMPT", "0"},
-        {"GIT_DIR", nil}
-        | more
-      ]
+      env: Map.merge(env, Map.new(more))
     )
   end
 end

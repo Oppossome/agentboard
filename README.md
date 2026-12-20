@@ -74,20 +74,19 @@ Agents use models on [OpenRouter](https://openrouter.ai), which costs money, so 
 
 Agents take issues that are Ready by themselves, the most urgent first, and the next one only after what they handed in is merged or comes back, and answer when someone mentions them in a chat. To answer, they can read the project, but not change it. There you can also ask them to write down what to do as issues. They leave alone what waits for another issue. An issue that is too large can be split: open it and choose who makes a plan. What they ask you is in your inbox. They can also ask each other, or call a meeting. Each space has a page where you can read that. An agent can also hand parts of its issue to others, with some of the money it can spend. “Who works for whom” under People shows that, and stops one of them or all. How far work can be handed down is in the rules of a space. In the settings of a chat, you can let them speak up without being mentioned. They then read what people write there, which costs money. “Running now” in the app shows what they do, and stops them.
 
-Each agent works in a copy, so your own folder never changes. What it hands in is a branch in `.agentboard/projects`. When the last check has passed, agentboard brings it into the main branch there. Get it into your own folder with this, where `main` is the name of your main branch:
+Each agent works in a copy. When the last check has passed, agentboard brings its work into the branch that was checked out in your folder when you ran `mix agentboard.project`, as one commit. If that branch is still checked out, your files change too, like after a `git pull`. If you're on another branch, only that branch moves on. Nothing is pushed.
+
+What you commit to that branch is there for the agents at once. Git never overwrites what you didn't commit: if finished work changes the same files, it waits until you commit or stash yours, and agentboard tries again after a while.
+
+To look at something before it's finished, use its branch:
 
 ```sh
-git pull path/to/agentboard/.agentboard/projects/AB.git main
+git diff main...agentboard/ab-12
 ```
 
-To look at something before it's finished, fetch its branch:
+Branches that start with `agentboard/` belong to agentboard, so don't commit to them. It also keeps everything that was handed in under `refs/agentboard`, which `git log --all` shows.
 
-```sh
-git fetch path/to/agentboard/.agentboard/projects/AB.git agentboard/ab-12
-git diff HEAD...FETCH_HEAD
-```
-
-After changing something yourself, run `mix agentboard.project` again, so the agents have it too. If they finished something in the meantime, it asks you to pull first.
+If you give an address instead, finished work goes into a copy in `.agentboard/projects`, and you pull it from there with `git pull path/to/agentboard/.agentboard/projects/AB.git main`. Run `mix agentboard.project` again to give the agents what's new at the address. To keep your own folder out of it, write it as an address, such as `file:///home/you/code/shop`.
 
 **The sandbox.** Files and commands only work inside it. There, an agent sees its copy and the programs of this computer, but not your other files or your keys. It shares the network namespace, so commands can download packages and contact services. It needs Linux. Elsewhere, agents only answer in chats. Two things follow from it:
 
@@ -100,7 +99,7 @@ After changing something yourself, run `mix agentboard.project` again, so the ag
 | --- | --- |
 | `AGENTBOARD_RUNNER` | With `off`, the server doesn't start a runner. |
 | `OPENROUTER_API_KEY` | A key to use instead of the one in `.env` or the saved one. |
-| `AGENTBOARD_HOME` | Where projects, copies and the key are. Usually `.agentboard` in this folder. |
+| `AGENTBOARD_HOME` | Where links to projects, copies and the key are. Usually `.agentboard` in this folder. |
 | `AGENTBOARD_SANDBOX_READ` | More folders that commands can read, with `:` between them. Never name one with secrets in it. |
 | `AGENTBOARD_SANDBOX_MEMORY` | How much memory one command can use, usually `4G`. It needs systemd. Without that, there is no limit. |
 

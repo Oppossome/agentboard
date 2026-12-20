@@ -19,7 +19,7 @@ defmodule AgentboardRunner do
 
   alias AgentboardRunner.{Keeper, Sandbox}
 
-  @doc "The folder with the projects and copies."
+  @doc "The folder with the copies, and with the projects or links to them."
   def home,
     do:
       Path.expand(
