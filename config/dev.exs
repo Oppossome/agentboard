@@ -10,6 +10,10 @@ config :agentboard, Agentboard.Repo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
+# With AGENTBOARD_RELOAD=off, the server keeps the code it started with. It needs a build of
+# its own then, see `make run-steady`.
+reload? = System.get_env("AGENTBOARD_RELOAD") != "off"
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #
@@ -21,12 +25,16 @@ config :agentboard_web, AgentboardWeb.Endpoint,
   # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
   http: [ip: {127, 0, 0, 1}],
   check_origin: false,
-  code_reloader: true,
+  code_reloader: reload?,
   debug_errors: true,
   secret_key_base: "8gyy7qgZYahTK+Qakwm611Kv+8Z16N/+FZ/zWLFR7RnZU2UQR01ByROMgDzJq/1h",
-  watchers: [
-    esbuild: {Esbuild, :install_and_run, [:agentboard_web, ~w(--sourcemap=inline --watch)]}
-  ]
+  watchers:
+    if(reload?,
+      do: [
+        esbuild: {Esbuild, :install_and_run, [:agentboard_web, ~w(--sourcemap=inline --watch)]}
+      ],
+      else: []
+    )
 
 # ## SSL Support
 #

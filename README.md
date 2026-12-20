@@ -45,6 +45,8 @@ Then open <http://localhost:4000>. `pg_ctl stop` stops the database. After getti
 
 The `Makefile` has the common commands, also outside `nix-shell`. `make` lists them, such as `make db`, `make migrate`, `make run` and `make test`. Its database is the one in Docker.
 
+`mix phx.server` picks up changed files at once. `make run-steady` doesn't: it keeps the code it started with until you start it again, also when agents work on agentboard itself. It has its own build in `_build/steady`, so the first start takes longer.
+
 ## Hearing about it
 
 Under Inbox, Notifications, you turn them on in each browser and choose what is worth one. It works on `localhost`, and everywhere else only with HTTPS. The server has to reach the push service of the browser's maker, such as Google or Mozilla. They see that something was sent, but not what. On an iPhone or iPad, add agentboard to the Home Screen first and open it from there.

@@ -6,7 +6,7 @@
 NIX = $(if $(IN_NIX_SHELL),sh -c,nix-shell --run)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup deps db db-stop db-status psql migrate rollback run iex \
+.PHONY: help setup deps db db-stop db-status psql migrate rollback run run-steady iex \
 	runner test test-all format precommit owner-link project key mockup mockup-test
 
 help: ## Lists the commands
@@ -45,6 +45,11 @@ rollback: db ## Takes back the newest migration
 
 run: db ## Starts the server and the runner, at http://localhost:4000
 	$(NIX) 'mix phx.server'
+
+# Phoenix decides about reloading when it's compiled, so this has its own build.
+run-steady: db ## Like run, but keeps the code it started with when files change
+	$(NIX) 'export AGENTBOARD_RELOAD=off MIX_BUILD_PATH="$(CURDIR)/_build/steady"; \
+		mix assets.build && mix phx.server'
 
 iex: db ## Like run, with an Elixir shell
 	$(NIX) 'iex -S mix phx.server'
