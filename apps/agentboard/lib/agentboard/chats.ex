@@ -521,16 +521,12 @@ defmodule Agentboard.Chats do
     with :error <- Ecto.UUID.cast(id), do: {:error, :invalid}
   end
 
-  # The database can't store a zero byte in a text, and only text it can store is trimmed.
-  defp valid_text(text) when is_binary(text) do
-    text = if Words.storable?(text), do: String.trim(text), else: ""
-
-    if text != "" and length(String.codepoints(text)) <= @longest,
-      do: {:ok, text},
-      else: {:error, :invalid}
+  # Counted in codepoints, which can be more than the characters that `tidy` counts.
+  defp valid_text(text) do
+    with {:ok, text} <- Words.tidy(text, @longest) do
+      if length(String.codepoints(text)) <= @longest, do: {:ok, text}, else: {:error, :invalid}
+    end
   end
-
-  defp valid_text(_), do: {:error, :invalid}
 
   # The messages of a chat, with who wrote them.
   defp posted(chat) do

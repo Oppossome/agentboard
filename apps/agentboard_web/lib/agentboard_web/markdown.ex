@@ -790,9 +790,9 @@ defmodule AgentboardWeb.Markdown do
     end)
   end
 
-  # The escapes come from Phoenix.HTML, which returns `{:safe, binary}`. The
-  # parser puts this inside iodata, so it has to be the binary itself.
+  # Iodata, like all that the parser makes.
   defp escape(text) do
-    text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+    {:safe, escaped} = Phoenix.HTML.html_escape(text)
+    escaped
   end
 end

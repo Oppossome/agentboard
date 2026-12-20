@@ -599,6 +599,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
     root = root_of(page)
     open_thread(page, root)
     Browser.type(page, "Half written")
+    kept = "document.querySelector('#thread-composer textarea').value === 'Half written'"
 
     Browser.eval(page, "document.querySelector('#thread-page').click()")
 
@@ -607,10 +608,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
       "location.pathname.endsWith('/chats/#{general(space).id}/threads/#{root}') && document.querySelector('#thread.thread-page #thread-composer textarea')"
     )
 
-    Browser.wait(
-      page,
-      "document.querySelector('#thread-composer textarea').value === 'Half written'"
-    )
+    Browser.wait(page, kept)
 
     Browser.eval(page, "document.querySelector('#back-to-chat').click()")
 
@@ -619,18 +617,12 @@ defmodule AgentboardWeb.ChatBrowserTest do
       "location.pathname + location.search === '/spaces/#{space.id}/chats/#{general(space).id}?at=#{root}' && document.querySelector('#thread #thread-composer textarea')"
     )
 
-    Browser.wait(
-      page,
-      "document.querySelector('#thread-composer textarea').value === 'Half written'"
-    )
+    Browser.wait(page, kept)
 
     Browser.eval(page, "document.querySelector('#thread-page').click()")
     Browser.wait(page, "document.querySelector('#thread.thread-page #thread-composer textarea')")
 
-    Browser.wait(
-      page,
-      "document.querySelector('#thread-composer textarea').value === 'Half written'"
-    )
+    Browser.wait(page, kept)
   end
 
   test "a thread page opened at a reply scrolls to it, and mentions on it are seen", %{

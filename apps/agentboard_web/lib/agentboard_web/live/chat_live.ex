@@ -65,45 +65,34 @@ defmodule AgentboardWeb.ChatLive do
   def handle_params(params, _uri, socket),
     do: {:noreply, socket |> assign(at: at(params)) |> open()}
 
-  # A thread on a page of its own. What its number names has to be a message here:
-  # the top one, or a reply in the thread of it.
-  defp open(%{assigns: %{live_action: :thread, chat: %{} = chat} = assigns} = socket) do
-    case open_thread(socket, chat, assigns.at) do
-      {:ok, socket} ->
-        socket
-
-      :error ->
-        socket
-        |> put_flash(:error, gettext("That thread doesn't exist."))
-        |> push_navigate(to: ~p"/spaces/#{assigns.id}/chats/#{chat.id}")
-    end
-  end
-
   # The address names a message, or nothing. A message comes with its thread, which
-  # opens beside the chat; a message that is a reply shows in the thread of it.
-  defp open(%{assigns: %{at: nil}} = socket),
-    do: assign(socket, thread: nil, askable: nil)
+  # opens beside the chat or on a page of its own; a message that is a reply shows in
+  # the thread of it.
+  defp open(%{assigns: %{chat: %{}, at: nil}} = socket), do: no_thread(socket)
 
-  defp open(%{assigns: %{at: at, chat: %{} = chat}} = socket) do
-    case open_thread(socket, chat, at) do
-      {:ok, socket} -> socket
-      :error -> assign(socket, thread: nil, askable: nil)
+  defp open(
+         %{assigns: %{at: at, chat: %{} = chat, current_scope: scope, thread: thread}} = socket
+       ) do
+    if beside?(thread, at) do
+      socket
+    else
+      case Chats.thread(scope, chat.id, at) do
+        {:ok, thread} -> socket |> assign(thread: thread, askable: nil) |> load_asking()
+        {:error, _} -> no_thread(socket)
+      end
     end
   end
 
   defp open(socket), do: socket
 
-  # The message the address names, with its thread, unless it already is beside the chat.
-  defp open_thread(%{assigns: %{current_scope: scope, thread: thread}} = socket, chat, at) do
-    if beside?(thread, at) do
-      {:ok, socket}
-    else
-      case Chats.thread(scope, chat.id, at) do
-        {:ok, thread} -> {:ok, socket |> assign(thread: thread, askable: nil) |> load_asking()}
-        {:error, _} -> :error
-      end
-    end
+  # A page of its own is nothing without its thread, so it goes to the chat.
+  defp no_thread(%{assigns: %{live_action: :thread, id: id, chat: chat}} = socket) do
+    socket
+    |> put_flash(:error, gettext("That thread doesn't exist."))
+    |> push_navigate(to: ~p"/spaces/#{id}/chats/#{chat.id}")
   end
+
+  defp no_thread(socket), do: assign(socket, thread: nil, askable: nil)
 
   # The top message of the thread beside the chat, which stands out in the chat too.
   defp here(thread), do: thread && thread.top.number
@@ -175,19 +164,10 @@ defmodule AgentboardWeb.ChatLive do
 
   defp page_title(_assigns, chat, space), do: "#{chat.name} · #{space.name}"
 
-  # A thread's own page shows nothing of the chat, so it has no list to fill. Where news of
-  # the chat starts from is the newest message in the thread, and what belongs to its
-  # messages is read as it is.
-  defp load_messages(%{assigns: %{live_action: :thread, thread: thread}} = socket) do
-    newest =
-      case thread do
-        %{top: top, replies: []} -> top.number
-        %{replies: replies} -> List.last(replies).number
-        _ -> 0
-      end
-
-    socket |> load_made() |> assign(first: nil) |> assign(last: newest)
-  end
+  # A thread's own page shows nothing of the chat, so it has no list to fill. News of the
+  # chat starts from the newest message in the thread.
+  defp load_messages(%{assigns: %{live_action: :thread, thread: thread}} = socket),
+    do: socket |> load_made() |> assign(last: number(List.last([thread.top | thread.replies])))
 
   defp load_messages(%{assigns: %{current_scope: scope, chat: chat, thread: thread}} = socket) do
     here = here(thread)
@@ -297,13 +277,6 @@ defmodule AgentboardWeb.ChatLive do
     end
   end
 
-  # On a thread's own page only the thread shows, so only what came into it matters. Its
-  # top message is in the thread it names, not in a list here.
-  defp catch_up(%{assigns: %{live_action: :thread, last: from}} = socket) do
-    {socket, reply} = catch_up_replies(socket, from)
-    assign(socket, last: max(from, reply))
-  end
-
   # Asks for everything after the last one, also when the news of one got lost.
   # Top messages and replies are asked for from the same point, so neither can hide the
   # other when both came in while the news was away.
@@ -312,6 +285,9 @@ defmodule AgentboardWeb.ChatLive do
     {socket, reply} = catch_up_replies(socket, from)
     assign(socket, last: max(top, reply))
   end
+
+  # A thread's own page has no list of top messages.
+  defp catch_up_tops(%{assigns: %{live_action: :thread}} = socket, from), do: {socket, from}
 
   defp catch_up_tops(%{assigns: assigns} = socket, from) do
     case Chats.since(assigns.current_scope, assigns.chat.id, from) do
@@ -568,7 +544,28 @@ defmodule AgentboardWeb.ChatLive do
         </.button>
       </:actions>
 
-      <.thread :if={@thread} {thread_attrs(assigns)} page? />
+      <%!-- Each on its own, here and beside the chat: with a spread, every change on the page
+      would show the whole thread again. --%>
+      <.thread
+        :if={@thread}
+        thread={@thread}
+        space={@space}
+        chat={@chat}
+        current_scope={@current_scope}
+        mentionable={@mentionable}
+        made={@made}
+        plans={@plans}
+        workers={@workers}
+        artifacts={@artifacts}
+        at={@at}
+        questions={Map.get(@questions, @thread.top.number, [])}
+        meetings={Map.get(@meetings, @thread.top.number, [])}
+        asking={@asking}
+        askable={@askable}
+        ask={@ask}
+        answer={@answer}
+        page?
+      />
       <span :if={@space.mine} id="seen" phx-hook=".Seen" hidden></span>
       <div class="thread-page-foot"><.no_writing space={@space} chat={@chat} /></div>
 
@@ -697,7 +694,24 @@ defmodule AgentboardWeb.ChatLive do
       <.no_writing space={@space} chat={@chat} />
 
       <:panel :if={@thread}>
-        <.thread {thread_attrs(assigns)} />
+        <.thread
+          thread={@thread}
+          space={@space}
+          chat={@chat}
+          current_scope={@current_scope}
+          mentionable={@mentionable}
+          made={@made}
+          plans={@plans}
+          workers={@workers}
+          artifacts={@artifacts}
+          at={@at}
+          questions={Map.get(@questions, @thread.top.number, [])}
+          meetings={Map.get(@meetings, @thread.top.number, [])}
+          asking={@asking}
+          askable={@askable}
+          ask={@ask}
+          answer={@answer}
+        />
       </:panel>
 
       <:foot>
@@ -771,26 +785,24 @@ defmodule AgentboardWeb.ChatLive do
         },
         check() {
           if (document.hidden) return
-          const inside = (el, area) => {
-            const {top, bottom} = el.getBoundingClientRect()
-            return !this.told.has(el.dataset.number) && bottom > area.top && top < area.bottom
+          // The mentions of a list that show in the area it scrolls in. Either can be missing:
+          // the chat on a thread's own page, and the thread in the chat.
+          const shown = (area, list) => {
+            if (!area || !list) return []
+            const box = area.getBoundingClientRect()
+            return [...list.querySelectorAll("[data-mention]")].filter(m => {
+              const {top, bottom} = m.getBoundingClientRect()
+              return !this.told.has(m.dataset.number) && bottom > box.top && top < box.bottom
+            })
           }
-          let number = this.upTo
-          const mentions = []
-          if (this.talk && this.messages) {
-            const box = this.talk.getBoundingClientRect(), last = this.messages.lastElementChild
-            const atEnd = last && last.getBoundingClientRect().bottom <= box.bottom + 40
-            number = atEnd ? Math.max(this.upTo, Number(last.dataset.number)) : this.upTo
-            mentions.push(...[...this.messages.querySelectorAll("[data-mention]")]
-              .filter(m => inside(m, box)))
-          }
-          const threadTalk = document.getElementById("thread-talk")
-          const threadMessages = document.getElementById("thread-replies")
-          if (threadTalk && threadMessages) {
-            const threadBox = threadTalk.getBoundingClientRect()
-            mentions.push(...[...threadMessages.querySelectorAll("[data-mention]")]
-              .filter(m => inside(m, threadBox)))
-          }
+          const mentions = [
+            ...shown(this.talk, this.messages),
+            ...shown(document.getElementById("thread-talk"), document.getElementById("thread-replies"))
+          ]
+          const last = this.talk && this.messages?.lastElementChild
+          const atEnd = last &&
+            last.getBoundingClientRect().bottom <= this.talk.getBoundingClientRect().bottom + 40
+          const number = atEnd ? Math.max(this.upTo, Number(last.dataset.number)) : this.upTo
           const numbers = mentions.map(m => m.dataset.number)
           if (number === this.upTo && !numbers.length) return
           this.upTo = number
@@ -1216,30 +1228,6 @@ defmodule AgentboardWeb.ChatLive do
       </template>
     </form>
     """
-  end
-
-  # All that the thread shows, both beside the chat and on a page of its own.
-  defp thread_attrs(%{thread: nil}), do: %{}
-
-  defp thread_attrs(assigns) do
-    %{
-      thread: assigns.thread,
-      space: assigns.space,
-      chat: assigns.chat,
-      current_scope: assigns.current_scope,
-      mentionable: assigns.mentionable,
-      made: assigns.made,
-      plans: assigns.plans,
-      workers: assigns.workers,
-      artifacts: assigns.artifacts,
-      at: assigns.at,
-      questions: Map.get(assigns.questions, assigns.thread.top.number, []),
-      meetings: Map.get(assigns.meetings, assigns.thread.top.number, []),
-      asking: assigns.asking,
-      askable: assigns.askable,
-      ask: assigns.ask,
-      answer: assigns.answer
-    }
   end
 
   attr :thread, :map, required: true

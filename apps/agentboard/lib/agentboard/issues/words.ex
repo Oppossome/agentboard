@@ -16,9 +16,9 @@ defmodule Agentboard.Issues.Words do
 
   @doc "A text with something in it, without the spaces around it."
   def tidy(text, longest) when is_binary(text) do
-    text = if String.valid?(text), do: String.trim(text), else: ""
+    text = if storable?(text), do: String.trim(text), else: ""
 
-    if text != "" and storable?(text) and String.length(text) <= longest,
+    if text != "" and String.length(text) <= longest,
       do: {:ok, text},
       else: {:error, :invalid}
   end

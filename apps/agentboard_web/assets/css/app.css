@@ -424,8 +424,8 @@ a.node:hover { background: var(--soft); }
 .thread-body .msgs { flex: 1; min-height: 0; }
 .thread-body .compose { padding: 12px 16px; }
 /* A thread on a page of its own: centred, and as wide as reads well. */
-.thread-panel.thread-page > .thread-body > .msgs,
-.thread-panel.thread-page > .thread-body > .compose,
+.thread-page .msgs,
+.thread-page .compose,
 .thread-page-foot {
   width: 100%;
   max-width: 880px;
