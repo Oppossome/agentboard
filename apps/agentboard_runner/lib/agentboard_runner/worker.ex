@@ -266,7 +266,7 @@ defmodule AgentboardRunner.Worker do
     {told, advising()}
   end
 
-  defp about(:turn, _), do: {[:meeting, :said | @issue], meeting()}
+  defp about(:turn, _), do: {[:meeting, :before, :said | @issue], meeting()}
   defp about(:listen, _), do: {[:chat, :purpose, :messages], listening()}
 
   ## Work
@@ -598,7 +598,7 @@ defmodule AgentboardRunner.Worker do
 
   defp meeting do
     """
-    You are in a meeting, and it's your turn. In meeting is the agenda. It's about the point in now, and in said is what everyone said so far.
+    You are in a meeting, and it's your turn. It's in the thread of a chat, where everyone in the space can read it. In meeting is the agenda. It's about the point in now, and in said is what everyone said so far. In before is what the thread was about until then. Some in it may not take part.
 
     - Say one useful thing, or propose a result as soon as you have a good one. Don't repeat what was said.
     - If proposal is good enough, agree. It doesn't have to be what you would have chosen. If it's wrong, say what's wrong with it.

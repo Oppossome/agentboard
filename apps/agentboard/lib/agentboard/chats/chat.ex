@@ -24,6 +24,15 @@ defmodule Agentboard.Chats.Chat do
 
   def general?(chat), do: chat.name == @general
 
+  @doc """
+  The body of a message in a chat. `top` is the number of the top message that it answers, or
+  `nil` for a top message, which then says nothing about that.
+  """
+  def message(chat_id, id, text, top, more \\ %{}) do
+    body = Map.merge(%{"chat" => chat_id, "id" => id, "text" => text, "mentions" => []}, more)
+    if top, do: Map.put(body, "reply_to", top), else: body
+  end
+
   def changeset(chat, attrs) do
     # The name of General stays, so it isn't read from the form.
     fields =

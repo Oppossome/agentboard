@@ -1,5 +1,5 @@
 defmodule Agentboard.MeetingsTest do
-  @moduledoc "Meetings of people and agents, and those between agents."
+  @moduledoc "Meetings of people and agents, in the threads of chats."
   use Agentboard.DataCase
   use Oban.Testing, repo: Agentboard.Repo
   import Agentboard.Fixtures
@@ -35,6 +35,19 @@ defmodule Agentboard.MeetingsTest do
     {:ok, found} = Meetings.get(c.sam, meeting.id)
     found
   end
+
+  # Says something in the thread of a meeting.
+  defp say(who, meeting, text, id \\ Ecto.UUID.generate()),
+    do: Chats.post(who, meeting.chat_id, id, text, meeting.message_number)
+
+  # What is in its thread, as who said it and what it was.
+  defp talk(c, meeting) do
+    {top, replies} = thread(c.sam, meeting.chat_id, meeting.message_number)
+    for m <- [top | replies], do: {m.actor && m.actor.name, m.body["what"]}
+  end
+
+  defp in_chat(c, meeting), do: Meetings.in_chat(c.dana, meeting.chat_id)
+  defp in_thread(c, m), do: Meetings.in_thread(c.dana, m.chat_id, m.message_number)
 
   defp kinds(c) do
     {:ok, events} = Events.recent(c.sam, c.space.id)
@@ -79,8 +92,23 @@ defmodule Agentboard.MeetingsTest do
       assert [%{from: "ada", what: "said"}, %{from: "bob", what: "proposed"}] = said
       assert {:ok, %{state: :ended}} = Desk.speak(ada, :agreed, "Yes")
 
-      assert %{meeting: meeting, messages: [_, _, _, %{kind: "meeting.settled"}], question: nil} =
-               now(c, meeting)
+      # All of it is a thread in General, where everyone can read it.
+      assert %{meeting: meeting, marks: marks, question: nil, minutes: minutes} = now(c, meeting)
+      assert ["meeting.called", "meeting.settled"] = Enum.map(marks, & &1.kind)
+      assert meeting.chat_id == general(c.space).id
+
+      assert [
+               {"ada", "opened"},
+               {"ada", "said"},
+               {"bob", "proposed"},
+               {"ada", "agreed"},
+               {"ada", "minutes"}
+             ] = talk(c, meeting)
+
+      assert {%{body: %{"text" => "TOKEN=[removed]" <> _}}, replies} =
+               thread(c.sam, meeting.chat_id, meeting.message_number)
+
+      assert List.last(replies).number == minutes
 
       assert [%{"result" => "Blue", "by" => nil}] = meeting.items
       assert ["issue.released" | _] = ["issue.released" | kinds(c)]
@@ -88,13 +116,14 @@ defmodule Agentboard.MeetingsTest do
       {:ok, about} = Events.about(c.sam, c.space.id, issue.id)
       assert "meeting.settled" in Enum.map(about, & &1.kind)
 
-      # She goes on, and knows what came of it. Nobody was told anything in the chat.
+      # She goes on, and knows what came of it. What they said mentions nobody.
       {:ok, %{issue: %{claim: claim}}} = Issues.get(c.sam, c.space.id, issue.number)
       assert claim.until
       assert {%{kind: :work}, scope} = next(c)
       assert {:ok, %{meetings: [%{ended: true, results: results}]}} = Desk.brief(scope)
       assert results == [%{point: "Which color?", result: "Blue"}]
-      assert {:ok, [], _} = Chats.recent(c.sam, general(c.space).id)
+      assert Chats.mentions(c.sam) == []
+      refute Repo.exists?("mentions")
     end
 
     test "asks a person if they don't agree, and that decides it", c do
@@ -120,6 +149,7 @@ defmodule Agentboard.MeetingsTest do
       # Nobody needs it once the issue is finished.
       {:ok, _} = Issues.drop(c.sam, issue.id, "No")
       assert %{meeting: %{state: :ended}} = now(c, meeting)
+      assert {"ada", "minutes"} = c |> talk(meeting) |> List.last()
       refute Repo.exists?(from r in Run, where: r.state == :running)
     end
 
@@ -142,18 +172,56 @@ defmodule Agentboard.MeetingsTest do
       assert [%{text: "Which color?", options: []}] = Questions.waiting(c.sam)
     end
 
-    test "can be read by people, who end it but don't speak", c do
+    test "can be read by people, who speak in it and end it", c do
       %{meeting: meeting} = between(c)
-      say = &Meetings.say(&1, meeting.id, Ecto.UUID.generate(), "Hello")
-      assert {:error, :forbidden} = say.(c.sam)
-      assert {:error, :forbidden} = Meetings.settle(c.sam, meeting.id, 1, "Blue")
-      assert {:error, :forbidden} = Meetings.finish(c.dana, meeting.id)
-      assert {:ok, [%{id: id, issue: %{ref: "ASP-1"}}]} = Meetings.list(c.dana, c.space.id)
+      assert {:ok, [%{id: id, issue: %{ref: "ASP-1"}}]} = in_chat(c, meeting)
       assert id == meeting.id
-      turn(c, c.ada)
+      ada = turn(c, c.ada)
+      assert {:ok, %{told: []}} = say(c.dana, meeting, "Not red, @bob")
+      refute Desk.alive?(ada)
+
+      # Bob reads it on his turn, so he doesn't answer it as well.
+      refute Repo.exists?("mentions")
+      ada = turn(c, c.ada)
+      assert {:ok, %{said: [%{from: "dana", kind: :person, what: "said"}]}} = Desk.brief(ada)
+      assert %{meeting: %{seats: [_, _, %{member: %{name: "dana"}}]}} = now(c, meeting)
+
+      assert {:error, :forbidden} = Meetings.finish(c.dana, meeting.id)
       assert {:ok, %{state: :ended}} = Meetings.finish(c.sam, meeting.id)
       assert {:error, :finished} = Meetings.finish(c.sam, meeting.id)
       assert {%{kind: :work}, _} = next(c)
+
+      # The thread goes on without it.
+      assert {:ok, %{told: [%{name: "bob"}]}} = say(c.dana, meeting, "Thanks, @bob")
+      assert {:ok, [%{id: ^id}]} = in_chat(c, meeting)
+    end
+
+    test "someone without a seat can be asked in the thread, and answers there", c do
+      eve = agent(name: "eve", model: "a/model", job: "Planner")
+      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, eve.id)
+      %{meeting: meeting} = between(c)
+      assert {:ok, %{told: [%{name: "eve"}]}} = say(c.dana, meeting, "@eve what do you think?")
+      {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
+      bob = turn(c, c.bob)
+      assert {%{kind: :answer}, scope} = next(c)
+      :ok = Desk.answer(scope, "I like it")
+
+      # That isn't a turn, so it changes nothing for the others. They can read it.
+      assert Desk.alive?(bob)
+      assert %{meeting: %{said: 1, proposal: "Blue"}} = now(c, meeting)
+      assert {:ok, %{said: said}} = Desk.brief(bob)
+      assert %{from: "eve", text: "I like it", what: "said"} = List.last(said)
+
+      # It isn't a wish for issues either.
+      {:ok, _} = Meetings.finish(c.sam, meeting.id)
+      assert %{asked: nil} = now(c, meeting)
+    end
+
+    test "an agent in it answers while a person has to decide", c do
+      %{meeting: meeting} = between(c)
+      {:ok, _} = c |> turn(c.ada) |> Desk.let_decide("Hard")
+      assert {:ok, %{told: [%{name: "bob"}]}} = say(c.dana, meeting, "@bob why?")
+      assert {%{kind: :answer}, _} = next(c)
     end
 
     test "needs another agent, an agenda and the permission", c do
@@ -217,18 +285,22 @@ defmodule Agentboard.MeetingsTest do
 
       # What a person says stops whoever was about to speak, and they think again.
       message = Ecto.UUID.generate()
-      assert {:ok, _} = Meetings.say(c.dana, id, message, "Not blue, please")
-      assert {:ok, _} = Meetings.say(c.dana, id, message, "Not blue, please")
+      assert {:ok, _} = say(c.dana, meeting, "Not blue, please", message)
+      assert %{meeting: %{turn: turn}} = now(c, meeting)
+      assert {:ok, _} = say(c.dana, meeting, "Not blue, please", message)
+      assert %{meeting: %{agreed: [], proposal: "Blue", turn: ^turn}} = now(c, meeting)
       refute Desk.alive?(bob)
-      assert %{meeting: %{agreed: [], proposal: "Blue"}, messages: [_, _]} = now(c, meeting)
+      assert [{"sam", _}, {"ada", "proposed"}, {"dana", "said"}] = talk(c, meeting)
       {:ok, _} = c |> turn(c.bob) |> Desk.speak(:proposed, "Red")
 
       assert {:error, :moved} = Meetings.settle(c.dana, id, 2, "Large")
       assert {:ok, _} = Meetings.settle(c.dana, id, 1, "Green")
       assert {:ok, %{state: :ended}} = Meetings.settle(c.dana, id, 2, "Large")
 
-      # The minutes go to the chat, and to everyone who was invited.
-      assert {:ok, [minutes], _} = Chats.recent(c.sam, general(c.space).id)
+      # The minutes go to the thread, and to everyone who was invited.
+      {_, replies} = thread(c.sam, meeting.chat_id, meeting.message_number)
+      minutes = List.last(replies)
+      assert minutes.number == now(c, meeting).minutes
       assert minutes.actor_id == c.sam.member.id
       assert minutes.body["text"] =~ "**Green**"
       assert [%{state: :ended}] = Meetings.waiting(c.sam)
@@ -240,7 +312,7 @@ defmodule Agentboard.MeetingsTest do
     test "with one agent it only speaks after a person did", c do
       {:ok, meeting} = call(c, [c.ada])
       refute next(c)
-      {:ok, _} = Meetings.say(c.sam, meeting.id, Ecto.UUID.generate(), "What do you think?")
+      {:ok, _} = say(c.sam, meeting, "What do you think?")
       {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
       # Nobody agreed with it yet.
       refute next(c)
@@ -255,13 +327,58 @@ defmodule Agentboard.MeetingsTest do
       about = %{"issue" => issue.id, "chat" => chat.id, "message" => number}
       {:ok, meeting} = call(c, [c.bob], about)
       assert {:error, :there_already} = call(c, [c.bob], about)
-      assert {:ok, [%{id: id}]} = Meetings.in_chat(c.dana, chat.id)
+      assert {:error, :meeting_here} = call(c, [c.bob], Map.delete(about, "issue"))
+      assert {:ok, [%{meeting: %{id: id}, minutes: nil}]} = in_thread(c, meeting)
       assert id == meeting.id
+      # Without a reason there is nothing to say at the start.
+      assert [{"dana", nil}] = talk(c, meeting)
       # Agents leave the issue alone until then.
       refute next(c)
       {:ok, _} = Meetings.finish(c.sam, id)
       assert {_, [%{body: %{"text" => "Minutes of" <> _}}]} = thread(c.dana, chat.id, number)
       assert {%{kind: :work}, _} = next(c)
+
+      # A second one there, with a reason. Who takes part knows what was said before.
+      {:ok, second} =
+        call(c, [c.ada, c.bob], %{"chat" => chat.id, "message" => number, "why" => "Again"})
+
+      assert [{"dana", nil}, {_, "minutes"}, {"sam", "opened"}] = talk(c, second)
+      assert {:ok, [%{meeting: %{id: ^id}}, %{meeting: %{state: :open}}]} = in_thread(c, second)
+      assert {:ok, %{before: before, said: []}} = c |> turn(c.ada) |> Desk.brief()
+      assert [%{from: "dana", text: "Blue or red?"}, %{text: "Minutes of" <> _}] = before
+    end
+
+    test "starts in the chat it's called from, which can't be archived then", c do
+      {:ok, design} = Chats.create(c.sam, c.space.id, %{"name" => "Design"})
+      {:ok, meeting} = call(c, [c.dana.member], %{"chat" => design.id, "why" => "Hard"})
+      assert meeting.chat_id == design.id
+      assert {:ok, [%{body: %{"text" => "Hard"}}], _} = Chats.recent(c.dana, design.id)
+      assert {:error, :meeting_open} = Chats.archive(c.sam, design.id)
+      {:ok, _} = Meetings.finish(c.sam, meeting.id)
+      assert {:ok, _} = Chats.archive(c.sam, design.id)
+      assert {:error, :archived} = call(c, [c.dana.member], %{"chat" => design.id})
+    end
+
+    test "what is said in it doesn't wake agents that listen", c do
+      chat = general(c.space)
+      {:ok, _} = Chats.change(c.sam, chat.id, %{"speak_up" => true})
+      {:ok, meeting} = call(c, [c.dana.member])
+      {:ok, _} = say(c.dana, meeting, "Hm")
+      quiet()
+      refute next(c)
+
+      # Something else in the same chat still does.
+      {:ok, _} = Chats.post(c.dana, chat.id, Ecto.UUID.generate(), "What now?")
+      quiet()
+      assert {%{kind: :listen}, _} = next(c)
+    end
+
+    # Everything was said a while ago. Events never change, so only a test can do that.
+    defp quiet do
+      at = DateTime.add(DateTime.utc_now(), -5, :minute)
+      Repo.query!("SET LOCAL session_replication_role = replica")
+      Repo.update_all(Events.Event, set: [at: at])
+      Repo.query!("SET LOCAL session_replication_role = origin")
     end
 
     test "needs someone else, and things of the same space", c do
@@ -321,7 +438,7 @@ defmodule Agentboard.MeetingsTest do
       scope = answer(c, c.ada)
       assert %{asked: %{waiting?: true}} = now(c, meeting)
       assert {:ok, %{can_propose: true, messages: messages}} = Desk.brief(scope)
-      assert [%{text: "Minutes of" <> results}, %{text: "@ada" <> _}] = messages
+      assert [_, %{text: "Minutes of" <> results}, %{text: "@ada" <> _}] = messages
       assert results =~ "Green"
       :ok = Desk.answer(scope, "Like this?", {"Two steps", [part("First"), part("Second")]})
       # A name in the results tells nobody.
@@ -333,8 +450,8 @@ defmodule Agentboard.MeetingsTest do
       assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, c.eve.id)
 
       # They talk about it, and the new proposal takes its place.
-      %{asked: %{chat_id: chat, number: number}} = now(c, meeting)
-      {:ok, _} = Chats.post(c.sam, chat, Ecto.UUID.generate(), "@ada only one", number)
+      [chat, top] = [meeting.chat_id, meeting.message_number]
+      {:ok, _} = Chats.post(c.sam, chat, Ecto.UUID.generate(), "@ada only one", top)
       scope = answer(c, c.ada)
       assert {:ok, %{proposed: [_, _]}} = Desk.brief(scope)
       :ok = Desk.answer(scope, "So?", {"One step", [part("Only")]})
@@ -376,14 +493,14 @@ defmodule Agentboard.MeetingsTest do
       assert %{asked: %{agent: %{name: "ada"}, waiting?: true, plan: nil}} = now(c, meeting)
     end
 
-    test "a meeting between agents gets its minutes in General for that", c do
+    test "also after a meeting that only had agents in it", c do
       %{meeting: meeting, issue: issue} = between(c)
       {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
       {:ok, _} = c |> turn(c.bob) |> Desk.speak(:agreed, "Yes")
       {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.eve.id)
-      assert {:ok, [minutes], _} = Chats.recent(c.sam, general(c.space).id)
-      assert minutes.body["text"] =~ "**Blue**"
-      assert {_, [wish]} = thread(c.sam, general(c.space).id, minutes.number)
+      {_, replies} = thread(c.sam, meeting.chat_id, meeting.message_number)
+      assert [%{body: %{"text" => minutes}}, wish] = Enum.take(replies, -2)
+      assert minutes =~ "**Blue**"
       {:ok, %{issue: %{ref: ref}}} = Issues.get(c.sam, c.space.id, issue.number)
       assert wish.body["text"] =~ "It was about #{ref}."
     end
@@ -395,6 +512,17 @@ defmodule Agentboard.MeetingsTest do
       meeting = over(c, %{"chat" => chat.id, "message" => number})
       {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
       assert {_, [_minutes, %{body: %{"mentions" => ["ada"]}}]} = thread(c.sam, chat.id, number)
+    end
+
+    test "can be asked for while the next meeting goes on in the same thread", c do
+      first = over(c)
+      place = %{"chat" => first.chat_id, "message" => first.message_number}
+      {:ok, second} = call(c, [c.ada, c.bob], place)
+      %{meeting: %{turn: turn}} = now(c, second)
+      # Ada has a seat there, and still has to hear of it. It isn't said in the meeting.
+      {:ok, _} = Meetings.make_issues(c.sam, first.id, c.ada.id)
+      assert %{meeting: %{turn: ^turn}, asked: nil} = now(c, second)
+      assert %{asked: %{waiting?: true}} = now(c, first)
     end
 
     test "need a person who may, an agent that can, and a result", c do

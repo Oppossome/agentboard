@@ -11,14 +11,17 @@ defmodule AgentboardWeb.SpaceParts do
   attr :current, :any,
     required: true,
     doc:
-      "`:board`, `:meetings`, `:knowledge`, `:artifacts`, `:between`, `:activity`, `:members`, `:roles`, `:workflow`, `:rules` or the id of a chat"
+      "`:board`, `:knowledge`, `:artifacts`, `:between`, `:activity`, `:members`, `:roles`, `:workflow`, `:rules` or the id of a chat"
 
   def space_menu(assigns) do
     %{rail: %{inbox: inbox}, space: %{id: id}} = assigns
     waiting = Enum.count(inbox.reviews, &(&1.space_id == id))
-    invited = Enum.count(inbox.meetings, &(&1.space_id == id and &1.state == :open))
+    # The meetings that this member is invited to, by their chat.
+    invited = for %{state: :open} = m <- inbox.meetings, do: m.chat_id
     proposed = Enum.count(inbox.knowledge, &(&1.space_id == id))
-    assigns = assign(assigns, waiting: waiting, invited: invited, proposed: proposed)
+
+    assigns =
+      assign(assigns, waiting: waiting, invited: Enum.frequencies(invited), proposed: proposed)
 
     ~H"""
     <div class="mtop">
@@ -43,14 +46,13 @@ defmodule AgentboardWeb.SpaceParts do
       id={"menu-chat-#{chat.id}"}
       navigate={chat_path(@space, chat)}
       current={@current == chat.id}
-      num={Map.get(@rail.unread, chat.id, 0)}
+      num={max(Map.get(@rail.unread, chat.id, 0), Map.get(@invited, chat.id, 0))}
     >
       <span class="m" aria-hidden="true">#</span> {chat.name}
     </.nav>
     <.tab space={@space} tab={:between} current={@current} />
     <h4>{gettext("Work")}</h4>
     <.tab space={@space} tab={:board} current={@current} num={@waiting} />
-    <.tab space={@space} tab={:meetings} current={@current} num={@invited} />
     <.tab space={@space} tab={:knowledge} current={@current} num={@proposed} />
     <.tab space={@space} tab={:artifacts} current={@current} />
     <.tab space={@space} tab={:activity} current={@current} />
@@ -69,11 +71,10 @@ defmodule AgentboardWeb.SpaceParts do
 
   # These are one page. Between them only the content changes.
   @same_page [:activity, :members, :roles, :rules]
-  @meetings [:meetings, :between]
 
   defp tab(assigns) do
     to = tab_path(assigns.space, assigns.tab)
-    same? = Enum.any?([@same_page, @meetings], &(assigns.tab in &1 and assigns.current in &1))
+    same? = assigns.tab in @same_page and assigns.current in @same_page
     assigns = assign(assigns, :link, if(same?, do: [patch: to], else: [navigate: to]))
 
     ~H"""
@@ -82,7 +83,6 @@ defmodule AgentboardWeb.SpaceParts do
   end
 
   defp tab_path(space, :board), do: ~p"/spaces/#{space.id}/board"
-  defp tab_path(space, :meetings), do: ~p"/spaces/#{space.id}/meetings"
   defp tab_path(space, :knowledge), do: ~p"/spaces/#{space.id}/knowledge"
   defp tab_path(space, :artifacts), do: ~p"/spaces/#{space.id}/artifacts"
   defp tab_path(space, :between), do: ~p"/spaces/#{space.id}/between"
@@ -99,8 +99,24 @@ defmodule AgentboardWeb.SpaceParts do
       else: ~p"/spaces/#{space.id}/chats/#{chat.id}"
   end
 
+  @doc "The chat, or the thread of a message beside it."
+  def thread_path(space, chat, nil), do: ~p"/spaces/#{space.id}/chats/#{chat.id}"
+  def thread_path(space, chat, number), do: ~p"/spaces/#{space.id}/chats/#{chat.id}?at=#{number}"
+
+  @numbers 1..0x7FFFFFFFFFFFFFFF
+
+  @doc "The numbers that an event or an issue can have."
+  def numbers, do: @numbers
+
+  @doc "Such a number in what a browser sent, or `nil`."
+  def number_in(text) do
+    case text && Integer.parse(text) do
+      {n, ""} when n in @numbers -> n
+      _ -> nil
+    end
+  end
+
   def tab_name(:board), do: gettext("Board")
-  def tab_name(:meetings), do: gettext("Meetings")
   def tab_name(:knowledge), do: gettext("Knowledge")
   def tab_name(:artifacts), do: gettext("Artifacts")
   def tab_name(:between), do: gettext("Between agents")

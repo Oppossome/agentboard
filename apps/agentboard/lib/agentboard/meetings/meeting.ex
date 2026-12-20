@@ -9,6 +9,9 @@ defmodule Agentboard.Meetings.Meeting do
   of the agents that want it. `said` counts the turns that agents had, and after `most` of
   them a person decides.
 
+  It's in the thread under the message `message_number` of `chat_id`, and that thread has one
+  open meeting at most. Only some that ended before meetings were threads have none.
+
   It can be about an issue. Then the work on that waits, and its result goes there.
   """
   use Agentboard.Schema
@@ -46,7 +49,4 @@ defmodule Agentboard.Meetings.Meeting do
 
   @doc "The point that it's about now, or `nil`."
   def item(meeting), do: Enum.find(meeting.items, &(&1["result"] == nil))
-
-  @doc "Whether it's only between agents. Needs `seats` with their members."
-  def between_agents?(meeting), do: Enum.all?(meeting.seats, &(&1.member.kind == :agent))
 end

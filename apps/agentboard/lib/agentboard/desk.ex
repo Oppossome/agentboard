@@ -346,6 +346,8 @@ defmodule Agentboard.Desk do
     Repo.one(
       from e in Event,
         where: e.kind == "message.posted" and fragment("?->>'chat'", e.body) == ^chat.id,
+        # What is said in a meeting is for those who take part.
+        where: is_nil(fragment("?->>'meeting'", e.body)),
         order_by: [desc: e.number],
         limit: 1,
         preload: :actor
@@ -934,11 +936,18 @@ defmodule Agentboard.Desk do
     end
   end
 
-  # What the meeting is for, how far it is and what was said.
+  # What the meeting is for, how far it is, what was said and what the thread was about before.
   defp about_meeting(scope, run, brief) do
     meeting = Flow.read(run.meeting_id)
 
-    with {:ok, %{messages: messages}} <- Meetings.get(scope, meeting.id) do
+    with {:ok, %{marks: marks}} <- Meetings.get(scope, meeting.id),
+         {:ok, %{top: top, replies: replies}} <-
+           Chats.thread(scope, meeting.chat_id, meeting.message_number) do
+      called = Enum.find_value(marks, 0, &(&1.kind == "meeting.called" && &1.number))
+      {before, said} = Enum.split_with([top | replies], &(&1.number < called))
+      # The reason is in `why` already. The message on top says what the thread is about.
+      before = Enum.reject(before, &(&1.body["meeting"] == meeting.id))
+      before = Enum.uniq(Enum.take(before, 1) ++ Enum.take(before, 1 - @most_thread))
       agreed = for s <- meeting.seats, s.member_id in meeting.agreed, do: s.member.name
 
       brief =
@@ -953,22 +962,21 @@ defmodule Agentboard.Desk do
             turns_left: max(meeting.most - meeting.said, 1),
             with: for(s <- meeting.seats, do: Map.take(s.member, [:name, :kind, :job]))
           },
-          said:
-            for(
-              %{kind: "meeting.said"} = e <- messages,
-              do: %{
-                from: e.actor.name,
-                kind: e.actor.kind,
-                what: e.body["what"],
-                text: e.body["text"]
-              }
-            ),
+          before: for(e <- before, do: spoken(e)),
+          said: for(e <- said, do: Map.put(spoken(e), :what, e.body["what"] || "said")),
           commit: nil
         })
 
       if run.issue_id, do: about_issue(scope, run, brief), else: {:ok, brief}
     end
   end
+
+  # Without an actor it's from an automation, such as the reason for a meeting it called.
+  defp spoken(%{actor: nil} = message),
+    do: %{from: "An automation", kind: :automation, text: message.body["text"]}
+
+  defp spoken(%{actor: actor} = message),
+    do: %{from: actor.name, kind: actor.kind, text: message.body["text"]}
 
   defp about_issue(scope, run, brief) do
     issue = issue(run)
@@ -1190,14 +1198,7 @@ defmodule Agentboard.Desk do
         (Enum.take(messages, -@most_messages) ++ thread)
         |> Enum.uniq_by(& &1.number)
         |> Enum.sort_by(& &1.number)
-        |> Enum.map(fn message ->
-          %{
-            from: message.actor.name,
-            kind: message.actor.kind,
-            in_thread: MapSet.member?(in_thread, message.number),
-            text: message.body["text"]
-          }
-        end)
+        |> Enum.map(&Map.put(spoken(&1), :in_thread, MapSet.member?(in_thread, &1.number)))
 
       {:ok,
        Map.merge(brief, %{

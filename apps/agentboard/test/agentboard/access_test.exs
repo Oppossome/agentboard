@@ -123,6 +123,8 @@ defmodule Agentboard.AccessTest do
           Repo.insert!(%Meetings.Meeting{
             space_id: space.id,
             by_id: space.lead_id,
+            chat_id: general(space).id,
+            message_number: System.unique_integer([:positive]),
             title: "Colors",
             items: [%{"text" => "Which?"}],
             most: 12
@@ -338,14 +340,12 @@ defmodule Agentboard.AccessTest do
       {Issues, :drop, 3} => &Issues.drop(&1, issue(&2), "No"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
       {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
-      {Meetings, :list, 2} => &Meetings.list(&1, &2.id),
-      {Meetings, :now, 2} => &Meetings.now(&1, &2.id),
       {Meetings, :in_chat, 2} => &Meetings.in_chat(&1, chat(&2)),
+      {Meetings, :in_thread, 3} => &Meetings.in_thread(&1, chat(&2), 1),
       {Meetings, :get, 2} => &Meetings.get(&1, meeting(&2)),
       {Meetings, :able, 2} => &Meetings.able(&1, &2.id),
       {Meetings, :call, 3} => &Meetings.call(&1, &2.id, agenda(&2)),
       {Meetings, :answer, 3} => &Meetings.answer(&1, meeting(&2), :joined),
-      {Meetings, :say, 4} => &Meetings.say(&1, meeting(&2), Ecto.UUID.generate(), "Hello"),
       {Meetings, :settle, 4} => &Meetings.settle(&1, meeting(&2), 1, "Blue"),
       {Meetings, :finish, 2} => &Meetings.finish(&1, meeting(&2)),
       {Meetings, :close, 2} => &Meetings.close(&1, meeting(&2)),
@@ -356,6 +356,7 @@ defmodule Agentboard.AccessTest do
       {Questions, :ask, 4} => &Questions.ask(&1, {:issue, issue(&2)}, &2.lead_id, "Why?"),
       {Questions, :close, 2} => &Questions.close(&1, question(&2)),
       {Questions, :in_chat, 2} => &Questions.in_chat(&1, chat(&2)),
+      {Questions, :between_agents, 2} => &Questions.between_agents(&1, &2.id),
       {Questions, :people, 2} => &Questions.people(&1, question(&2)),
       {Questions, :answer, 3} => &Questions.answer(&1, question(&2), {:option, 1}),
       {Questions, :give, 3} => &Questions.give(&1, question(&2), &2.lead_id),
@@ -707,7 +708,7 @@ defmodule Agentboard.AccessTest do
              edit tick wait_for drop finish reopen change_plan ask approve decline again
              able meeting_settle meeting_make_issues)a,
     take_back: ~w(stop)a,
-    post: ~w(post post_about meeting_say similar knowledge_create knowledge_edit move add_folder
+    post: ~w(post post_about similar knowledge_create knowledge_edit move add_folder
              rename_folder delete_folder close_gap)a,
     call_meetings: ~w(meeting_call meeting_able)a,
     review: ~w(decide ask_someone)a,
@@ -789,7 +790,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer meeting_make_issues change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_settle meeting_finish meeting_answer meeting_make_issues change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->

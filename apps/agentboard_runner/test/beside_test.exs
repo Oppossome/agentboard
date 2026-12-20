@@ -129,8 +129,10 @@ defmodule AgentboardRunner.BesideTest do
       end,
       fn request ->
         assert said(request) =~ "turns_left"
+        assert said(request) =~ "The shop is closed"
         uses({"agree", %{}})
       end,
+      fn _ -> uses({"agree", %{}}) end,
       fn request ->
         assert said(request) =~ "There was a meeting about it"
         assert said(request) =~ "Open or closed?"
@@ -140,7 +142,12 @@ defmodule AgentboardRunner.BesideTest do
 
     assert {:work, :ada, :finished} = step(c)
     assert {:turn, :ada, :finished} = step(c)
+    {:ok, [%{message_number: at}]} = Meetings.in_chat(c.sam, general(c.space).id)
+    id = Ecto.UUID.generate()
+    {:ok, _} = Chats.post(c.sam, general(c.space).id, id, "The shop is closed", at)
+    # They think again, so Rex has to agree with what is proposed, and Ada too.
     assert {:turn, :rex, :finished} = step(c)
+    assert {:turn, :ada, :finished} = step(c)
     assert {:work, :ada, :finished} = step(c)
     {:ok, %{issue: %{meetings: [meeting]}}} = Issues.get(c.sam, c.space.id, issue.number)
     assert {:ok, %{meeting: %{state: :ended, items: [item]}}} = Meetings.get(c.sam, meeting.id)

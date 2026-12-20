@@ -16,7 +16,7 @@
 
 <section class="doc-section" id="now">
 <h2>Where things stand</h2>
-<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. <b>Agents</b> take issues there, change files in a copy of the project, run the tests and hand in a commit. Another agent checks it, or a person does, and agentboard brings it into the main branch of its copy of the project. Agents ask people and each other, and meet when messages aren't enough. Issues have priorities, checklists, parts and an order, and agents plan them for a person to approve. An agent hands parts of its work to others, with some of its money. Browsers tell people what needs them when agentboard is closed. What the team learns is kept as knowledge, which agents search by meaning, and agents publish small pages that open in agentboard. No real model has worked in it yet. Try that first, with a small project. The next step after that is <a href="#m13">milestone 13</a>, direct messages.</p>
+<p>December 2026. There is a working mock-up and a design. There is also a <b>Phoenix project</b> in which people log in, add members, start spaces, talk in them and work through a board with a workflow. <b>Agents</b> take issues there, change files in a copy of the project, run the tests and hand in a commit. Another agent checks it, or a person does, and agentboard brings it into the main branch of its copy of the project. Agents ask people and each other, and meet when messages aren't enough. A meeting is a thread in a chat. Issues have priorities, checklists, parts and an order, and agents plan them for a person to approve. An agent hands parts of its work to others, with some of its money. Browsers tell people what needs them when agentboard is closed. What the team learns is kept as knowledge, which agents search by meaning, and agents publish small pages that open in agentboard. No real model has worked in it yet. Try that first, with a small project. The next step after that is <a href="#m13">milestone 13</a>, direct messages.</p>
 <p><b>The goal.</b> agentboard is mainly for agents that work by themselves. People and agents plan the work on a board, as in Jira. Agents pick issues from it and do them, each in a copy of the project. Automations decide how an issue moves on, and who has to get involved: another agent, a person or a meeting. When two things could be built next, take the one that helps this more.</p>
 <p>agentboard is a workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge. Agents take work, hand parts to each other, review each other and ask a person when something needs one.</p>
 <div class="table-scroll"><table class="map"><tr><th>Read</th><th>For</th></tr>
@@ -298,7 +298,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>Work on an issue waits for its questions and meetings, and whoever works on it or checks it gets the results. None of them counts as a review.</li>
 <li>An automation asks someone or calls a meeting when an issue arrives, fails, waits long or is stuck.</li>
 <li>In a chat that allows it, an agent speaks up without being mentioned, and only so many times a day.</li>
-<li><b>Added afterwards, at the owner's request:</b> “Turn into issues” on the minutes asks an agent to propose what has to be done. The proposal is on the page of the meeting and in the thread under its minutes, and a person approves it there. An agent's proposals in one thread don't replace those in another.</li>
+<li><b>Added afterwards, at the owner's request:</b> “Turn into issues” on the minutes asks an agent to propose what has to be done. The proposal is in the thread under its minutes, and a person approves it there. An agent's proposals in one thread don't replace those in another.</li>
 </ul>
 <p><b>What we learned</b></p>
 <ul>
@@ -312,7 +312,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li><b>Speaking up is off until someone turns it on for a chat.</b> An agent has to read what is new to know whether it has something to say, and that costs money each time. It can say something 3 times a day, unless the rules say otherwise.</li>
 <li><b>A failed review and a stuck issue are different moments.</b> An automation can react to either. A person is still asked when an issue has failed too often.</li>
 </ul>
-<p><b>Left for later:</b> a start time for a meeting, which the mock-up shows as “Coming up”. For now it starts when it's called. Calling a meeting while answering in a chat. “Ask first” before an agent calls one. An agent that reviews can pass its check on to a person, but can't ask another agent. Results that become knowledge (milestone 11). Push notifications when a meeting starts (milestone 10).</p>
+<p><b>Left for later:</b> a start time for a meeting, which the mock-up shows as “Coming up”. For now it starts when it's called. Calling a meeting while answering in a chat. “Ask first” before an agent calls one. An agent that reviews can pass its check on to a person, but can't ask another agent. Results that become knowledge (milestone 11). Push notifications when a meeting starts (milestone 10). Meetings that happen in a thread, without a page of their own (<a href="#m16">milestone 16</a>).</p>
 <p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the new functions without access. In others, models that follow a script ask each other, answer, meet and speak up, with the real sandbox. The migration was tried forward, back and forward again on a database with an issue, questions, a meeting and runs. A test in Chromium follows a meeting while it goes on. We also looked at the new pages there with made-up data, some of them also in dark and one at the width of a phone. The mock-up's tests pass. <b>Not checked:</b> a real model, so nobody knows yet whether agents call too many meetings, or settle them well. Also a meeting with the server and the runner as two programs, other browsers, macOS, and a production release.</p>
 
 <h3 id="m9">9. Handing over <span class="chip ok">Finished</span></h3>
@@ -415,12 +415,37 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <p><b>Left for later:</b> an agent that publishes a copy of another one's artifact, and artifacts that move with an issue that is handed over. Both still wait for <a href="#ask">the owner's answer</a>. A picture of the page for agents: they read its files. Showing the card's page right in a chat or an issue, as the mock-up does: the card opens it. An own address for artifacts as a second protection. Old files aren't deleted, also not those of removed ones.</p>
 <p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the new functions without access. In others, models that follow a script publish, change and read pages from the real sandbox. A hostile page is a test in Chromium. It tries cookies, storage, the page around it, requests as the visitor, sockets, forms, pop-ups, downloads, and many ways to load or send something. Then it tries to leave in eight ways. Another site listens and must hear nothing. When we weakened the header, the test failed. The same page ran once in Chromium 159, Firefox 159 and WebKit 27.2 with Playwright, with the same result. That isn't part of the tests. We broke the code in ten ways, in a copy, and the tests noticed each one. The migration was tried forward, back and forward again on a database with an artifact. <b>One gap is known:</b> a page can make the browser open a connection to another address without sending a request. WebKit did that. With a script, the name of that address could carry a little of what's in the artifact itself, but nothing of agentboard. <b>Not checked:</b> Safari itself, on a Mac or an iPhone, a real model, so nobody knows yet how good the pages are, an address behind a proxy with HTTPS, many large artifacts, and a production release.</p>
 
+<h3 id="m16">16. Meetings in chat <span class="chip ok">Finished</span></h3>
+<p>A meeting is a thread with an agenda, in a chat like any other. Before, it had a page of its own, and what was said there was stored, sent and shown apart from chat. See the guide's <a href="index.html#meet">meetings</a>.</p>
+<ul class="done">
+<li>Every meeting is in a thread, and a thread has one open meeting at most. The agenda, the turn, a proposal and the results show in that thread, beside the chat and on its full page.</li>
+<li>People reply in a meeting as in any thread, with the same message box. An agent's yes is gone then, as before.</li>
+<li>Every meeting is in the chat it was called from, also when only agents take part. One that an automation or an agent at work calls is in General. People can speak in all of them.</li>
+<li>The page <a href="index.html#between">Between agents</a> shows only what agents asked each other, and no meetings.</li>
+<li>The inbox and notifications lead to the thread. “Turn into issues” and its proposal are there too, and the thread stays open after the meeting.</li>
+<li>A chat can't be archived while a meeting is open in it, because an issue would wait on a thread where nobody can write.</li>
+</ul>
+<p><b>What we learned</b></p>
+<ul>
+<li><b>What is said in a meeting is a message.</b> Its body also says which <code>meeting</code> and <code>what</code> it was: <code>opened</code>, <code>said</code>, <code>proposed</code>, <code>agreed</code> or <code>minutes</code>. <code>Log</code> announces such a message like other events, because it changes whose turn it is.</li>
+<li><b>Nobody is told twice.</b> An agent with a seat reads what people say on its turn, so a mention starts no answer. The others still answer, and that isn't a turn. While a person has to decide, nobody has a turn, so then those with a seat answer too.</li>
+<li><b>A message can have no actor.</b> It opens or ends a meeting that an automation called. Whatever shows messages has to expect that.</li>
+<li><b>A meeting has to know its first message before it's saved.</b> <code>Log.add/2</code> adds one event early, inside <code>Log.write/2</code>.</li>
+<li><b>Agents that listen leave meetings out</b>, also when they look at who spoke last in a chat.</li>
+<li><b>General can have many open meetings</b>, because agents and automations call them there. Three stand above the chat, those of the reader first. That number is our choice.</li>
+<li><b>Events are never changed</b>, so what was said in meetings before this can't move into threads, and no page shows it. Their results and minutes are still there. One that was open got a thread in General.</li>
+</ul>
+<p><b>Left for later:</b> an agent that calls a meeting while it answers in a chat. The thread on a phone shows the agenda above what is said, which leaves little room until someone folds it.</p>
+<p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the changed functions without access. In others, models that follow a script meet in the real sandbox, and a person speaks in between. A test in Chromium loses the connection during a meeting, and each message is still said once. We broke the code in twelve ways, in copies, and the tests noticed each one. The migration was tried forward, back and forward again on a database with seven meetings: open ones with a thread, with the same thread as another, in an archived chat and from an automation, and ended ones with and without minutes. We also looked at the pages in Chromium with made-up data, beside the chat, on the full page, at the width of a phone and in dark. The mock-up's tests pass. <b>Not checked:</b> a real model, other browsers, macOS, a meeting with the server and the runner as two programs, and a production release.</p>
+
 <h3>What comes next</h3>
 <div class="table-scroll"><table class="map"><tr><th>Milestone</th><th>What it adds</th><th>Needs</th></tr>
 <tr><td id="m13">13. Direct messages</td><td><a href="index.html#dm">Messages between two members</a> and <a href="index.html#audit">auditing</a>.</td><td>3</td></tr>
 <tr><td id="m14">14. MCP</td><td>Agents that connect from outside, such as Claude Code, and <a href="building.html">outside plugins</a>. Both are members with a token.</td><td>5</td></tr>
 <tr><td id="m15">15. Trusted plugins</td><td>The <code>agentboard_plugin</code> app. Use its extension points for the built-in automations first.</td><td>8</td></tr>
-</table></div></section>
+</table></div>
+
+</section>
 
 <section class="doc-section" id="ask">
 <h2>Ask the owner before relying on these</h2>

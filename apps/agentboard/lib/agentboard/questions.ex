@@ -12,6 +12,7 @@ defmodule Agentboard.Questions do
   alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
+  @shown 50
 
   @doc "The questions that wait for this member, the oldest first."
   def waiting(scope) do
@@ -86,6 +87,25 @@ defmodule Agentboard.Questions do
            order_by: q.inserted_at,
            preload: [:member, :to, :answered_by, :given_by]
        )}
+    end
+  end
+
+  @doc "What agents asked each other in a space: the open ones, and then the newest."
+  def between_agents(scope, space_id) do
+    with {:ok, _, space} <- Policy.space(scope, :read, space_id) do
+      questions =
+        Repo.all(
+          from q in Question,
+            join: m in assoc(q, :member),
+            join: t in assoc(q, :to),
+            where: q.space_id == ^space.id and m.kind == :agent and t.kind == :agent,
+            where: q.state != :withdrawn,
+            order_by: [desc: q.state == :open, desc: q.inserted_at],
+            limit: @shown,
+            preload: [:space, :answered_by, member: m, to: t]
+        )
+
+      {:ok, with_about(questions)}
     end
   end
 

@@ -10,10 +10,6 @@ defmodule AgentboardWeb.ChatBrowserTest do
   alias Agentboard.Repo
   alias AgentboardWeb.{BadLine, Browser}
 
-  # Waiting for the connection to come back. LiveView notices silence after two
-  # heartbeats, and then tries again after up to 5 seconds.
-  @back 45
-
   setup %{server: server, browser: browser} do
     line = start_supervised!({BadLine, server})
     [sam, dana] = [person(), person()]
@@ -50,14 +46,6 @@ defmodule AgentboardWeb.ChatBrowserTest do
 
   defp thread_draft(page),
     do: Browser.eval(page, "document.querySelector('#thread-composer textarea')?.value")
-
-  defp thread_said_is(page, texts, seconds \\ 10) do
-    Browser.wait(
-      page,
-      "JSON.stringify([...document.querySelectorAll('#thread-replies .said')].map(p => p.textContent)) === #{inspect(Jason.encode!(texts))}",
-      seconds
-    )
-  end
 
   defp root_of(page) do
     Browser.eval(
@@ -96,8 +84,8 @@ defmodule AgentboardWeb.ChatBrowserTest do
 
   # What has to be true whenever a connection was bad and is good again.
   defp assert_once(%{page: page, other: other, sam: sam, space: space}, texts, draft) do
-    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected')", @back)
-    wait_for(page, texts, @back)
+    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected')", back())
+    wait_for(page, texts, back())
     wait_for(other, texts)
     assert waiting(page) == []
     assert draft(page) == draft
@@ -239,7 +227,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
             Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "Message #{n}")
 
     BadLine.set(line, :good)
-    wait_for(page, Enum.map(1..130, &"Message #{&1}"), @back)
+    wait_for(page, Enum.map(1..130, &"Message #{&1}"), back())
     assert_in_delta Browser.eval(page, place), before, 2
 
     say(other, "One more")
@@ -382,8 +370,8 @@ defmodule AgentboardWeb.ChatBrowserTest do
 
     {:ok, _} = Chats.post(scope(dana), general(space).id, Ecto.UUID.generate(), "From dana", root)
     BadLine.set(line, :good)
-    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected')", @back)
-    thread_said_is(page, ["Root", "From dana", "While away"], @back)
+    Browser.wait(page, "document.querySelector('[data-phx-main].phx-connected')", back())
+    thread_said_is(page, ["Root", "From dana", "While away"], back())
     assert thread_waiting(page) == []
     assert thread_draft(page) == ""
     assert same_page?(page)

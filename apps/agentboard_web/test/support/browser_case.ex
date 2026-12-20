@@ -82,6 +82,21 @@ defmodule AgentboardWeb.BrowserCase do
     page
   end
 
+  @doc """
+  How many seconds the connection may need to come back. LiveView notices silence after two
+  heartbeats, and then tries again after up to 5 seconds.
+  """
+  def back, do: 45
+
+  @doc "Waits until these are the messages in the open thread."
+  def thread_said_is(page, texts, seconds \\ 10) do
+    said =
+      "[...document.querySelectorAll('#thread-replies .said')].map(p => p.textContent.trim())"
+
+    texts = texts |> Jason.encode!() |> Jason.encode!()
+    Browser.wait(page, "JSON.stringify(#{said}) === #{texts}", seconds)
+  end
+
   @doc "Goes somewhere, and waits until the page is connected."
   def go(page, port, path) do
     Browser.visit(page, "http://localhost:#{port}#{path}")

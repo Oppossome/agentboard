@@ -267,6 +267,11 @@ defmodule Agentboard.EscalationTest do
       # It's with Ada again, and waits for the meeting.
       assert %{issue: %{waiting: nil, stage: "build", meetings: [meeting]}} = now(c)
       assert %{by_id: nil, why: "- No test", title: "ASP-1 Work"} = meeting
+
+      # Nobody wrote the message that opens it, and it's new to everyone.
+      assert {:ok, [%{actor: nil} = top], _} = Chats.recent(c.sam, general(c.space).id)
+      assert top.number == meeting.message_number
+      assert [%{count: 1}] = Chats.unread(c.sam)
       assert Enum.map(meeting.seats, & &1.member.name) == ["ada", "rex"]
       {:ok, _} = c |> next(:turn) |> Desk.speak(:proposed, "Write one")
       {:ok, _} = c |> next(:turn) |> Desk.speak(:agreed, "")
@@ -286,7 +291,7 @@ defmodule Agentboard.EscalationTest do
       issue(c.space)
       c |> next(:work) |> Desk.hand_in(commit("a"))
       c |> next(:review) |> Desk.reviewed({:failed, ["No"]})
-      assert {:ok, []} = Meetings.list(c.sam, c.space.id)
+      assert {:ok, []} = Meetings.in_chat(c.sam, general(c.space).id)
       assert [%{text: "What now?", why: "- No"}] = Questions.waiting(c.sam)
     end
 

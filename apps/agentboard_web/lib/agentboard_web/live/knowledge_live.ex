@@ -758,7 +758,7 @@ defmodule AgentboardWeb.KnowledgeLive do
               :if={@entry.meeting}
               id="from-meeting"
               class="link"
-              navigate={~p"/spaces/#{@space.id}/meetings/#{@entry.meeting_id}"}
+              navigate={AgentboardWeb.MeetingParts.meeting_path(@entry.meeting)}
             >{@entry.meeting.title}</.link>
           </dd>
         </div>

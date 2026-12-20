@@ -17,8 +17,8 @@ defmodule AgentboardWeb.QuestionParts do
   def question_path(%{issue: %{number: number}} = q),
     do: ~p"/spaces/#{q.space_id}/board/#{number}"
 
-  def question_path(%{meeting_id: id} = q) when id != nil,
-    do: ~p"/spaces/#{q.space_id}/meetings/#{id}"
+  def question_path(%{meeting: %{id: _} = meeting}),
+    do: AgentboardWeb.MeetingParts.meeting_path(meeting)
 
   def question_path(q),
     do: ~p"/spaces/#{q.space_id}/chats/#{q.chat_id}?at=#{q.message_number}"

@@ -158,8 +158,11 @@ defmodule AgentboardWeb.KnowledgeLiveTest do
     attrs = %{"title" => "Colors", "items" => ["Which?"], "members" => [c.dana.member.id]}
     {:ok, meeting} = Meetings.call(c.sam, c.space.id, attrs)
     {:ok, _} = Meetings.settle(c.sam, meeting.id, 0, "Green")
-    {:ok, page, _} = live(c.conn, ~p"/spaces/#{c.space.id}/meetings/#{meeting.id}")
-    {:ok, view, _} = page |> element("#learned") |> render_click() |> follow_redirect(c.conn)
+    {:ok, page, _} = live(c.conn, AgentboardWeb.MeetingParts.meeting_path(meeting))
+
+    {:ok, view, _} =
+      page |> element("#learned-#{meeting.id}") |> render_click() |> follow_redirect(c.conn)
+
     assert has_element?(view, "#entry-form textarea", "Green")
     view |> form("#entry-form") |> render_submit()
     assert has_element?(view, "#from-meeting", "Colors")

@@ -74,7 +74,7 @@ defmodule AgentboardWeb.RunParts do
     <.link
       :if={@run.kind == :turn}
       class="link"
-      navigate={~p"/spaces/#{@run.space_id}/meetings/#{@run.meeting_id}"}
+      navigate={AgentboardWeb.MeetingParts.meeting_path(@run.meeting)}
     >{gettext("The meeting “%{title}”", title: @run.meeting.title)}</.link>
     <.link
       :if={@run.issue && @run.kind != :turn}

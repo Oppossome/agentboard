@@ -59,7 +59,7 @@ defmodule AgentboardWeb.PushTest do
     assert headers["topic"] =~ ~r/\A[\w-]{1,32}\z/
 
     message = body |> PushService.decrypt(c.secrets) |> Jason.decode!()
-    assert message["path"] == "/spaces/#{c.space.id}/meetings/#{meeting.id}"
+    assert message["path"] == AgentboardWeb.MeetingParts.meeting_path(meeting)
     assert message["tags"] == message["still"]
 
     assert ["vapid t=" <> token, "k=" <> key] = String.split(headers["authorization"], ", ")

@@ -111,7 +111,6 @@ td .acts, .stack .acts { margin: 0; }
 .box { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; margin: 12px 0; }
 .box p { margin: 4px 0 0; }
 .box.risk { border-color: var(--warn); }
-.talk .box .btn { white-space: normal; text-align: left; }
 .row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; padding: 10px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
 a.row { color: inherit; text-decoration: none; }
 .one { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -331,16 +330,22 @@ button.pick { border: 0; background: none; font: inherit; text-align: left; curs
 .artin { flex: 1; display: flex; }
 .artin iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 
-/* A meeting: what is said, and beside it the agenda. */
-.roomin { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 230px; }
-.roomin > * { overflow: auto; }
-.talk { padding: 16px 20px; }
-.ab .talk h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
-.agenda { border-left: 1px solid var(--line); padding: 4px 16px 16px; }
-.ab .agenda ol { margin: 0; padding-left: 20px; }
-.agenda li { margin-bottom: 8px; overflow-wrap: anywhere; }
+/* A meeting in its thread: the agenda on top, or beside it on a page of its own. */
+.agenda { padding: 12px 16px; overflow: auto; }
+.ab .agenda h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.ab .agenda ol { margin: 10px 0; padding-left: 20px; }
+.agenda li { margin-bottom: 6px; overflow-wrap: anywhere; }
 .agenda .now { font-weight: 600; }
-.agenda div { margin-bottom: 4px; }
+.agenda .how-far { overflow-wrap: anywhere; }
+.agenda .seats { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; }
+.agenda .seats > span { display: inline-flex; align-items: center; gap: 5px; }
+.agenda p { margin: 0 0 6px; }
+.fold { flex: none; max-height: 48%; border-bottom: 1px solid var(--line); background: var(--tint); }
+.fold summary { cursor: pointer; font-weight: 600; }
+.ab .fold .d, .ab .fold .m, .ab .fold h4 { color: inherit; }
+.msgs > .box .btn { white-space: normal; text-align: left; }
+.starts { display: flex; align-items: center; gap: 10px; margin: 8px 0; color: var(--muted); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.starts::before, .starts::after { content: ""; flex: 1; min-width: 12px; border-top: 1px dashed var(--accent); }
 .settled { margin: 6px 0 6px 41px; padding: 6px 12px; border-radius: 8px; background: var(--tint); font-weight: 600; overflow-wrap: anywhere; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 legend { padding: 0; font-weight: 600; }
@@ -390,8 +395,6 @@ legend { padding: 0; font-weight: 600; }
   .split { display: flex; flex-direction: column; overflow: auto; }
   .split > .room, .split > .read { order: -1; flex: none; border-bottom: 1px solid var(--line); }
   .list { border: 0; flex: none; }
-  .roomin { display: block; overflow: visible; }
-  .agenda { border: 0; border-top: 1px solid var(--line); }
   .log { flex: none; max-height: 55dvh; }
   .step { grid-template-columns: max-content minmax(0, 1fr); }
   .step > div { grid-column: 1 / -1; }
@@ -431,6 +434,13 @@ a.node:hover { background: var(--soft); }
   max-width: 880px;
   margin-left: auto;
   margin-right: auto;
+}
+.thread-page.with-agenda { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 280px; }
+.with-agenda > .agenda:not(.fold) { grid-area: 1 / 2; border-left: 1px solid var(--line); }
+.with-agenda > .agenda:not(.fold) + .thread-body { grid-area: 1 / 1; }
+@media (max-width: 700px) {
+  .thread-page.with-agenda { display: flex; }
+  .with-agenda > .agenda:not(.fold) { flex: none; max-height: 40%; border: 0; border-bottom: 1px solid var(--line); }
 }
 .msg > div > .acts {
   display: flex;

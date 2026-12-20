@@ -3,6 +3,11 @@ defmodule Agentboard.Meetings.Flow do
   How a meeting goes. Like `Agentboard.Issues.Moves` it doesn't ask policy, expects to run
   inside `Agentboard.Events.Log`, and returns events.
 
+  It's in a thread of a chat. The message on top is what opened it, or the one that it came
+  from. What is said is a message there like any other, with the id of the `"meeting"` in its
+  body and `"what"` it was: `"opened"`, `"said"`, `"proposed"`, `"agreed"` or `"minutes"`.
+  Names in what an agent says there tell nobody, because the others read it on their turn.
+
   A point is settled when every agent that can speak wants the same result, and there are at
   least two. What a person says takes the agents' yes away, because they may think again.
   A person decides when the agents ask for that, or have talked for too long. Such a
@@ -11,6 +16,7 @@ defmodule Agentboard.Meetings.Flow do
   import Ecto.Changeset
   import Ecto.Query
   alias Agentboard.Chats.Chat
+  alias Agentboard.Events.Log
   alias Agentboard.Issues.{Asking, Moves, Order, Question, Words}
   alias Agentboard.Meetings.{Meeting, Seat, TurnTime}
   alias Agentboard.{Policy, Repo}
@@ -54,22 +60,26 @@ defmodule Agentboard.Meetings.Flow do
         do: read(id)
       )
 
+  @doc "The open meeting in the thread under a top message, or `nil`."
+  def in_thread(chat_id, number) do
+    query = from m in Meeting.open(), where: m.chat_id == ^chat_id and m.message_number == ^number
+    with %{id: id} <- Repo.one(query), do: read(id)
+  end
+
   @doc """
   Starts one. `attrs` has `title`, `why` and `items`, a list of texts, and what it's about.
+  With `chat_id` and `message_number` it's in the thread of that message, and no other meeting
+  may be open there. Otherwise it starts a thread, in the chat `chat_id` or in General.
   The first of `members` is whoever calls it, if that isn't an automation.
   """
   def call(c, members, attrs) do
     agents = Enum.count(members, &(&1.kind == :agent))
     items = for text <- attrs.items, do: %{"text" => text}
     most = (2 * agents * length(items)) |> max(@fewest_turns) |> min(@most_turns)
-
-    meeting =
-      Repo.insert!(
-        struct!(
-          %Meeting{space_id: c.space.id, by_id: c.actor.id, most: most},
-          %{attrs | items: items}
-        )
-      )
+    new = %Meeting{id: Ecto.UUID.generate(), space_id: c.space.id, by_id: c.actor.id, most: most}
+    attrs = Map.put_new_lazy(%{attrs | items: items}, :chat_id, fn -> general(c.space).id end)
+    {place, opened} = new |> struct!(attrs) |> open(c.actor.id)
+    meeting = Repo.insert!(place)
 
     for {member, n} <- Enum.with_index(members) do
       joined? = member.kind == :agent or member.id == c.actor.id
@@ -93,8 +103,30 @@ defmodule Agentboard.Meetings.Flow do
     names = for s <- meeting.seats, s.member_id != c.actor.id, do: s.member.name
     called = event(c, meeting, "meeting.called", %{"with" => names})
     {meeting, events} = next(c, meeting)
-    {meeting, [called | events]}
+    {meeting, opened ++ [called | events]}
   end
+
+  # The message that opens it: a new thread, or a reply that says why, if there is a reason.
+  defp open(%{message_number: nil} = meeting, by_id) do
+    text = if meeting.why == "", do: meeting.title, else: meeting.why
+    event = Log.add(meeting.space_id, message(meeting, by_id, :opened, text))
+    {%{meeting | message_number: event.number}, [event]}
+  end
+
+  defp open(%{why: ""} = meeting, _), do: {meeting, []}
+  defp open(meeting, by_id), do: {meeting, [message(meeting, by_id, :opened, meeting.why)]}
+
+  defp general(space),
+    do: Repo.get_by!(Chat, space_id: space.id, name: Chat.general(space).name)
+
+  # A message in its thread.
+  defp message(meeting, by_id, what, text, id \\ Ecto.UUID.generate()) do
+    top = meeting.message_number
+    body = Chat.message(meeting.chat_id, id, text, top, what_it_is(meeting, what))
+    {by_id, "message.posted", body, [meeting.id]}
+  end
+
+  defp what_it_is(meeting, what), do: %{"meeting" => meeting.id, "what" => "#{what}"}
 
   def event(c, meeting, kind, body \\ %{}) do
     issue = Asking.issue(meeting)
@@ -180,21 +212,16 @@ defmodule Agentboard.Meetings.Flow do
   ## Speaking
 
   @doc """
-  Someone said something. `what` is `:said`, `:proposed` with a result for the open item, or
-  `:agreed` to the proposal there is.
+  An agent uses its turn. `what` is `:said`, `:proposed` with a result for the open item, or
+  `:agreed` to the proposal there is. `id` is that of the message.
   """
   def say(c, meeting, id, what, text) do
-    spoken = event(c, meeting, "meeting.said", %{"id" => id, "what" => "#{what}", "text" => text})
-
-    meeting
-    |> change(said(c.actor, meeting, what, text))
-    |> Repo.update!()
-
-    {meeting, events} = next_after(c, read(meeting.id))
+    spoken = message(meeting, c.actor.id, what, text, id)
+    meeting |> change(said(c.actor, meeting, what, text)) |> Repo.update!()
+    {meeting, events} = next(c, read(meeting.id), c.actor)
     {meeting, [spoken | events]}
   end
 
-  defp said(%{kind: :person}, _, _, _), do: [agreed: []]
   defp said(actor, m, :proposed, text), do: [said: m.said + 1, proposal: text, agreed: [actor.id]]
 
   defp said(actor, m, :agreed, _),
@@ -202,8 +229,41 @@ defmodule Agentboard.Meetings.Flow do
 
   defp said(actor, m, :said, _), do: [said: m.said + 1, agreed: List.delete(m.agreed, actor.id)]
 
-  # An agent that has the turn keeps it when a person says something. It reads that then.
-  defp next_after(%{actor: %{kind: :person}} = c, meeting) do
+  @doc """
+  A person says something in the thread under a top message. If a meeting is open there, they
+  take part from now on. They can at any time. An agent that has the turn keeps it, and reads
+  that then.
+
+  Returns `nil` without a meeting, or what that means for the message, as a map with:
+
+    * `body` - what goes into its body
+    * `about` - the records that it's about
+    * `readers` - the ids of the agents that read it on their turn
+    * `events` - what happened because of it
+  """
+  def heard(space, actor, chat_id, number) do
+    with %{} = meeting <- in_thread(chat_id, number) do
+      readers = readers(meeting)
+      {_, events} = take_part(Moves.context(space, actor), meeting)
+      body = what_it_is(meeting, :said)
+      %{body: body, about: [meeting.id], readers: readers, events: events}
+    end
+  end
+
+  defp take_part(c, meeting) do
+    case Enum.find(meeting.seats, &(&1.member_id == c.actor.id)) do
+      nil ->
+        n = length(meeting.seats)
+        seat = %Seat{meeting_id: meeting.id, member_id: c.actor.id, position: n, answer: :joined}
+        Repo.insert!(seat)
+
+      seat ->
+        seat |> change(answer: :joined) |> Repo.update!()
+    end
+
+    meeting |> change(agreed: []) |> Repo.update!()
+    meeting = read(meeting.id)
+
     if meeting.turn_id do
       Run.stop_turn(meeting)
       turn(meeting, meeting.turn_of)
@@ -212,7 +272,10 @@ defmodule Agentboard.Meetings.Flow do
     end
   end
 
-  defp next_after(c, meeting), do: next(c, meeting, c.actor)
+  # The agents that read what a person says there because they have a seat. While a person has
+  # to decide nobody has a turn, so then nobody does.
+  defp readers(meeting),
+    do: if(asking?(meeting), do: [], else: Enum.map(speakers(meeting), & &1.id))
 
   ## Results
 
@@ -265,6 +328,11 @@ defmodule Agentboard.Meetings.Flow do
 
   @doc "Ends it. What has no result stays open, and the minutes say so."
   def finish(c, meeting) do
+    {meeting, events} = close(c, meeting)
+    {meeting, events ++ go_on(c, Asking.issue(meeting))}
+  end
+
+  defp close(c, meeting) do
     Run.stop_turn(meeting)
     withdraw(meeting)
     changes = [state: :ended, ended_at: DateTime.utc_now(), turn_id: nil, turn: meeting.turn + 1]
@@ -281,7 +349,7 @@ defmodule Agentboard.Meetings.Flow do
 
     results = for i <- meeting.items, do: Map.take(i, ["text", "result"])
     ended = event(c, meeting, "meeting.ended", %{"results" => results})
-    {meeting, [ended | minutes(meeting)] ++ go_on(c, Asking.issue(meeting))}
+    {meeting, [ended, minutes(meeting)]}
   end
 
   # Work on the issue goes on, or someone can take it now.
@@ -292,64 +360,20 @@ defmodule Agentboard.Meetings.Flow do
     Order.go_on(c, issue)
   end
 
-  # People who weren't there can read them where they talk. Whoever called it writes them.
-  defp minutes(%{by: nil}), do: []
-
+  # Whoever called it writes them. Names in it are told nothing. They may come from an agent.
   defp minutes(meeting) do
-    chat = chat(meeting)
-
-    if chat != nil and (meeting.chat_id != nil or not Meeting.between_agents?(meeting)) do
-      [posted(meeting, chat, meeting.by_id)]
-    else
-      []
-    end
-  end
-
-  @doc "The minutes of a meeting that didn't post any, in General, by whoever needs them there."
-  def late_minutes(meeting, actor),
-    do: posted(%{meeting | chat_id: nil}, chat(%{meeting | chat_id: nil}), actor.id)
-
-  # Names in it are told nothing. They may come from an agent.
-  defp posted(meeting, chat, by_id) do
     results = for i <- meeting.items, do: "- #{i["text"]} **#{i["result"] || "Not settled"}**"
-
-    body = %{
-      "chat" => chat.id,
-      "id" => Ecto.UUID.generate(),
-      "text" => Enum.join(["Minutes of “#{meeting.title}”", "" | results], "\n"),
-      "mentions" => []
-    }
-
-    body = if meeting.chat_id, do: Map.put(body, "reply_to", meeting.message_number), else: body
-    {by_id, "message.posted", body, [meeting.id]}
+    text = Enum.join(["Minutes of “#{meeting.title}”", "" | results], "\n")
+    message(meeting, meeting.by_id, :minutes, text)
   end
-
-  defp chat(%{chat_id: nil} = meeting) do
-    general = Chat.general(meeting.space).name
-    Repo.get_by(Chat, space_id: meeting.space_id, name: general)
-  end
-
-  defp chat(%{chat_id: id}),
-    do: Repo.one(from c in Chat, where: c.id == ^id and is_nil(c.archived_at))
 
   ## When others change something
 
   @doc "Nobody needs it any more, because its issue is finished."
   def over(c, issue) do
     case about(issue) do
-      nil ->
-        []
-
-      meeting ->
-        Run.stop_turn(meeting)
-        withdraw(meeting)
-
-        meeting
-        |> change(state: :ended, ended_at: DateTime.utc_now(), turn_id: nil)
-        |> Repo.update!()
-
-        results = for i <- meeting.items, do: Map.take(i, ["text", "result"])
-        [event(Moves.nobody(c), meeting, "meeting.ended", %{"results" => results})]
+      nil -> []
+      meeting -> c |> Moves.nobody() |> close(meeting) |> elem(1)
     end
   end
 

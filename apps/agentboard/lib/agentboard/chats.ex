@@ -8,9 +8,12 @@ defmodule Agentboard.Chats do
 
   A reply is a message whose body also holds `reply_to`, the number of the message
   it answers. Replies to a reply go to the same top message, so a thread is one
-  level deep. `recent/3` and `since/3` give the top messages, each with its count
-  of replies, `thread/3` gives the replies of one thread, and `threads/3` those of
-  several.
+  level deep. A thread with an open meeting under its top message is that meeting, see
+  `Agentboard.Meetings`. What people say there is said in the meeting. A message has no actor
+  if an automation called the meeting that it opens or ends.
+
+  `recent/3` and `since/3` give the top messages, each with its count of replies,
+  `thread/3` gives the replies of one thread, and `threads/3` those of several.
 
   How far someone has read is their own business. It isn't an event, because the
   log would show everyone who reads what.
@@ -20,6 +23,7 @@ defmodule Agentboard.Chats do
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.Words
+  alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.Member
 
   @page 50
@@ -77,7 +81,10 @@ defmodule Agentboard.Chats do
     end)
   end
 
-  @doc "Puts a chat away. It can still be read, but nobody writes in it. General stays."
+  @doc """
+  Puts a chat away. It can still be read, but nobody writes in it. General stays, and one with
+  an open meeting gives `{:error, :meeting_open}`, because nobody could go on with that.
+  """
   def archive(scope, chat_id), do: put_away(scope, chat_id, DateTime.utc_now(), "chat.archived")
 
   @doc "Brings an archived chat back."
@@ -91,6 +98,9 @@ defmodule Agentboard.Chats do
 
         is_nil(chat.archived_at) == is_nil(archived_at) ->
           {:unchanged, chat}
+
+        archived_at && Repo.exists?(from m in Meeting.open(), where: m.chat_id == ^chat.id) ->
+          {:error, :meeting_open}
 
         true ->
           chat = chat |> Ecto.Changeset.change(archived_at: archived_at) |> Repo.update!()
@@ -312,6 +322,9 @@ defmodule Agentboard.Chats do
   message's thread. A reply to a reply goes to the same top message, so threads
   are one level deep. A number that isn't a message of this chat is refused.
 
+  In the thread of an open meeting a person speaks in that meeting, and the agents in it read
+  that on their turn. So a name tells them nothing there.
+
   Returns who was told because of an `@name`, and the names of those who weren't,
   because they aren't in the space.
   """
@@ -337,6 +350,9 @@ defmodule Agentboard.Chats do
     end
   end
 
+  # A message that isn't said in a meeting.
+  @unheard %{body: %{}, about: [], readers: [], events: []}
+
   defp post(scope, chat_id, id, text, reply_to, more, about \\ []) do
     with {:ok, _, space, _} <- ask(scope, :post, chat_id),
          {:ok, id} <- valid_id(id),
@@ -352,9 +368,20 @@ defmodule Agentboard.Chats do
 
             true ->
               with {:ok, top} <- replied_to(chat, reply_to) do
-                {told, absent, body} = say(space, chat, actor, id, text, top)
-                event = {actor.id, "message.posted", Map.merge(body, more), about}
-                {:ok, %{told: told, absent: Enum.map(absent, & &1.name)}, event}
+                heard = if about == [], do: heard(space, chat, actor, top), else: @unheard
+                {found, absent} = mentioned(space, actor, text)
+                told = Enum.reject(found, &(&1.id in heard.readers))
+                tell(space, chat, told)
+
+                more =
+                  %{"mentions" => Enum.map(found, & &1.name)}
+                  |> Map.merge(heard.body)
+                  |> Map.merge(more)
+
+                body = Chat.message(chat.id, id, text, top && top.number, more)
+                event = {actor.id, "message.posted", body, about ++ heard.about}
+                absent = Enum.map(absent, & &1.name)
+                {:ok, %{told: told, absent: absent}, [event | heard.events]}
               end
           end
         end
@@ -362,13 +389,19 @@ defmodule Agentboard.Chats do
     end
   end
 
+  # A person speaks in an open meeting with a reply. An agent only does on its turn.
+  defp heard(space, chat, %{kind: :person} = actor, %{number: number}),
+    do: Flow.heard(space, actor, chat.id, number) || @unheard
+
+  defp heard(_space, _chat, _actor, _top), do: @unheard
+
   # Nothing to answer is a top message.
   defp replied_to(_chat, nil), do: {:ok, nil}
 
   defp replied_to(chat, number), do: top_message(chat, number)
 
-  defp say(space, chat, actor, id, text, top) do
-    {told, absent} = mentioned(space, actor, text)
+  # The message comes next in the log of the space.
+  defp tell(space, chat, told) do
     number = Log.last_number(space.id) + 1
 
     rows =
@@ -382,18 +415,6 @@ defmodule Agentboard.Chats do
       end
 
     Repo.insert_all("mentions", rows)
-
-    body = %{
-      "chat" => chat.id,
-      "id" => id,
-      "text" => text,
-      "mentions" => Enum.map(told, & &1.name)
-    }
-
-    # Only a reply says which top message it answers. A top message has nothing
-    # there, like the messages from before threads.
-    body = if top, do: Map.put(body, "reply_to", top.number), else: body
-    {told, absent, body}
   end
 
   # Not in the middle of a word, so an email address mentions nobody.
@@ -488,7 +509,8 @@ defmodule Agentboard.Chats do
               fragment("?->>'chat' = ?::text", e.body, c.id) and
               is_nil(fragment("?->>'reply_to'", e.body)) and
               e.number > fragment("greatest(?, ?)", r.number, sm.from_number),
-          where: sm.member_id == type(^actor.id, :binary_id) and e.actor_id != ^actor.id,
+          where: sm.member_id == type(^actor.id, :binary_id),
+          where: is_nil(e.actor_id) or e.actor_id != ^actor.id,
           group_by: c.id,
           select: %{space_id: c.space_id, chat_id: c.id, count: count()}
       )
@@ -528,10 +550,10 @@ defmodule Agentboard.Chats do
     end
   end
 
-  # The messages of a chat, with who wrote them.
+  # The messages of a chat, with who wrote them, if that wasn't an automation.
   defp posted(chat) do
     from e in Event,
-      join: a in assoc(e, :actor),
+      left_join: a in assoc(e, :actor),
       where: e.kind == "message.posted" and fragment("?->>'chat'", e.body) == ^chat.id,
       preload: [actor: a]
   end

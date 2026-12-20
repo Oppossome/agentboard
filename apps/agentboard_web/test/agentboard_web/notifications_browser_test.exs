@@ -73,7 +73,7 @@ defmodule AgentboardWeb.NotificationsBrowserTest do
     colors = meet(c, "Colors")
     wait_for_page(c)
     arrive(c)
-    first = "Something needs you|/spaces/#{c.space.id}/meetings/#{colors.id}"
+    first = "Something needs you|#{AgentboardWeb.MeetingParts.meeting_path(colors)}"
     wait_for(c, first)
 
     # Answered on another device, and this page is still open.
@@ -102,7 +102,7 @@ defmodule AgentboardWeb.NotificationsBrowserTest do
     {:ok, _} = Meetings.answer(scope(c.sam), colors.id, :minutes)
     shapes = meet(c, "Shapes")
     arrive(c)
-    wait_for(c, "Something needs you|/spaces/#{c.space.id}/meetings/#{shapes.id}")
+    wait_for(c, "Something needs you|#{AgentboardWeb.MeetingParts.meeting_path(shapes)}")
   end
 
   test "one that arrives late takes nothing newer away", c do

@@ -21,6 +21,8 @@ defmodule Agentboard.Events.Log do
   or `{actor_id, kind, body, record_ids}` to show it in the history of those records. `nil` can
   be among them. Several events go in a list, in the order they happened.
 
+  An event that `add/2` added already can be among them, as it came from there.
+
   Open pages hear about it after the transaction is saved.
   """
   def write(space_id, fun) do
@@ -58,7 +60,8 @@ defmodule Agentboard.Events.Log do
     result =
       Repo.transact(fn ->
         with {:ok, result, events} <- fun.() do
-          added = for {space_id, event} <- events, do: append(space_id, event)
+          added =
+            Enum.sort_by(for({space_id, e} <- events, do: append(space_id, e)), & &1.number)
 
           added
           |> Enum.map(& &1.space_id)
@@ -75,6 +78,12 @@ defmodule Agentboard.Events.Log do
       {:ok, result}
     end
   end
+
+  @doc """
+  Adds one event at once, inside `write/2`, for a change that has to keep its number. Returns
+  the event, and that has to be among those that `fun` returns. Otherwise nobody hears of it.
+  """
+  def add(space_id, event), do: append(space_id, event)
 
   @doc "Makes the log of a new space, inside `write/2`."
   def create(space_id) do
@@ -109,6 +118,7 @@ defmodule Agentboard.Events.Log do
   def topic(nil), do: "organisation"
   def topic(space_id), do: "space:" <> space_id
 
+  defp append(_space_id, %Event{} = added), do: added
   defp append(space_id, {actor_id, kind, body}), do: append(space_id, {actor_id, kind, body, []})
 
   defp append(space_id, {actor_id, kind, body, record_ids}) do
@@ -175,7 +185,9 @@ defmodule Agentboard.Events.Log do
       do: broadcast(runs_topic(), :runs_changed)
   end
 
-  defp message?(event), do: String.starts_with?(event.kind, "message.")
+  # One that is said in a meeting changes whose turn it is.
+  defp message?(event),
+    do: String.starts_with?(event.kind, "message.") and event.body["meeting"] == nil
 
   defp inside?(kind),
     do:

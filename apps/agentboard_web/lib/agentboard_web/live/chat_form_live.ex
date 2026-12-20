@@ -72,6 +72,10 @@ defmodule AgentboardWeb.ChatFormLive do
         {:noreply,
          socket |> put_flash(:info, message) |> push_navigate(to: ~p"/spaces/#{assigns.id}")}
 
+      {:error, :meeting_open} ->
+        message = gettext("A meeting is open here. End it first, and then archive the chat.")
+        {:noreply, put_flash(socket, :error, message)}
+
       {:error, _} ->
         failed(socket)
     end

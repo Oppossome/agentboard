@@ -60,15 +60,15 @@ defmodule AgentboardWeb.Router do
       live "/spaces/:id/issues/:number", BoardLive, :page
       live "/spaces/:id/epics/new", EpicLive, :new
       live "/spaces/:id/epics/:epic", EpicLive, :change
-      live "/spaces/:id/meetings", MeetingsLive, :meetings
-      live "/spaces/:id/meetings/new", MeetingsLive, :new
-      live "/spaces/:id/meetings/:meeting", MeetingsLive, :meeting
+      live "/spaces/:id/meetings", MeetingLive, :all
+      live "/spaces/:id/meetings/new", MeetingLive, :new
+      live "/spaces/:id/meetings/:meeting", MeetingLive, :meeting
       live "/spaces/:id/knowledge", KnowledgeLive, :list
       live "/spaces/:id/knowledge/new", KnowledgeLive, :new
       live "/spaces/:id/knowledge/:entry", KnowledgeLive, :entry
       live "/spaces/:id/artifacts", ArtifactsLive, :list
       live "/spaces/:id/artifacts/:artifact", ArtifactsLive, :artifact
-      live "/spaces/:id/between", MeetingsLive, :between
+      live "/spaces/:id/between", BetweenLive
       live "/spaces/:id/workflow", WorkflowLive, :workflow
       live "/spaces/:id/workflow/stage", WorkflowLive, :stage
       live "/spaces/:id/workflow/automation", WorkflowLive, :automation
