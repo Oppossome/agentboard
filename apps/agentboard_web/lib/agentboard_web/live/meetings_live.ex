@@ -460,6 +460,13 @@ defmodule AgentboardWeb.MeetingsLive do
           <div :if={!@on?} id="minutes" class="box">
             <b>{gettext("Minutes")}</b>
             <.results meeting={@meeting} />
+            <div :if={:post in @space.may && Enum.any?(@meeting.items, & &1["result"])} class="acts">
+              <.button
+                id="learned"
+                class="btn small"
+                navigate={~p"/spaces/#{@space.id}/knowledge/new?meeting=#{@meeting.id}"}
+              >{gettext("Keep the result as knowledge")}</.button>
+            </div>
           </div>
           <div :if={@on? && match?(%{answer: :invited}, @seat)} id="invitation" class="box">
             <b>{gettext("You're invited.")}</b>

@@ -12,6 +12,8 @@ defmodule AgentboardRunner.Tools do
   @most_lines 1_000
   @largest 1_000_000
   @quick 60_000
+  # In letters, for files as Base64. What is larger can't be published anyway.
+  @most_published 15_000_000
 
   @reads ~w(list_files read_file search)
   @writes ~w(write_file edit_file)
@@ -32,6 +34,12 @@ defmodule AgentboardRunner.Tools do
     "speak_up" => :listen,
     "stay_silent" => :listen
   }
+  # Where the files of an artifact come from.
+  @sources [
+    {"files", "files", "The files, if you write them here"},
+    {"folder", "string",
+     "Or a folder of your copy of the project with all files in it, when you work on an issue"}
+  ]
   @asks %{
     "ask" => :question,
     "ask_for_command" => :command,
@@ -139,6 +147,23 @@ defmodule AgentboardRunner.Tools do
     %{list | items: items}
   end
 
+  defp type("files") do
+    properties = %{
+      path: %{type: "string", description: "Such as index.html or images/logo.svg"},
+      text: %{type: "string", description: "All that is in the file"}
+    }
+
+    %{
+      type: "array",
+      items: %{
+        type: "object",
+        properties: properties,
+        required: ["path", "text"],
+        additionalProperties: false
+      }
+    }
+  end
+
   defp type(type), do: %{type: type}
 
   defp all do
@@ -163,6 +188,43 @@ defmodule AgentboardRunner.Tools do
       {"run",
        "Runs a command at the top of the project and returns what it prints. It can use the network.",
        [{"command", "string", "Such as: mix test test/a_test.exs"}], []},
+      {"search_knowledge",
+       "Looks for what the team has learned and written down, in your own words. It finds the same meaning in other words too.",
+       [{"question", "string", "What you want to know, in a few words"}], []},
+      {"propose_knowledge",
+       "Writes down something that others here will need again. Others get it once a person has accepted it.",
+       [
+         {"title", "string", "What someone should know, as one short sentence"},
+         {"text", "string",
+          "A few sentences that make sense without this issue: what, why, and when it counts"}
+       ],
+       [
+         {"folder", "string", "One of folders, if one fits"},
+         {"anyway", "boolean",
+          "Only if you were told that there is one like it, and yours says something else"}
+       ]},
+      {"list_artifacts", "Lists the pages that agents here have published.", [], []},
+      {"read_artifact", "Reads the newest version of an artifact.",
+       [{"artifact", "string", "Its id"}],
+       [{"path", "string", "One of its files. Without it, index.html"}]},
+      {"publish_artifact",
+       "Publishes a small web page that people open in agentboard, for something that is easier to see than to read, such as a report, a chart or a design to click through. It needs an index.html. Scripts work, but the page can't load anything from other sites, send forms or save anything, so put everything it needs into its files.",
+       [
+         {"title", "string", "What it is, in a few words"},
+         {"about", "string", "What people see there, in a sentence or two"}
+       ], @sources},
+      {"change_artifact",
+       "Publishes the next version of an artifact that is yours. Files that you don't name stay as they are.",
+       [
+         {"artifact", "string", "Its id"},
+         {"version", "integer", "The version that you read and changed"},
+         {"note", "string", "What is different, in a sentence"}
+       ],
+       [
+         {"title", "string", "Another title"},
+         {"about", "string", "Another description"},
+         {"remove", "list", "The paths of files that it doesn't need any more"}
+       ] ++ @sources},
       {"write_message", "Writes about the issue, for the people and agents who follow it.",
        [{"text", "string", "Short and plain"}], []},
       {"tick",
@@ -276,6 +338,9 @@ defmodule AgentboardRunner.Tools do
 
   defp allowed?(name, may) when name in @reads, do: may.files in [:read, :change]
   defp allowed?(name, may) when name in @writes, do: may.files == :change
+  defp allowed?(name, _) when name in ~w(search_knowledge list_artifacts read_artifact), do: true
+  defp allowed?("propose_knowledge", may), do: may.propose
+  defp allowed?(name, may) when name in ~w(publish_artifact change_artifact), do: may.publish
   defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
   defp allowed?("show_changes", may), do: may.compare? and may.files == :read
   defp allowed?("call_meeting", may), do: may.meet
@@ -326,6 +391,16 @@ defmodule AgentboardRunner.Tools do
   defp type?(value, "list"), do: is_list(value) and Enum.all?(value, &type?(&1, "string"))
   # What's in it is read by the Desk, which says what's wrong.
   defp type?(value, type) when type in ["issues", "parts"], do: is_list(value)
+  defp type?(value, "boolean"), do: is_boolean(value)
+
+  defp type?(value, "files") do
+    is_list(value) and
+      Enum.all?(
+        value,
+        &match?(%{"path" => p, "text" => t} when is_binary(p) and is_binary(t), &1)
+      )
+  end
+
   defp type?(value, "integer"), do: is_integer(value) and value in 1..1_000_000_000
 
   ## Files
@@ -433,6 +508,85 @@ defmodule AgentboardRunner.Tools do
   defp do_call("ask_to_change_files", %{"plan" => plan}, c, _),
     do: ask(c, %{kind: :files, text: "May I change files for this issue?", why: plan})
 
+  ## Knowledge and artifacts
+
+  # Others wrote what comes back, so it never counts as an instruction.
+  defp do_call("search_knowledge", %{"question" => question}, c, _) do
+    with {:ok, entries} <- Desk.look_up(c.scope, question) do
+      titles = Enum.map_join(entries, "\n", &("- " <> &1.title))
+      Desk.step(c.scope, :read, "Looked up: " <> question, if(titles != "", do: titles))
+
+      if entries == [],
+        do: {:ok, "Nobody has written anything down about that."},
+        else: {:ok, quoted(%{knowledge: entries})}
+    else
+      error -> refused(c, error)
+    end
+  end
+
+  defp do_call("propose_knowledge", %{"title" => title, "text" => text} = args, c, _) do
+    attrs = %{title: title, text: text, folder: args["folder"]}
+
+    case Desk.propose_entry(c.scope, attrs, args["anyway"] == true) do
+      {:ok, entry} ->
+        Desk.step(c.scope, :did, "Proposed knowledge: " <> entry.title, entry.text)
+        {:ok, "Proposed. Others get it once a person has accepted it."}
+
+      {:error, {:alike, title}} ->
+        {:ok,
+         "There is an entry like that already: #{quoted(%{title: title})}\nRead it with search_knowledge. Only if yours says something else, propose it again with anyway."}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  defp do_call("list_artifacts", _, c, _) do
+    with {:ok, artifacts} <- Desk.artifacts(c.scope) do
+      Desk.step(c.scope, :read, "Listed the artifacts")
+      {:ok, if(artifacts == [], do: "There are none.", else: quoted(%{artifacts: artifacts}))}
+    else
+      error -> refused(c, error)
+    end
+  end
+
+  defp do_call("read_artifact", %{"artifact" => id} = args, c, _) do
+    with {:ok, artifact} <- Desk.read_artifact(c.scope, id, args["path"]) do
+      Desk.step(c.scope, :read, "Read the artifact " <> artifact.title)
+      {:ok, quoted(artifact)}
+    else
+      error -> refused(c, error)
+    end
+  end
+
+  defp do_call("publish_artifact", %{"title" => title, "about" => about} = args, c, _) do
+    with {:ok, files} <- published(c, args),
+         {:ok, artifact} <- Desk.publish(c.scope, %{title: title, about: about}, files) do
+      Desk.step(c.scope, :did, "Published " <> artifact.title)
+
+      {:ok,
+       "Published as #{artifact.id}, version 1. People find it here, so don't repeat what's in it."}
+    else
+      error -> refused(c, error)
+    end
+  end
+
+  defp do_call("change_artifact", %{"artifact" => id, "version" => from} = args, c, _) do
+    attrs =
+      for {key, text} <- args, key in ~w(title about), text != nil, into: %{}, do: {key, text}
+
+    gone = args["remove"] || []
+
+    with {:ok, files} <- published(c, Map.put_new(args, "files", [])),
+         {:ok, artifact} <-
+           Desk.change_artifact(c.scope, id, from, attrs, files, gone, args["note"]) do
+      Desk.step(c.scope, :did, "Published version #{artifact.version} of " <> artifact.title)
+      {:ok, "Published as version #{artifact.version}."}
+    else
+      error -> refused(c, error)
+    end
+  end
+
   ## What others asked, meetings and listening
 
   defp do_call("answer", %{"text" => text}, c, _),
@@ -526,9 +680,6 @@ defmodule AgentboardRunner.Tools do
         Desk.step(c.scope, :did, "Proposed #{length(plan.parts)} parts", titles)
         :end
 
-      {:error, text} when is_binary(text) ->
-        {:ok, text}
-
       other ->
         refused(c, other)
     end
@@ -540,9 +691,6 @@ defmodule AgentboardRunner.Tools do
         titles = Enum.map_join(made, "\n", &"- #{&1.ref}: #{&1.title}")
         Desk.step(c.scope, :did, "Handed over #{length(made)} parts", why <> "\n\n" <> titles)
         :end
-
-      {:error, text} when is_binary(text) ->
-        {:ok, text}
 
       other ->
         refused(c, other)
@@ -563,7 +711,6 @@ defmodule AgentboardRunner.Tools do
       Desk.step(c.scope, :did, text)
       :end
     else
-      {:error, text} when is_binary(text) -> {:ok, text}
       other -> refused(c, other)
     end
   end
@@ -588,6 +735,9 @@ defmodule AgentboardRunner.Tools do
   defp change(c, _, issue, prefix, agent, message),
     do: Project.hand_in(c.box, c.home, issue, prefix, agent, message)
 
+  # Some say in words what is wrong.
+  defp refused(_, {:error, text}) when is_binary(text), do: {:ok, text}
+
   defp refused(c, {:error, reason}) do
     if Desk.alive?(c.scope), do: {:ok, "That didn't work: #{why(reason)}"}, else: :end
   end
@@ -600,6 +750,17 @@ defmodule AgentboardRunner.Tools do
   defp why(:no_other_agent), do: "a meeting needs another agent that can work."
   defp why(:no_proposal), do: "there is no proposal to agree to."
   defp why(:there_already), do: "there is a meeting about it already."
+  defp why(:not_found), do: "that isn't there, or not any more."
+
+  defp why(:not_yours),
+    do: "that artifact belongs to another agent. You can publish one of your own."
+
+  defp why(:full), do: "the space has no room for more artifacts. A person has to remove some."
+  defp why(:too_many), do: "it has too many versions. Publish a new one."
+
+  defp why({:newer, version}),
+    do: "there is a newer version, #{version}. Read it, and change that one."
+
   defp why({:not_here, name}), do: "there is nobody called #{name} here who can do that."
 
   defp why(%Ecto.Changeset{errors: errors}),
@@ -626,6 +787,58 @@ defmodule AgentboardRunner.Tools do
   rescue
     # A quote without its end.
     _ -> :error
+  end
+
+  # The files of an artifact, from what the model wrote and from a folder in its copy.
+  defp published(c, args) do
+    written =
+      for %{"path" => path, "text" => text} <- args["files"] || [], into: %{}, do: {path, text}
+
+    cond do
+      args["folder"] in [nil, ""] and is_list(args["files"]) ->
+        {:ok, written}
+
+      c.kind == :work and c.copy != nil and args["folder"] not in [nil, ""] ->
+        with {:ok, files} <- folder(c, args["folder"]), do: {:ok, Map.merge(files, written)}
+
+      true ->
+        {:error, "Say what is in it, with files."}
+    end
+  end
+
+  # Links are left out, and what they lead to couldn't be read anyway. Each file is two lines:
+  # its path, and what's in it as Base64.
+  defp folder(c, folder) do
+    script = ~S"""
+    cd -- "$1" && find . -type f | head -n 101 | while IFS= read -r file; do
+      printf '%s\n' "$file"
+      base64 -w 0 < "$file"
+      echo
+    done
+    """
+
+    with {:ok, 0, text} <-
+           quick(c, ["sh", "-c", script, "sh", folder], limit: 2 * @most_published),
+         lines = text |> String.trim_trailing("\n") |> String.split("\n") |> Enum.chunk_every(2),
+         files =
+           for(
+             [path, content] <- lines,
+             {:ok, bytes} <- [Base.decode64(content)],
+             do: {path, bytes}
+           ),
+         true <- files != [] and length(files) == length(lines) do
+      {:ok, Map.new(files)}
+    else
+      {:ok, _, output} -> {:error, "That folder can't be read: #{output}"}
+      {:error, :timeout} -> {:error, "It took too long and was stopped."}
+      _ -> {:error, "That folder is empty, or too much is in it."}
+    end
+  end
+
+  @doc "What others wrote, marked as that. As JSON nobody can write the end of the quote."
+  def quoted(map) do
+    json = Jason.encode!(map, pretty: true, escape: :html_safe)
+    "<quoted>\n#{json}\n</quoted>"
   end
 
   defp within(%{"path" => path}) when path not in ["", "."], do: [path]

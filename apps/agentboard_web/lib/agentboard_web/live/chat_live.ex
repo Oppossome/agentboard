@@ -19,10 +19,10 @@ defmodule AgentboardWeb.ChatLive do
     only: [answered_questions: 1, ask_form: 1, asks: 1, question: 1]
 
   import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_path: 1, meeting_results: 1]
-  alias Agentboard.{Chats, Events, Issues, Meetings, Plans, Questions, Runs, Spaces}
+  alias Agentboard.{Artifacts, Chats, Events, Issues, Meetings, Plans, Questions, Runs, Spaces}
   alias Agentboard.Meetings.Meeting
   alias AgentboardWeb.Markdown
-  alias AgentboardWeb.{PlanParts, QuestionParts}
+  alias AgentboardWeb.{ArtifactParts, PlanParts, QuestionParts}
 
   # The numbers that an event can have.
   @numbers 1..0x7FFFFFFFFFFFFFFF
@@ -47,6 +47,7 @@ defmodule AgentboardWeb.ChatLive do
         plans: %{},
         questions: %{},
         meetings: %{},
+        artifacts: %{},
         meeting_now: nil,
         asking: [],
         askable: nil,
@@ -209,20 +210,24 @@ defmodule AgentboardWeb.ChatLive do
          {:ok, plans} <- Plans.in_chat(scope, chat.id),
          {:ok, questions} <- Questions.in_chat(scope, chat.id),
          {:ok, meetings} <- Meetings.in_chat(scope, chat.id),
+         {:ok, artifacts} <- Artifacts.in_chat(scope, chat.id),
          {:ok, now} <- Meetings.now(scope, assigns.id) do
       questions = Enum.group_by(questions, & &1.message_number)
       meetings = Enum.group_by(meetings, & &1.message_number)
+      artifacts = Enum.group_by(artifacts, & &1.message_number)
 
       changed =
         changed(assigns.made, made) ++
           changed(assigns.plans, plans) ++
-          changed(assigns.questions, questions) ++ changed(assigns.meetings, meetings)
+          changed(assigns.questions, questions) ++
+          changed(assigns.meetings, meetings) ++ changed(assigns.artifacts, artifacts)
 
       shown = Enum.filter(changed, &(assigns.first && &1 in assigns.first..assigns.last//1))
 
       socket =
         socket
         |> assign(made: made, plans: plans, questions: questions, meetings: meetings)
+        |> assign(artifacts: artifacts)
         |> assign(meeting_now: Enum.find(now, &(not Meeting.between_agents?(&1))))
         |> load_asking()
 
@@ -559,6 +564,7 @@ defmodule AgentboardWeb.ChatLive do
                 made={@made}
                 plans={@plans}
                 workers={@workers}
+                artifacts={Map.get(@artifacts, message.number, [])}
                 current_scope={@current_scope}
               />
               <.came_of_it
@@ -630,6 +636,7 @@ defmodule AgentboardWeb.ChatLive do
           made={@made}
           plans={@plans}
           workers={@workers}
+          artifacts={@artifacts}
           at={@at}
           questions={Map.get(@questions, @thread.top.number, [])}
           meetings={Map.get(@meetings, @thread.top.number, [])}
@@ -1135,6 +1142,7 @@ defmodule AgentboardWeb.ChatLive do
   attr :made, :map, default: %{}
   attr :plans, :map, default: %{}
   attr :workers, :list, default: []
+  attr :artifacts, :map, default: %{}
   attr :at, :any, default: nil
   attr :questions, :list, required: true
   attr :meetings, :list, required: true
@@ -1185,6 +1193,7 @@ defmodule AgentboardWeb.ChatLive do
                   made={@made}
                   plans={@plans}
                   workers={@workers}
+                  artifacts={Map.get(@artifacts, message.number, [])}
                   current_scope={@current_scope}
                 />
                 <div
@@ -1252,6 +1261,7 @@ defmodule AgentboardWeb.ChatLive do
   attr :made, :map, required: true
   attr :plans, :map, required: true
   attr :workers, :list, required: true
+  attr :artifacts, :list, required: true
   attr :current_scope, :any, required: true
 
   defp said_message(assigns) do
@@ -1280,6 +1290,7 @@ defmodule AgentboardWeb.ChatLive do
       may?={:work in @space.may}
       workers={@workers}
     />
+    <ArtifactParts.card :for={a <- @artifacts} artifact={a} />
     """
   end
 

@@ -4,6 +4,7 @@ defmodule AgentboardWeb.InboxParts do
   inbox does, see `AgentboardWeb.Push`.
   """
   use AgentboardWeb, :html
+  import AgentboardWeb.KnowledgeParts, only: [entry_path: 1]
   import AgentboardWeb.MeetingParts, only: [called: 1, meeting_path: 1]
   import AgentboardWeb.QuestionParts, only: [answer: 1, asked_about: 1, asks: 1, question_path: 1]
 
@@ -67,6 +68,7 @@ defmodule AgentboardWeb.InboxParts do
       :plan -> plan_path(about)
       :review -> ~p"/spaces/#{about.space_id}/board/#{about.number}"
       kind when kind in [:meeting, :minutes] -> meeting_path(about)
+      :entry -> entry_path(about)
       :notice -> ~p"/spaces/#{about.issue.space_id}/board/#{about.issue.number}"
       :mention -> mention_path(about)
       :request -> ~p"/?show=reviews"
@@ -90,6 +92,9 @@ defmodule AgentboardWeb.InboxParts do
 
       :review ->
         {"#{about.ref} #{about.title}", needs_check(about)}
+
+      :entry ->
+        {about.title, learned(about)}
 
       :meeting ->
         {gettext("Meeting now: %{title}", title: about.title), meeting_in(about)}
@@ -135,6 +140,13 @@ defmodule AgentboardWeb.InboxParts do
   def needs_check(i),
     do: gettext("%{ref} in %{space} needs your check", ref: i.ref, space: i.space.name)
 
+  def learned(entry) do
+    gettext("%{name} proposes knowledge for %{space}",
+      name: entry.by.name,
+      space: entry.space.name
+    )
+  end
+
   def plan_title(%{issue: nil} = plan), do: Enum.map_join(plan.parts, ", ", & &1["title"])
 
   def plan_title(%{issue: issue}),
@@ -166,7 +178,7 @@ defmodule AgentboardWeb.InboxParts do
   def plan_path(plan), do: ~p"/spaces/#{plan.space_id}/board/#{plan.issue.number}"
 
   defp part(kind) when kind in [:questions, :plans], do: "decisions"
-  defp part(:requests), do: "reviews"
+  defp part(kind) when kind in [:requests, :knowledge], do: "reviews"
   defp part(:meetings), do: "meetings"
   defp part(:answers), do: "asked"
   defp part(_), do: "mentions"

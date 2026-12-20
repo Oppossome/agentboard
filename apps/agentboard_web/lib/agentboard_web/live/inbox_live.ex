@@ -7,6 +7,7 @@ defmodule AgentboardWeb.InboxLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.InboxParts
+  import AgentboardWeb.KnowledgeParts, only: [entry_path: 1]
   import AgentboardWeb.MeetingParts, only: [meeting_path: 1, results: 1]
   import AgentboardWeb.QuestionParts, only: [answer: 1, asked_about: 1, asks: 1, question_path: 1]
   alias Agentboard.{Issues, Meetings, Questions, Spaces}
@@ -93,7 +94,8 @@ defmodule AgentboardWeb.InboxLive do
       <p :if={@empty?} id="inbox-empty" class="empty">{gettext("Nothing needs you here.")}</p>
       <.waits :if={@part == "asked"} asked={@rail.asked} none?={@answers == []} />
       <h4 :if={
-        @questions != [] || @plans != [] || @requests != [] || @reviews != [] || @invited != []
+        @questions != [] || @plans != [] || @requests != [] || @reviews != [] || @invited != [] ||
+          @knowledge != []
       }>
         {gettext("Someone is waiting")}
       </h4>
@@ -149,6 +151,19 @@ defmodule AgentboardWeb.InboxLive do
         <span class="m">{if i.waiting == :stuck || !i.reviewer_id,
           do: gettext("Decide"),
           else: gettext("Review")}</span>
+      </.link>
+      <.link
+        :for={e <- @knowledge}
+        id={"entry-#{e.id}"}
+        class="row"
+        navigate={entry_path(e)}
+      >
+        <.face member={e.by} />
+        <span>
+          <b class="one">{e.title}</b>
+          <span class="d">{learned(e)}</span>
+        </span>
+        <span class="m">{gettext("Decide")}</span>
       </.link>
       <button
         :for={r <- @requests}

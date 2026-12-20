@@ -93,7 +93,8 @@ defmodule AgentboardRunner.RoundTest do
         assert user["content"] =~ "Add right"
         names = Enum.map(request["tools"], & &1["function"]["name"])
 
-        assert ~w(list_files read_file search run show_changes approve send_back pass_on) ==
+        assert ~w(list_files read_file search run search_knowledge propose_knowledge list_artifacts
+                 read_artifact show_changes approve send_back pass_on) ==
                  names
 
         uses([

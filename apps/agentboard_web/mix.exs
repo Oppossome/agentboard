@@ -54,6 +54,9 @@ defmodule AgentboardWeb.MixProject do
       {:bandit, "~> 1.5"},
       # Sends notifications.
       {:req, "~> 0.7.5"},
+      # The model for searching by meaning. Exla needs Clang, see shell.nix.
+      {:bumblebee, "~> 0.8"},
+      {:exla, "~> 1.1"},
       {:boundary, "~> 0.12.1", runtime: false}
     ]
   end

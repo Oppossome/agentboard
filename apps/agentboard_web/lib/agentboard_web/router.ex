@@ -1,6 +1,7 @@
 defmodule AgentboardWeb.Router do
   use AgentboardWeb, :router
   import AgentboardWeb.Auth
+  import AgentboardWeb.ArtifactController, only: [frames: 2]
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -9,8 +10,12 @@ defmodule AgentboardWeb.Router do
     plug :put_root_layout, html: {AgentboardWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :frames, []
     plug :fetch_scope
   end
+
+  # Outside of `:browser`, because these pages may not know who opens them.
+  get "/artifacts/:code/*path", AgentboardWeb.ArtifactController, :show, log: false
 
   scope "/", AgentboardWeb do
     pipe_through [:browser, :require_nobody]
@@ -57,6 +62,11 @@ defmodule AgentboardWeb.Router do
       live "/spaces/:id/meetings", MeetingsLive, :meetings
       live "/spaces/:id/meetings/new", MeetingsLive, :new
       live "/spaces/:id/meetings/:meeting", MeetingsLive, :meeting
+      live "/spaces/:id/knowledge", KnowledgeLive, :list
+      live "/spaces/:id/knowledge/new", KnowledgeLive, :new
+      live "/spaces/:id/knowledge/:entry", KnowledgeLive, :entry
+      live "/spaces/:id/artifacts", ArtifactsLive, :list
+      live "/spaces/:id/artifacts/:artifact", ArtifactsLive, :artifact
       live "/spaces/:id/between", MeetingsLive, :between
       live "/spaces/:id/workflow", WorkflowLive, :workflow
       live "/spaces/:id/workflow/stage", WorkflowLive, :stage

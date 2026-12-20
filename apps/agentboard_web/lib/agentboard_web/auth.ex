@@ -166,7 +166,10 @@ defmodule AgentboardWeb.Auth do
     )
   end
 
-  @doc "The level to log a request at. The address of an account link is a secret, so it's never logged."
-  def log_level(%{path_info: ["link" | _]}), do: false
+  @doc """
+  The level to log a request at. The address of an account link is a secret, and so is the one
+  of a file of an artifact, so they're never logged.
+  """
+  def log_level(%{path_info: [first | _]}) when first in ["link", "artifacts"], do: false
   def log_level(_conn), do: :info
 end

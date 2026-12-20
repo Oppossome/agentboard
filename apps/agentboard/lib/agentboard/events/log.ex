@@ -18,8 +18,8 @@ defmodule Agentboard.Events.Log do
 
   `fun` returns `{:ok, result, event}` after a change, `{:unchanged, result}` when
   there was nothing to do, or `{:error, reason}`. An event is `{actor_id, kind, body}`,
-  or `{actor_id, kind, body, record_ids}` to show it in the history of those records.
-  Several go in a list, in the order they happened.
+  or `{actor_id, kind, body, record_ids}` to show it in the history of those records. `nil` can
+  be among them. Several events go in a list, in the order they happened.
 
   Open pages hear about it after the transaction is saved.
   """
@@ -133,6 +133,7 @@ defmodule Agentboard.Events.Log do
       "event_links",
       for(
         id <- record_ids,
+        id != nil,
         do: %{record_id: Ecto.UUID.dump!(id), log_id: Ecto.UUID.dump!(log_id), number: number}
       )
     )
@@ -187,7 +188,10 @@ defmodule Agentboard.Events.Log do
         "plan.",
         "epic.",
         "question.",
-        "meeting."
+        "meeting.",
+        "knowledge.",
+        "folder.",
+        "artifact."
       ])
 
   defp members(space_id) do

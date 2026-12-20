@@ -8,9 +8,12 @@ defmodule AgentboardWeb.BoardLive do
   import AgentboardWeb.{Happened, IssueParts, PlanningParts, RunParts, SpaceParts}
   import AgentboardWeb.QuestionParts, only: [answered_questions: 1, ask_form: 1, question: 1]
   import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_results: 1]
+  import AgentboardWeb.KnowledgeParts, only: [knowledge: 1]
   import AgentboardWeb.PlanParts, only: [plan: 1]
 
   alias Agentboard.{
+    Artifacts,
+    Knowledge,
     Chats,
     Epics,
     Events,
@@ -24,7 +27,7 @@ defmodule AgentboardWeb.BoardLive do
   }
 
   alias Agentboard.Issues.Plan
-  alias AgentboardWeb.{PlanParts, QuestionParts}
+  alias AgentboardWeb.{ArtifactParts, PlanParts, QuestionParts}
 
   # What someone types about an issue that is open, each as an assign.
   @forms [:message, :edit, :drop, :again, :back, :ask, :answer, :skip]
@@ -153,12 +156,23 @@ defmodule AgentboardWeb.BoardLive do
         |> assign(page_title: "#{open.issue.ref} #{open.issue.title}", open: open)
         |> assign(asking: QuestionParts.with_able(assigns.current_scope, open.issue.questions))
         |> assign(handed: handed(assigns.current_scope, open.issue))
+        |> assign(came_with(assigns.current_scope, open.issue))
         |> load_history()
 
       {:error, _} ->
         socket
         |> put_flash(:error, gettext("That issue doesn't exist."))
         |> push_navigate(to: ~p"/spaces/#{assigns.id}/board")
+    end
+  end
+
+  # What others learned that fits, what was learned here, and the pages made for it.
+  defp came_with(scope, issue) do
+    with {:ok, knowledge} <- Knowledge.about_issue(scope, issue.id),
+         {:ok, artifacts} <- Artifacts.of_issue(scope, issue.id) do
+      %{knowledge: knowledge, artifacts: artifacts}
+    else
+      {:error, _} -> %{knowledge: %{fits: [], learned: []}, artifacts: []}
     end
   end
 
@@ -865,6 +879,8 @@ defmodule AgentboardWeb.BoardLive do
       kinds: assigns.open.kinds,
       asking: assigns.asking,
       handed: assigns.handed,
+      knowledge: assigns.knowledge,
+      artifacts: assigns.artifacts,
       answer: assigns.answer,
       askable: assigns.askable,
       ask: assigns.ask,
@@ -925,6 +941,8 @@ defmodule AgentboardWeb.BoardLive do
   attr :others, :list, required: true
   attr :workers, :list, required: true, doc: "who else can have it, as options"
   attr :handed, :map, required: true, doc: "what `Agentboard.Handovers.of_issue/2` returned"
+  attr :knowledge, :map, required: true
+  attr :artifacts, :list, required: true
   attr :ready, :atom, required: true, doc: "whether agents can work here"
   attr :me, :string, required: true
   attr :mine?, :boolean, required: true
@@ -1030,6 +1048,8 @@ defmodule AgentboardWeb.BoardLive do
         )}</.button>
       </div>
     </div>
+
+    <ArtifactParts.card :for={a <- @artifacts} artifact={a} />
 
     <div :if={@redo} id="sent-back" class="box">
       <b>{sent_back_by(@redo)}</b>
@@ -1250,6 +1270,7 @@ defmodule AgentboardWeb.BoardLive do
       others={@after_options}
       may?={@may?}
     />
+    <.knowledge knowledge={@knowledge} issue={@issue} space={@space} />
     <.dropping :if={@may?} open?={@dropping?} form={@drop} parts?={@open.parts != []} />
     <.answered_questions questions={@issue.questions} />
     <.meeting_results meetings={@issue.meetings} />

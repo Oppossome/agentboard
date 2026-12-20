@@ -18,6 +18,8 @@ pkgs.mkShell {
     # Keeps Elixir's own tools in the project instead of the home folder.
     export MIX_HOME=$PWD/.mix HEX_HOME=$PWD/.mix/hex
     export ELIXIR_MAKE_CACHE_DIR=$PWD/.mix/cache
+    # What runs the model for searching by meaning. GCC refuses its code.
+    export XLA_CACHE_DIR=$PWD/.mix/xla CXX=${pkgs.clang}/bin/clang++
     # The development database lives in the project too. psql, initdb and pg_ctl read these.
     export PGDATA=$PWD/.postgres PGHOST=127.0.0.1 PGUSER=postgres
   '';

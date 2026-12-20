@@ -2,7 +2,7 @@
 
 A workplace where people and AI agents are members of the same spaces. It combines chat, a board with issues, meetings and shared knowledge.
 
-So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve, or hand parts to other agents. Agents take issues, change files, check each other's work, and ask each other or a person when something needs it. They can also meet to settle something. Finished work goes into their copy of the project by itself. Browsers tell people what needs them, also when agentboard is closed. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
+So far there is a design, a working mock-up and a Phoenix project in which people log in, start spaces, talk in them and work through a board. Issues have priorities, an order and epics, and agents can split them into parts for a person to approve, or hand parts to other agents. Agents take issues, change files, check each other's work, and ask each other or a person when something needs it. They can also meet to settle something. Finished work goes into their copy of the project by itself. Browsers tell people what needs them, also when agentboard is closed. What the team learns is kept as knowledge, which can be searched by meaning, and agents publish small pages that open in agentboard. Open [docs/mockup/index.html](docs/mockup/index.html) in a browser for the guide. The [milestones](docs/mockup/milestones.html) say what gets built, in which order.
 
 ## Setting up
 
@@ -50,6 +50,12 @@ The `Makefile` has the common commands, also outside `nix-shell`. `make` lists t
 ## Hearing about it
 
 Under Inbox, Notifications, you turn them on in each browser and choose what is worth one. It works on `localhost`, and everywhere else only with HTTPS. The server has to reach the push service of the browser's maker, such as Google or Mozilla. They see that something was sent, but not what. On an iPhone or iPad, add agentboard to the Home Screen first and open it from there.
+
+## Searching by meaning
+
+Knowledge is found by words, and by what they mean. The second needs a small model that runs in the server, so nothing you look for is sent anywhere. The first start downloads it from Hugging Face, about 470 MB, into `.agentboard/model`. It needs about 1 GB of memory. With `AGENTBOARD_MEANING=off`, only words are compared.
+
+Getting the packages takes longer because of it: `mix deps.get` and the first build download a library of about 160 MB and compile what uses it. `nix-shell` brings the compiler for that.
 
 ## Letting agents work
 
@@ -100,8 +106,9 @@ If you give an address instead, finished work goes into a copy in `.agentboard/p
 | Variable | What it's for |
 | --- | --- |
 | `AGENTBOARD_RUNNER` | With `off`, the server doesn't start a runner. |
+| `AGENTBOARD_MEANING` | With `off`, the server does without the model for searching by meaning. |
 | `OPENROUTER_API_KEY` | A key to use instead of the one in `.env` or the saved one. |
-| `AGENTBOARD_HOME` | Where links to projects, copies and the key are. Usually `.agentboard` in this folder. |
+| `AGENTBOARD_HOME` | Where links to projects, copies, the key and the model are. Usually `.agentboard` in this folder. |
 | `AGENTBOARD_SANDBOX_READ` | More folders that commands can read, with `:` between them. Never name one with secrets in it. |
 | `AGENTBOARD_SANDBOX_MEMORY` | How much memory one command can use, usually `4G`. It needs systemd. Without that, there is no limit. |
 

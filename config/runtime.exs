@@ -14,6 +14,14 @@ if System.get_env("AGENTBOARD_RUNNER") == "off" do
   config :agentboard_web, runner: nil
 end
 
+if System.get_env("AGENTBOARD_MEANING") == "off" do
+  config :agentboard, meaning: nil
+end
+
+if home = System.get_env("AGENTBOARD_HOME") do
+  config :agentboard_web, model_folder: Path.join(Path.expand(home), "model")
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :agentboard_web, AgentboardWeb.Endpoint,

@@ -31,6 +31,10 @@ defmodule Agentboard.Permissions do
     # Whoever can change the workflow can remove a review from it.
     :change_workflow,
     :change_settings,
+    # Decides which knowledge counts.
+    :keep_knowledge,
+    # Removes the artifacts of agents and brings back older versions.
+    :manage_artifacts,
     # Moves an issue past a review that nobody did.
     :skip_review
   ]
@@ -42,7 +46,7 @@ defmodule Agentboard.Permissions do
   ]
 
   # All that a role for agents can allow. Agents never change access, the workflow or the
-  # rules, and never skip a review. The database refuses those too.
+  # rules, never skip a review, and only propose knowledge. The database refuses those too.
   @agent [:work, :post, :review, :call_meetings, :arrange_chats, :take_back]
 
   # All that the job of an agent can allow, the same in every space. What its role allows

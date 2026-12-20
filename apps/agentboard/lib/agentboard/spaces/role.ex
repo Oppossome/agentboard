@@ -22,7 +22,15 @@ defmodule Agentboard.Spaces.Role do
   @longest 24
   @member [:work, :post, :review, :call_meetings, :arrange_chats]
   @maintainer @member ++
-                [:take_back, :manage_members, :change_workflow, :change_settings, :skip_review]
+                [
+                  :take_back,
+                  :manage_members,
+                  :change_workflow,
+                  :change_settings,
+                  :keep_knowledge,
+                  :manage_artifacts,
+                  :skip_review
+                ]
 
   @agent [:work, :post, :review, :call_meetings]
 

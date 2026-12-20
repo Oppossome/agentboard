@@ -36,6 +36,8 @@ defmodule Agentboard.Spaces.Settings do
     field :speak, :integer, default: 3
     # How many times work can be handed on from agent to agent. Not at all with 0.
     field :deep, :integer, default: 2
+    # Whether the pages that agents publish can run scripts here.
+    field :scripts, :boolean, default: true
     field :workflow, :any, virtual: true
   end
 
@@ -50,7 +52,8 @@ defmodule Agentboard.Spaces.Settings do
     :touch,
     :answer_hours,
     :speak,
-    :deep
+    :deep,
+    :scripts
   ]
   @most_commands 100
 

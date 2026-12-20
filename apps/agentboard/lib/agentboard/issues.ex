@@ -21,7 +21,7 @@ defmodule Agentboard.Issues do
   alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Plan}
   alias Agentboard.Issues.{Question, Result, Words}
   alias Agentboard.Meetings.Meeting
-  alias Agentboard.{Policy, Repo, Workflow}
+  alias Agentboard.{Meaning, Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.Settings
 
@@ -342,7 +342,7 @@ defmodule Agentboard.Issues do
   defp parent(_space, none) when none in [nil, ""], do: {:ok, nil}
 
   defp parent(space, id) do
-    case in_space(Issue, space, id) do
+    case Moves.in_space(Issue, space, id) do
       %{finished_at: nil} = parent -> {:ok, parent}
       _ -> refuse(:parent, "isn't open any more")
     end
@@ -351,17 +351,9 @@ defmodule Agentboard.Issues do
   defp epic(_space, none) when none in [nil, ""], do: {:ok, nil}
 
   defp epic(space, id) do
-    case in_space(Epic, space, id) do
+    case Moves.in_space(Epic, space, id) do
       nil -> refuse(:epic, "isn't in this space")
       epic -> {:ok, epic.id}
-    end
-  end
-
-  defp in_space(schema, space, id) do
-    with {:ok, id} <- Ecto.UUID.cast(id) do
-      Repo.one(from x in schema, where: x.id == ^id and x.space_id == ^space.id)
-    else
-      :error -> nil
     end
   end
 
@@ -797,6 +789,7 @@ defmodule Agentboard.Issues do
 
     with {:ok, new} <- Repo.update(Ecto.Changeset.change(changeset, edits: edits)) do
       if words?, do: Run.restart(new, c.run_id)
+      if words?, do: Meaning.forget(new.id)
       if :epic_id in fields, do: parts_follow(new)
 
       events =
@@ -852,7 +845,7 @@ defmodule Agentboard.Issues do
   """
   def wait_for(scope, issue_id, other_id, wait?) when is_boolean(wait?) do
     change(scope, :work, issue_id, fn c, issue ->
-      other = in_space(Issue, c.space, other_id)
+      other = Moves.in_space(Issue, c.space, other_id)
       other = other && find(from i in Issue, where: i.id == ^other.id)
       on = other != nil and Enum.any?(Order.first(issue), &(&1.id == other.id))
       body = %{"other" => other && other.ref}

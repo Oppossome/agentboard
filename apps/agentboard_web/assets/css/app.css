@@ -300,6 +300,36 @@ div.num button:disabled { opacity: .35; }
 .nowbox { display: block; margin: 12px 0; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-decoration: none; }
 .nowbox:hover { background: var(--tint); }
 
+/* Knowledge: folders and entries, and one of them beside that. */
+.pick > span { min-width: 0; overflow-wrap: anywhere; }
+button.pick { border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.pick.folder { justify-content: space-between; }
+.folder b { overflow-wrap: anywhere; }
+.folder b::before { content: "▸"; display: inline-block; width: 16px; color: var(--muted); }
+.folder[aria-expanded="true"] b::before { content: "▾"; }
+.ab .list h4 { margin: 12px 10px 4px; }
+.list summary { padding: 7px 10px; color: var(--muted); cursor: pointer; }
+.list > div > .acts { padding: 0 10px; }
+.read { padding: 20px 24px; }
+.read > * { max-width: 680px; }
+.read h3 { overflow-wrap: anywhere; }
+
+/* An artifact: a card that leads to one, and its page in a frame of its own. */
+.ref { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 500px; margin: 6px 0; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--soft); color: inherit; text-decoration: none; }
+.ref > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ref:hover { background: var(--hover); }
+.arthead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; }
+.arthead .sel { max-width: 320px; }
+.read.wide { display: flex; flex-direction: column; }
+.read.wide > * { max-width: none; }
+#open-artifact { flex: 1; display: flex; flex-direction: column; }
+.art { flex: 1; display: flex; flex-direction: column; min-height: 420px; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+.artbar, .artnew { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--soft); }
+.artnew { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--tint); }
+.artnew > :first-child { flex: 1; min-width: 130px; }
+.artin { flex: 1; display: flex; }
+.artin iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+
 /* A meeting: what is said, and beside it the agenda. */
 .roomin { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 230px; }
 .roomin > * { overflow: auto; }
@@ -357,7 +387,7 @@ legend { padding: 0; font-weight: 600; }
   .page > * { overflow: visible; }
   .chatter { border: 0; border-top: 1px solid var(--line); }
   .split { display: flex; flex-direction: column; overflow: auto; }
-  .split > .room { order: -1; flex: none; border-bottom: 1px solid var(--line); }
+  .split > .room, .split > .read { order: -1; flex: none; border-bottom: 1px solid var(--line); }
   .list { border: 0; flex: none; }
   .roomin { display: block; overflow: visible; }
   .agenda { border: 0; border-top: 1px solid var(--line); }

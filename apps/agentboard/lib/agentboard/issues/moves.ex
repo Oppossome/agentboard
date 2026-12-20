@@ -76,6 +76,15 @@ defmodule Agentboard.Issues.Moves do
   @doc "One issue as it is now, with its name."
   def get!(id), do: Repo.get!(query(), id)
 
+  @doc "A record of this kind, if it's in this space, or `nil`. The id can be anything."
+  def in_space(schema, space, id) do
+    with {:ok, id} <- Ecto.UUID.cast(id) do
+      Repo.one(from x in schema, where: x.id == ^id and x.space_id == ^space.id)
+    else
+      :error -> nil
+    end
+  end
+
   @doc "The issues with these ids, by id. `nil` can be among the ids."
   def by_id(ids) do
     case Enum.uniq(for id <- ids, id != nil, do: id) do

@@ -155,7 +155,7 @@ defmodule AgentboardRunner.BesideTest do
     script([
       fn request ->
         tools(request, ~w(answer), ~w(read_file run))
-        assert said(request) =~ "can't look anything up"
+        assert said(request) =~ "can't look at the project"
         uses({"answer", %{text: "A day, I think"}})
       end
     ])

@@ -11,7 +11,9 @@ defmodule AgentboardWeb.Application do
       [
         AgentboardWeb.Telemetry,
         AgentboardWeb.Endpoint
-      ] ++ AgentboardWeb.Setup.children() ++ AgentboardWeb.RunnerProgram.children()
+      ] ++
+        AgentboardWeb.Setup.children() ++
+        AgentboardWeb.Meaning.children() ++ AgentboardWeb.RunnerProgram.children()
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options

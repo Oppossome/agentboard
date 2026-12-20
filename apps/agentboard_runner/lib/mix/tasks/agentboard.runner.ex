@@ -64,6 +64,10 @@ defmodule Mix.Tasks.Agentboard.Runner do
     oban = Application.fetch_env!(:agentboard, Oban)
     queues = Keyword.delete(oban[:queues], :push)
     Application.put_env(:agentboard, Oban, Keyword.put(oban, :queues, queues))
+    # The model is there too. This asks for what it needs.
+    if Application.get_env(:agentboard, :meaning),
+      do: Application.put_env(:agentboard, :meaning, :elsewhere)
+
     {:ok, _} = Application.ensure_all_started(:agentboard_runner)
     Logger.configure(level: :info)
     {:ok, pid, why} = AgentboardRunner.start(home)

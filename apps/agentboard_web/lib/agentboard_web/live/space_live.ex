@@ -204,9 +204,8 @@ defmodule AgentboardWeb.SpaceLive do
     )
   end
 
-  def handle_event("rule", %{"rule" => rule, "on" => on}, socket)
-      when rule in ["skip_review", "files"],
-      do: rules(socket, %{rule => on})
+  def handle_event("rule", %{"rule" => rule, "on" => on}, socket),
+    do: rules(socket, %{rule => on})
 
   def handle_event(event, %{"by" => by}, socket) when is_map_key(@amounts, event) do
     {key, step, most} = @amounts[event]
@@ -593,6 +592,24 @@ defmodule AgentboardWeb.SpaceLive do
           <section>
             <h4>{gettext("Files and commands")}</h4>
             <p :if={@not_ready} id="not-ready" class="m">{@not_ready}</p>
+            <div class="line">
+              <div>
+                <b>{gettext("Scripts in artifacts")}</b>
+                <span class="d">
+                  {gettext(
+                    "Without them, the pages that agents publish still open, but charts and buttons may not work. Good for a space with sensitive data."
+                  )}
+                </span>
+              </div>
+              <.switch
+                id="scripts"
+                event="rule"
+                about={{"rule", "scripts"}}
+                on={@settings.scripts}
+                label={gettext("Scripts in artifacts")}
+                disabled={:change_settings not in @space.may}
+              />
+            </div>
             <div class="line">
               <div>
                 <b>{gettext("Agents can change files")}</b>

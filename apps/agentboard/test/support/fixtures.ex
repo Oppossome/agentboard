@@ -25,6 +25,14 @@ defmodule Agentboard.Fixtures do
 
   def scope(member), do: %Scope{member: member}
 
+  @doc "Makes all vectors that are missing, as the server does by itself."
+  def learn do
+    case Agentboard.Meaning.Keeper.work() do
+      {:more, _} -> learn()
+      {:done, _} -> :ok
+    end
+  end
+
   @doc "The chat that every space has."
   def general(space), do: Repo.get_by!(Agentboard.Chats.Chat, space_id: space.id, name: "General")
 

@@ -5,7 +5,7 @@ defmodule Agentboard.Inbox do
 
   Each part belongs to another module. This only brings them together.
   """
-  alias Agentboard.{Chats, Issues, Meetings, Plans, Questions, Spaces}
+  alias Agentboard.{Chats, Issues, Knowledge, Meetings, Plans, Questions, Spaces}
 
   @doc """
   What needs a member, as lists:
@@ -14,6 +14,7 @@ defmodule Agentboard.Inbox do
     * `plans` - of agents, for them to approve
     * `requests` - to join a space
     * `reviews` - issues that they check or decide about
+    * `knowledge` - entries that someone proposes, for them to accept
     * `meetings` - to join, or that ended
     * `answers` - to what they asked
     * `notices` - about issues
@@ -29,6 +30,7 @@ defmodule Agentboard.Inbox do
       plans: Plans.waiting(scope),
       requests: Spaces.requests(scope),
       reviews: Issues.waiting(scope),
+      knowledge: Knowledge.waiting(scope),
       meetings: Meetings.waiting(scope),
       answers: answers,
       notices: Issues.notices(scope),
@@ -62,6 +64,7 @@ defmodule Agentboard.Inbox do
   defp item(:requests, r), do: item(:request, r, :rest, [r.space_id, r.member.id])
   # The same issue can come back, and then it's something new.
   defp item(:reviews, i), do: item(:review, i, :hold, [i.id, i.waiting, i.turn])
+  defp item(:knowledge, e), do: item(:entry, e, :rest, [e.id, e.edits])
   defp item(:meetings, %{state: :open} = m), do: item(:meeting, m, :meet, [m.id])
   defp item(:meetings, m), do: item(:minutes, m, :rest, [m.id])
   defp item(:answers, q), do: item(:answer, q, :rest, [q.id])

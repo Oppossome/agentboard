@@ -24,6 +24,11 @@ config :agentboard, Oban,
 # Puts notifications into words and sends them.
 config :agentboard, notifier: AgentboardWeb.Push
 
+# The model for searching by meaning. Only the server has it, see `mix agentboard.runner`.
+config :agentboard, meaning: AgentboardWeb.Meaning
+# It would fill the log while it downloads.
+config :bumblebee, progress_bar_enabled: false
+
 config :agentboard_runner,
   ecto_repos: [Agentboard.Repo],
   # The projects that agents work on, and a copy for each issue. AGENTBOARD_HOME changes it.
@@ -34,6 +39,8 @@ config :agentboard_runner,
 config :agentboard_web,
   ecto_repos: [Agentboard.Repo],
   generators: [context_app: :agentboard],
+  # Where that model is, after it was downloaded once. AGENTBOARD_HOME changes it.
+  model_folder: Path.expand("../.agentboard/model", __DIR__),
   # The server starts this program, so agents can work. AGENTBOARD_RUNNER=off turns it off.
   runner: [
     command: ~w(mix agentboard.runner --with-server),

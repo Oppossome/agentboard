@@ -20,7 +20,10 @@ defmodule Agentboard.Desk do
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.{Chats, Issues, Meetings, Policy, Repo, Scope, Workflow}
+  alias Agentboard.Artifacts.{Artifact, Files, Publishing}
+  alias Agentboard.Knowledge.{Entry, Find}
+  alias Agentboard.{Artifacts, Chats, Issues, Knowledge, Meaning, Meetings, Policy, Repo, Scope}
+  alias Agentboard.Workflow
 
   alias Agentboard.Issues.{
     Asking,
@@ -56,6 +59,10 @@ defmodule Agentboard.Desk do
   @stale_minutes 60
   @most_details 50_000
   @most_advice 2_000
+  # What comes back from one search, and how much of a file of an artifact.
+  @most_entries 8
+  @most_artifacts 50
+  @longest_file 100_000
   # In millionths of a dollar. Less than a cent is enough for nobody.
   @least_money 10_000
 
@@ -764,6 +771,8 @@ defmodule Agentboard.Desk do
     * `ask` - what it can ask for: `:files`, `:command` or a `:question`
     * `meet` - whether it can call a meeting about its issue
     * `delegate` - whether it can hand parts of its issue to others
+    * `propose` - whether it can propose knowledge
+    * `publish` - whether it can publish artifacts
   """
   def tools(scope) do
     run = run(scope)
@@ -805,7 +814,9 @@ defmodule Agentboard.Desk do
          once: once(run),
          ask: ask,
          meet: meet,
-         delegate: delegate
+         delegate: delegate,
+         propose: run.kind in [:work, :review, :answer] and :post in may,
+         publish: run.kind in [:work, :answer] and :post in may
        }}
     end
   end
@@ -961,9 +972,11 @@ defmodule Agentboard.Desk do
 
   defp about_issue(scope, run, brief) do
     issue = issue(run)
+    space = Repo.get!(Space, run.space_id)
 
     with {:ok, %{issue: issue, stage: stage} = found} <-
-           Issues.get(scope, run.space_id, issue.number) do
+           Issues.get(scope, run.space_id, issue.number),
+         {:ok, artifacts} <- Artifacts.of_issue(scope, issue.id) do
       last = List.last(issue.results)
       problems = if last && not last.passed && not last.skipped, do: last.problems, else: []
       change = Moves.handed_in(issue)
@@ -990,10 +1003,25 @@ defmodule Agentboard.Desk do
          not_merged: last != nil and last.how == :merge,
          messages: issue_messages(run),
          answers: answers(issue, run),
-         meetings: results(issue)
+         meetings: results(issue),
+         knowledge: knowledge(space, run, issue),
+         # Where an entry of its own could go.
+         folders: Find.paths(space),
+         artifacts:
+           for(
+             a <- artifacts,
+             do: %{id: a.id, title: a.title, version: a.version, by: a.member.name}
+           )
        })
        |> Map.merge(more(run, issue, change, found.plan))}
     end
+  end
+
+  # What the team learned about the same before.
+  defp knowledge(space, run, issue) do
+    entries = Find.fitting(space, issue)
+    Find.used(entries, run.id)
+    Enum.map(entries, &entry/1)
   end
 
   defp short(issue),
@@ -1264,6 +1292,196 @@ defmodule Agentboard.Desk do
         stage: Moves.stage(issue).name,
         log: Enum.reverse(log)
       }
+    end
+  end
+
+  ## Knowledge
+
+  @doc """
+  Looks for accepted knowledge in the space of the run, in any words. If there's nothing, people
+  see what it looked for, so someone can write it down.
+  """
+  def look_up(scope, question) do
+    run = run(scope)
+
+    with {:ok, agent, space} <- Policy.space(scope, :read, run.space_id) do
+      question = question |> Secrets.clean() |> Find.question()
+      found = Find.find(space, question, [:accepted])
+      entries = Enum.take(found.ranked, @most_entries)
+      Find.used(entries, run.id)
+
+      # Only then it's certain that nothing means the same.
+      if entries == [] and found.vector do
+        Log.write(space.id, fn ->
+          {:ok, nil, Find.missed(space, agent, question, found.vector)}
+        end)
+      end
+
+      {:ok, Enum.map(entries, &entry/1)}
+    end
+  end
+
+  defp entry(entry) do
+    %{
+      title: entry.title,
+      folder: entry.folder && entry.folder.path,
+      text: entry.text
+    }
+  end
+
+  @doc """
+  Proposes an entry with a `title`, a `text` and the path of a `folder`, which can be empty.
+  Nobody relies on it before it's accepted. If there is one like it already, the answer is
+  `{:error, {:alike, title}}`, unless `anyway?`.
+  """
+  def propose_entry(scope, attrs, anyway?) do
+    run = run(scope)
+
+    with {:ok, _, space} <- Policy.space(scope, :post, run.space_id),
+         {:ok, title} <- tidy(attrs.title, 200),
+         {:ok, text} <- tidy(attrs.text, Entry.longest()),
+         nil <- if(anyway?, do: nil, else: Find.like(space, title, text)) do
+      folder = attrs.folder && Find.at(space, String.trim(attrs.folder))
+      attrs = %{title: title, text: text, folder: folder && folder.id, issue: run.issue_id}
+      Knowledge.create(scope, space.id, attrs)
+    else
+      %Entry{} = entry -> {:error, {:alike, entry.title}}
+      error -> error
+    end
+  end
+
+  @doc "The open issues that seem to be about the same as one of `parts`, as `{title, issue}`."
+  def like_open(scope, parts) do
+    run = run(scope)
+
+    with {:ok, _, space} <- Policy.space(scope, :read, run.space_id) do
+      open =
+        from i in Issue, where: i.space_id == ^space.id and is_nil(i.finished_at), select: i.id
+
+      found = closest_to(parts, open)
+      issues = found |> Enum.map(&elem(&1, 1)) |> Moves.by_id()
+      for {title, id} <- found, do: {title, short(issues[id])}
+    end
+  end
+
+  defp closest_to([], _), do: []
+
+  defp closest_to([part | parts], open) do
+    case Meaning.of("#{part["title"]}\n#{part["text"]}") do
+      # Without the model there is no use in asking for the others.
+      nil ->
+        []
+
+      vector ->
+        found =
+          for {id, _} <- Meaning.closest(open, vector, Meaning.same(), 1), do: {part["title"], id}
+
+        found ++ closest_to(parts, open)
+    end
+  end
+
+  ## Artifacts
+
+  @doc """
+  Publishes a page as an artifact, with a `title`, what it's `about` and its `files`, a map from
+  paths to what's in them. It's for the issue of the run, or for the answer that it gives in a
+  chat. Says what is wrong in words, if it can't be published.
+  """
+  def publish(scope, attrs, files) do
+    with_files(scope, files, fn agent, space, run, files ->
+      Publishing.publish(space, agent, run, attrs, files)
+    end)
+  end
+
+  @doc """
+  Publishes the next version of an artifact that belongs to the agent. `from` is the version
+  that it started with, and if that isn't the newest any more, the answer is
+  `{:error, {:newer, version}}`. `files` change or add to those that are there, and those in
+  `gone` are left out. `attrs` can have another `title` and `about`.
+  """
+  def change_artifact(scope, id, from, attrs, files, gone, note) do
+    with {:ok, artifact} <- its_artifact(scope, id) do
+      files = artifact.id |> Files.all(artifact.version) |> Map.drop(gone) |> Map.merge(files)
+
+      with_files(scope, files, fn agent, _space, run, files ->
+        case Repo.get!(Artifact, artifact.id) do
+          %{removed_at: at} when at != nil -> {:error, :not_found}
+          %{version: ^from} = now -> Publishing.change(now, agent, run, attrs, files, clean(note))
+          %{version: newest} -> {:error, {:newer, newest}}
+        end
+      end)
+    end
+  end
+
+  defp with_files(scope, files, fun) do
+    run = run(scope)
+
+    # What is wrong with the files is said before anyone has to wait for it.
+    with {:ok, _, _} <- Policy.space(scope, :post, run.space_id),
+         {:ok, files} <- Files.read(files) do
+      Log.write(run.space_id, fn ->
+        with {:ok, agent, space} <- Policy.space(scope, :post, run.space_id),
+             do: fun.(agent, space, run, files)
+      end)
+    end
+  end
+
+  defp its_artifact(scope, id) do
+    case artifact(scope, id) do
+      {:ok, %{member_id: member} = artifact} when member == scope.member.id -> {:ok, artifact}
+      {:ok, _} -> {:error, :not_yours}
+      error -> error
+    end
+  end
+
+  # An agent works in one space at a time, and takes nothing along from the others.
+  defp artifact(scope, id) do
+    run = run(scope)
+
+    case Policy.record(scope, :read, Artifact, id) do
+      {:ok, _, %{id: space}, %{removed_at: nil} = a} when space == run.space_id -> {:ok, a}
+      {:error, :forbidden} -> {:error, :forbidden}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc "The newest artifacts of the space of the run."
+  def artifacts(scope) do
+    with {:ok, artifacts} <- Artifacts.list(scope, run(scope).space_id) do
+      {:ok,
+       for a <- Enum.take(artifacts, @most_artifacts) do
+         %{
+           id: a.id,
+           title: a.title,
+           about: a.about,
+           version: a.version,
+           by: a.member.name,
+           yours: a.member_id == scope.member.id,
+           issue: a.issue && a.issue.ref
+         }
+       end}
+    end
+  end
+
+  @doc "The files of the newest version of an artifact, and what is in one of them."
+  def read_artifact(scope, id, path) do
+    with {:ok, a} <- artifact(scope, id) do
+      files = for f <- Files.list(a.id, a.version), do: Map.put(f, :text, Files.text?(f.path))
+      shown = path || Files.first()
+
+      content =
+        if Files.text?(shown),
+          do: a.id |> Files.content(a.version, shown) |> cut(@longest_file)
+
+      {:ok,
+       %{
+         title: a.title,
+         about: a.about,
+         version: a.version,
+         files: files,
+         file: shown,
+         content: content
+       }}
     end
   end
 

@@ -30,6 +30,12 @@ defmodule AgentboardRunner.RunnerTest do
     %{sam: scope(owner), agent: agent, space: space, home: home, box: box}
   end
 
+  # Nothing of the project is needed for these.
+  @shares ~w(search_knowledge propose_knowledge list_artifacts read_artifact publish_artifact
+             change_artifact)
+
+  defp names(request), do: Enum.map(request["tools"], & &1["function"]["name"])
+
   defp script(answers), do: start_supervised!({FakeModel, answers})
 
   defp start(c) do
@@ -177,7 +183,7 @@ defmodule AgentboardRunner.RunnerTest do
         fn request ->
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
 
-          assert ~w(write_message propose_split hand_in give_back ask call_meeting) ==
+          assert @shares ++ ~w(write_message propose_split hand_in give_back ask call_meeting) ==
                    names.(request)
 
           uses({"give_back", %{reason: "I can't do anything"}})
@@ -348,7 +354,7 @@ defmodule AgentboardRunner.RunnerTest do
 
     script([
       fn request ->
-        assert [%{"function" => %{"name" => "propose_issues"}}] = request["tools"]
+        assert names(request) == @shares ++ ["propose_issues"]
         [_, user] = request["messages"]
         assert user["content"] =~ "@ada how is it?"
         assert user["content"] =~ ~s("in_thread": true)
@@ -431,8 +437,8 @@ defmodule AgentboardRunner.RunnerTest do
 
     script([
       fn request ->
-        assert Enum.map(request["tools"], & &1["function"]["name"]) == ["propose_issues"]
-        assert hd(request["messages"])["content"] =~ "you can't look anything up"
+        assert names(request) == @shares ++ ["propose_issues"]
+        assert hd(request["messages"])["content"] =~ "you can't look at the project"
         says("I can't look.")
       end
     ])

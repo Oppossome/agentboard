@@ -8,6 +8,7 @@ defmodule Agentboard.AccessTest do
 
   alias Agentboard.{
     Accounts,
+    Artifacts,
     Chats,
     Epics,
     Events,
@@ -15,6 +16,7 @@ defmodule Agentboard.AccessTest do
     Inbox,
     Issues,
     Jobs,
+    Knowledge,
     Meetings,
     Members,
     Notifications,
@@ -183,6 +185,38 @@ defmodule Agentboard.AccessTest do
     end
   end
 
+  # An entry, a folder, a gap and an artifact of the space, or again the same wrong id.
+  defp entry(space) do
+    in_issue(space, fn id ->
+      %Knowledge.Entry{
+        title: "One",
+        text: "Two",
+        state: :accepted,
+        by_id: space.lead_id,
+        issue_id: id
+      }
+    end)
+  end
+
+  defp folder(space),
+    do: in_issue(space, fn _ -> %Knowledge.Folder{path: "F#{System.unique_integer()}"} end)
+
+  defp gap(space),
+    do: in_issue(space, fn _ -> %Knowledge.Gap{question: "Why?", member_id: space.lead_id} end)
+
+  defp artifact(space) do
+    in_issue(space, fn id ->
+      %Artifacts.Artifact{title: "Chart", version: 1, member_id: agent().id, issue_id: id}
+    end)
+  end
+
+  defp in_issue(space, record) do
+    case issue(space) do
+      id when id == space.id -> id
+      id -> Repo.insert!(%{record.(id) | space_id: space.id}).id
+    end
+  end
+
   # A run in the space, or again the same wrong id.
   defp run(space) do
     case issue(space) do
@@ -217,6 +251,31 @@ defmodule Agentboard.AccessTest do
   # How to call each function that is about one space.
   defp in_space do
     %{
+      {Artifacts, :list, 2} => &Artifacts.list(&1, &2.id),
+      {Artifacts, :removed, 2} => &Artifacts.removed(&1, &2.id),
+      {Artifacts, :of_issue, 2} => &Artifacts.of_issue(&1, issue(&2)),
+      {Artifacts, :in_chat, 2} => &Artifacts.in_chat(&1, chat(&2)),
+      {Artifacts, :get, 2} => &Artifacts.get(&1, artifact(&2)),
+      {Artifacts, :file, 4} => &Artifacts.file(&1, artifact(&2), 1, "index.html"),
+      {Artifacts, :remove, 2} => &Artifacts.remove(&1, artifact(&2)),
+      {Artifacts, :bring_back, 2} => &Artifacts.bring_back(&1, artifact(&2)),
+      {Artifacts, :go_back, 4} => &Artifacts.go_back(&1, artifact(&2), 1, 1),
+      {Knowledge, :list, 2} => &Knowledge.list(&1, &2.id),
+      {Knowledge, :get, 2} => &Knowledge.get(&1, entry(&2)),
+      {Knowledge, :search, 3} => &Knowledge.search(&1, &2.id, "one"),
+      {Knowledge, :search, 4} => &Knowledge.search(&1, &2.id, "a", nil),
+      {Knowledge, :about_issue, 2} => &Knowledge.about_issue(&1, issue(&2)),
+      {Knowledge, :similar, 4} => &Knowledge.similar(&1, &2.id, "One", "Two"),
+      {Knowledge, :similar, 5} => &Knowledge.similar(&1, &2.id, "One", "Two", nil),
+      {Knowledge, :create, 3} => &Knowledge.create(&1, &2.id, %{title: "New", text: "Text"}),
+      {Knowledge, :edit, 4} => &Knowledge.edit(&1, entry(&2), 1, %{title: "Newer"}),
+      {Knowledge, :decide, 4} => &Knowledge.decide(&1, entry(&2), 1, :outdated),
+      {Knowledge, :move, 3} => &Knowledge.move(&1, entry(&2), nil),
+      {Knowledge, :add_folder, 3} => &Knowledge.add_folder(&1, &2.id, "New"),
+      {Knowledge, :add_folder, 4} => &Knowledge.add_folder(&1, &2.id, "Newer", nil),
+      {Knowledge, :rename_folder, 3} => &Knowledge.rename_folder(&1, folder(&2), "Other"),
+      {Knowledge, :delete_folder, 2} => &Knowledge.delete_folder(&1, folder(&2)),
+      {Knowledge, :close_gap, 2} => &Knowledge.close_gap(&1, gap(&2)),
       {Chats, :list, 2} => &Chats.list(&1, &2.id),
       {Chats, :create, 3} => &Chats.create(&1, &2.id, %{name: "New"}),
       {Chats, :get, 2} => &Chats.get(&1, chat(&2)),
@@ -365,6 +424,7 @@ defmodule Agentboard.AccessTest do
       {Issues, :notices, 1} => &Issues.notices/1,
       {Plans, :waiting, 1} => &Plans.waiting/1,
       {Issues, :passed_on, 1} => &Issues.passed_on/1,
+      {Knowledge, :waiting, 1} => &Knowledge.waiting/1,
       {Meetings, :waiting, 1} => &Meetings.waiting/1,
       {Questions, :asked, 1} => &Questions.asked/1,
       {Questions, :waiting, 1} => &Questions.waiting/1,
@@ -385,6 +445,7 @@ defmodule Agentboard.AccessTest do
     public =
       for module <- [
             Accounts,
+            Artifacts,
             Chats,
             Epics,
             Events,
@@ -392,6 +453,7 @@ defmodule Agentboard.AccessTest do
             Inbox,
             Issues,
             Jobs,
+            Knowledge,
             Meetings,
             Members,
             Notifications,
@@ -508,6 +570,14 @@ defmodule Agentboard.AccessTest do
           :approve,
           :decline,
           :again,
+          :similar,
+          :move,
+          :add_folder,
+          :rename_folder,
+          :delete_folder,
+          :close_gap,
+          :removed,
+          :go_back,
           :save,
           :use_ready_made
         ],
@@ -534,7 +604,12 @@ defmodule Agentboard.AccessTest do
 
     for {{module, name, _}, call} <- in_space(),
         # Adding work is fine, changing the space is not.
-        {module, name} not in [{Issues, :create}, {Epics, :create}, {Epics, :change}],
+        {module, name} not in [
+          {Issues, :create},
+          {Epics, :create},
+          {Epics, :change},
+          {Knowledge, :create}
+        ],
         name in [
           :join,
           :ask_to_join,
@@ -566,6 +641,8 @@ defmodule Agentboard.AccessTest do
           :decline,
           :again,
           :save,
+          :removed,
+          :go_back,
           :use_ready_made
         ],
         do: assert({:error, :forbidden} = call.(scope(agent), space))
@@ -626,7 +703,8 @@ defmodule Agentboard.AccessTest do
              edit tick wait_for drop finish reopen change_plan ask approve decline again
              able meeting_settle)a,
     take_back: ~w(stop)a,
-    post: ~w(post meeting_say)a,
+    post: ~w(post meeting_say similar knowledge_create knowledge_edit move add_folder
+             rename_folder delete_folder close_gap)a,
     call_meetings: ~w(meeting_call meeting_able)a,
     review: ~w(decide ask_someone)a,
     arrange_chats: ~w(create change archive bring_back)a,
@@ -634,6 +712,8 @@ defmodule Agentboard.AccessTest do
     manage_roles: ~w(give_role add_role rename_role allow_role delete_role)a,
     change_workflow: ~w(save use_ready_made)a,
     change_settings: ~w(change_settings)a,
+    keep_knowledge: ~w(knowledge_decide)a,
+    manage_artifacts: ~w(removed artifact_remove artifact_bring_back go_back)a,
     skip_review: ~w(skip_review)a,
     # Only the lead, whatever a role says.
     nobody: ~w(hand_over)a
@@ -643,7 +723,9 @@ defmodule Agentboard.AccessTest do
     space = space(person())
     assert [] = Permissions.agent() -- Permissions.space()
 
-    for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review) do
+    for p <-
+          ~w(manage_members manage_roles change_workflow change_settings skip_review keep_knowledge
+             manage_artifacts) do
       assert p not in Enum.map(Permissions.agent(), &to_string/1)
       role = %Role{space_id: space.id, key: p, name: p, kind: :agent, permissions: ["work", p]}
 
@@ -654,7 +736,9 @@ defmodule Agentboard.AccessTest do
   end
 
   test "a role allows exactly what its permissions say, for people and agents alike" do
-    never = ~w(manage_members manage_roles change_workflow change_settings skip_review)a
+    never =
+      ~w(manage_members manage_roles change_workflow change_settings skip_review keep_knowledge
+         manage_artifacts)a
 
     for kind <- [:person, :agent],
         permission <- Permissions.space(),
@@ -679,6 +763,14 @@ defmodule Agentboard.AccessTest do
         # Only a person lets someone else answer.
         name = if {module, name} == {Questions, :give}, do: :answer, else: name
         # A meeting has rules of its own for some of these words.
+        words = ~w(create edit decide)a
+        name = if module == Knowledge and name in words, do: :"knowledge_#{name}", else: name
+
+        name =
+          if module == Artifacts and name in ~w(remove bring_back)a,
+            do: :"artifact_#{name}",
+            else: name
+
         name = if module == Meetings, do: :"meeting_#{name}", else: name
         needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
 
@@ -693,7 +785,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->

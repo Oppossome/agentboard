@@ -51,3 +51,6 @@ config :agentboard_runner, model: AgentboardRunner.FakeModel, env_file: nil
 
 # No test reaches a push service.
 config :agentboard_web, push_request: [plug: {Req.Test, AgentboardWeb.Push}]
+
+# No test loads the real model. Tests make the vectors themselves.
+config :agentboard, meaning: Agentboard.FakeMeaning

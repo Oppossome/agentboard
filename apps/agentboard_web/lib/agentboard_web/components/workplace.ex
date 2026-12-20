@@ -264,6 +264,11 @@ defmodule AgentboardWeb.Workplace do
   def permission(:manage_roles), do: gettext("Give roles, and change what they allow")
   def permission(:change_workflow), do: gettext("Change the workflow")
   def permission(:change_settings), do: gettext("Change the rules")
+  def permission(:keep_knowledge), do: gettext("Accept, change and sort knowledge")
+
+  def permission(:manage_artifacts),
+    do: gettext("Remove artifacts, or go back to an older version")
+
   def permission(:skip_review), do: gettext("Finish work without a review, with a reason")
 
   @doc "A kind of work, in words. Also takes the text that is stored in an event."

@@ -33,6 +33,12 @@ defmodule AgentboardWeb.Happened do
   defp about(%{body: %{"meeting" => id, "title" => title}} = event),
     do: {title, ~p"/spaces/#{event.space_id}/meetings/#{id}"}
 
+  defp about(%{body: %{"artifact" => id, "title" => title}} = event),
+    do: {title, ~p"/spaces/#{event.space_id}/artifacts/#{id}"}
+
+  defp about(%{body: %{"entry" => id, "title" => title}} = event),
+    do: {title, ~p"/spaces/#{event.space_id}/knowledge/#{id}"}
+
   defp about(%{kind: "question." <> _, body: %{"chat" => id, "name" => name}} = event),
     do: {name, ~p"/spaces/#{event.space_id}/chats/#{id}?at=#{event.body["message"]}"}
 
@@ -82,6 +88,10 @@ defmodule AgentboardWeb.Happened do
               "plan.failed"
             ],
        do: reason
+
+  defp said(%{kind: "artifact.edited", body: %{"note" => note}}) when note != "", do: note
+
+  defp said(%{kind: "knowledge." <> _, body: %{"question" => question}}), do: question
 
   defp said(%{kind: "issue.ticked", body: %{"item" => item}}), do: item
 
@@ -264,6 +274,15 @@ defmodule AgentboardWeb.Happened do
       "meeting." <> what ->
         meeting_text(what, ref, body)
 
+      "knowledge." <> what ->
+        knowledge_text(what, body)
+
+      "folder." <> what ->
+        folder_text(what, body)
+
+      "artifact." <> what ->
+        artifact_text(what, body)
+
       "run.paused" ->
         paused_text(ref)
 
@@ -332,6 +351,72 @@ defmodule AgentboardWeb.Happened do
 
   defp meeting_text(_, _, %{"title" => title}),
     do: gettext("The meeting %{title} is over", title: title)
+
+  defp knowledge_text("proposed", %{"title" => title}),
+    do: gettext("Proposed the knowledge %{title}", title: title)
+
+  defp knowledge_text("written", %{"title" => title}),
+    do: gettext("Wrote down the knowledge %{title}", title: title)
+
+  defp knowledge_text("changed", %{"title" => title}),
+    do: gettext("Changed the knowledge %{title}", title: title)
+
+  defp knowledge_text("accepted", %{"title" => title}),
+    do: gettext("Accepted the knowledge %{title}", title: title)
+
+  defp knowledge_text("rejected", %{"title" => title}),
+    do: gettext("Rejected the knowledge %{title}", title: title)
+
+  defp knowledge_text("outdated", %{"title" => title}),
+    do: gettext("Said that the knowledge %{title} isn't true any more", title: title)
+
+  defp knowledge_text("moved", %{"title" => title, "folder" => nil}),
+    do: gettext("Took the knowledge %{title} out of its folder", title: title)
+
+  defp knowledge_text("moved", %{"title" => title, "folder" => folder}),
+    do: gettext("Put the knowledge %{title} in %{folder}", title: title, folder: path(folder))
+
+  defp knowledge_text("missed", _), do: gettext("Looked for knowledge that isn't there:")
+
+  defp knowledge_text(_, _), do: gettext("Decided that nobody has to write this down:")
+
+  defp folder_text("created", body),
+    do: gettext("Made the folder %{folder}", folder: path(body["path"]))
+
+  defp folder_text("renamed", body) do
+    gettext("Renamed the folder %{old} to %{new}",
+      old: path(body["old"]),
+      new: path(body["path"])
+    )
+  end
+
+  defp folder_text(_, body),
+    do: gettext("Deleted the folder %{folder}", folder: path(body["path"]))
+
+  defp path(path), do: AgentboardWeb.KnowledgeParts.folder_path(path)
+
+  defp artifact_text("published", %{"title" => title}),
+    do: gettext("Published the artifact %{title}", title: title)
+
+  defp artifact_text("edited", body) do
+    gettext("Changed the artifact %{title}, now version %{version}",
+      title: body["title"],
+      version: body["version"]
+    )
+  end
+
+  defp artifact_text("went_back", body) do
+    gettext("Went back to version %{version} of the artifact %{title}",
+      title: body["title"],
+      version: body["to"]
+    )
+  end
+
+  defp artifact_text("removed", %{"title" => title}),
+    do: gettext("Removed the artifact %{title}", title: title)
+
+  defp artifact_text(_, %{"title" => title}),
+    do: gettext("Brought back the artifact %{title}", title: title)
 
   defp given_text(ref, %{"waited" => true, "member" => name}),
     do: gettext("%{ref} doesn't wait any more, and %{name} has it now", ref: ref, name: name)
@@ -637,6 +722,11 @@ defmodule AgentboardWeb.Happened do
     do: gettext("Agents can change files here, in a copy of the project")
 
   defp change_text(%{"field" => "files"}), do: gettext("Agents can't change files here now")
+
+  defp change_text(%{"field" => "scripts", "new" => "true"}),
+    do: gettext("Artifacts can run scripts here")
+
+  defp change_text(%{"field" => "scripts"}), do: gettext("Artifacts can't run scripts here now")
 
   defp change_text(%{"field" => "commands", "new" => new}) do
     case new do
