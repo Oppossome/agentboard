@@ -11,7 +11,7 @@ defmodule AgentboardWeb.Markdown do
   A line break in the text is kept as one, because the message box needs Shift
   for it.
 
-  This is a parser of our own, with nothing but the standard library. The set is
+  This is a parser of our own, without a markdown library. The set is
   small, and a library would mostly be switched off. MDEx needs a compiled binary,
   and Earmark takes HTML through unless it's told not to. Both would be a
   dependency to keep up with for a few rules that fit in one module.
@@ -790,9 +790,9 @@ defmodule AgentboardWeb.Markdown do
     end)
   end
 
-  @escapes [{"&", "&amp;"}, {"<", "&lt;"}, {">", "&gt;"}, {"\"", "&quot;"}, {"'", "&#39;"}]
-
+  # The escapes come from Phoenix.HTML, which returns `{:safe, binary}`. The
+  # parser puts this inside iodata, so it has to be the binary itself.
   defp escape(text) do
-    Enum.reduce(@escapes, text, fn {from, to}, text -> String.replace(text, from, to) end)
+    text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
   end
 end
