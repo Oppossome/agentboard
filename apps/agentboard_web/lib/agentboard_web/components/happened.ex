@@ -496,7 +496,7 @@ defmodule AgentboardWeb.Happened do
   defp handed_in_text(ref, commit) do
     gettext("Handed in %{ref}, as commit %{commit}",
       ref: ref,
-      commit: String.slice(commit, 0, 10)
+      commit: RunParts.short_commit(commit)
     )
   end
 
@@ -516,7 +516,7 @@ defmodule AgentboardWeb.Happened do
   defp merged_text(ref, commit) do
     gettext("Brought %{ref} into the project, as commit %{commit}",
       ref: ref,
-      commit: String.slice(commit, 0, 10)
+      commit: RunParts.short_commit(commit)
     )
   end
 

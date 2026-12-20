@@ -10,6 +10,9 @@ defmodule AgentboardWeb.RunParts do
     end
   end
 
+  @doc "The first ten characters of a commit hash, to show it short."
+  def short_commit(commit), do: String.slice(commit, 0, 10)
+
   @doc "Millionths of a dollar, as dollars. Small amounts keep the digits that matter."
   def dollars(millionths) do
     digits = if millionths > 0 and millionths < 100_000, do: 4, else: 2

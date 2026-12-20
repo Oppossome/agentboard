@@ -2,6 +2,7 @@ defmodule AgentboardWeb.IssueParts do
   @moduledoc "How an issue looks: its card on the board, and what its panel and its page show."
   use AgentboardWeb, :html
   alias Agentboard.Workflow
+  alias AgentboardWeb.RunParts
 
   attr :issue, :map, required: true
   attr :type, :atom, required: true, doc: "the type of the stage it's in"
@@ -157,7 +158,7 @@ defmodule AgentboardWeb.IssueParts do
           <span class="d">
             {gettext("%{stage}, version %{n}", stage: r.stage_name, n: r.version)},
             <.time id={"result-#{r.id}-at"} at={r.inserted_at} />
-            <code :if={r.commit} title={r.commit}>{String.slice(r.commit, 0, 10)}</code>
+            <code :if={r.commit} title={r.commit}>{RunParts.short_commit(r.commit)}</code>
           </span>
         </div>
         <.problems list={r.problems} />
