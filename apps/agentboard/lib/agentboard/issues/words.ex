@@ -11,7 +11,8 @@ defmodule Agentboard.Issues.Words do
     end)
   end
 
-  defp storable?(text), do: String.valid?(text) and not String.contains?(text, <<0>>)
+  @doc "Whether the database can store the text: valid UTF-8, without a zero byte."
+  def storable?(text), do: String.valid?(text) and not String.contains?(text, <<0>>)
 
   @doc "A text with something in it, without the spaces around it."
   def tidy(text, longest) when is_binary(text) do

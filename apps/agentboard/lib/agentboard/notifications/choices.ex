@@ -14,6 +14,7 @@ defmodule Agentboard.Notifications.Choices do
   use Ecto.Schema
   import Ecto.Changeset
   alias Agentboard.Repo
+  alias Agentboard.Issues.Words
 
   @type t :: %__MODULE__{}
   @on_off [:hold, :meet, :mention, :rest, :through, :show]
@@ -52,7 +53,7 @@ defmodule Agentboard.Notifications.Choices do
 
   # Postgres knows all time zones, and when their clocks change. So we don't have to.
   defp zone?(zone) do
-    String.valid?(zone) and not String.contains?(zone, <<0>>) and
+    Words.storable?(zone) and
       Repo.query!("SELECT 1 FROM pg_timezone_names WHERE name = $1", [zone]).num_rows == 1
   end
 

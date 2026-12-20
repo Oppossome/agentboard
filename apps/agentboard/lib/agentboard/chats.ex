@@ -19,6 +19,7 @@ defmodule Agentboard.Chats do
   alias Agentboard.{Policy, Repo}
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
+  alias Agentboard.Issues.Words
   alias Agentboard.Members.Member
 
   @page 50
@@ -520,14 +521,13 @@ defmodule Agentboard.Chats do
     with :error <- Ecto.UUID.cast(id), do: {:error, :invalid}
   end
 
-  # The database can't store a zero byte in a text.
+  # The database can't store a zero byte in a text, and only text it can store is trimmed.
   defp valid_text(text) when is_binary(text) do
-    text = if String.valid?(text), do: String.trim(text), else: ""
+    text = if Words.storable?(text), do: String.trim(text), else: ""
 
-    if text != "" and not String.contains?(text, <<0>>) and
-         length(String.codepoints(text)) <= @longest,
-       do: {:ok, text},
-       else: {:error, :invalid}
+    if text != "" and length(String.codepoints(text)) <= @longest,
+      do: {:ok, text},
+      else: {:error, :invalid}
   end
 
   defp valid_text(_), do: {:error, :invalid}
