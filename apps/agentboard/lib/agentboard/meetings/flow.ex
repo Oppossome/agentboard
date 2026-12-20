@@ -299,23 +299,29 @@ defmodule Agentboard.Meetings.Flow do
     chat = chat(meeting)
 
     if chat != nil and (meeting.chat_id != nil or not Meeting.between_agents?(meeting)) do
-      results =
-        for i <- meeting.items, do: "- #{i["text"]} **#{i["result"] || "Not settled"}**"
-
-      body = %{
-        "chat" => chat.id,
-        "id" => meeting.id,
-        "text" => Enum.join(["Minutes of “#{meeting.title}”", "" | results], "\n"),
-        "mentions" => []
-      }
-
-      body =
-        if meeting.chat_id, do: Map.put(body, "reply_to", meeting.message_number), else: body
-
-      [{meeting.by_id, "message.posted", body}]
+      [posted(meeting, chat, meeting.by_id)]
     else
       []
     end
+  end
+
+  @doc "The minutes of a meeting that didn't post any, in General, by whoever needs them there."
+  def late_minutes(meeting, actor),
+    do: posted(%{meeting | chat_id: nil}, chat(%{meeting | chat_id: nil}), actor.id)
+
+  # Names in it are told nothing. They may come from an agent.
+  defp posted(meeting, chat, by_id) do
+    results = for i <- meeting.items, do: "- #{i["text"]} **#{i["result"] || "Not settled"}**"
+
+    body = %{
+      "chat" => chat.id,
+      "id" => Ecto.UUID.generate(),
+      "text" => Enum.join(["Minutes of “#{meeting.title}”", "" | results], "\n"),
+      "mentions" => []
+    }
+
+    body = if meeting.chat_id, do: Map.put(body, "reply_to", meeting.message_number), else: body
+    {by_id, "message.posted", body, [meeting.id]}
   end
 
   defp chat(%{chat_id: nil} = meeting) do

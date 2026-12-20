@@ -318,6 +318,13 @@ defmodule Agentboard.Chats do
     do: post(scope, chat_id, id, text, reply_to, %{})
 
   @doc """
+  Says something the same way, that is also found from a record of the space, such as the
+  meeting it's about.
+  """
+  def post_about(scope, chat_id, id, text, reply_to, record_id),
+    do: post(scope, chat_id, id, text, reply_to, %{}, [record_id])
+
+  @doc """
   Says something that nobody asked for, the same way. Only for an agent, in a chat that
   allows it. `Agentboard.Desk` decides whether it's time for that.
   """
@@ -329,7 +336,7 @@ defmodule Agentboard.Chats do
     end
   end
 
-  defp post(scope, chat_id, id, text, reply_to, more) do
+  defp post(scope, chat_id, id, text, reply_to, more, about \\ []) do
     with {:ok, _, space, _} <- ask(scope, :post, chat_id),
          {:ok, id} <- valid_id(id),
          {:ok, text} <- valid_text(text) do
@@ -344,7 +351,9 @@ defmodule Agentboard.Chats do
 
             true ->
               with {:ok, top} <- replied_to(chat, reply_to) do
-                say(space, chat, actor, id, text, top, more)
+                {told, absent, body} = say(space, chat, actor, id, text, top)
+                event = {actor.id, "message.posted", Map.merge(body, more), about}
+                {:ok, %{told: told, absent: Enum.map(absent, & &1.name)}, event}
               end
           end
         end
@@ -357,7 +366,7 @@ defmodule Agentboard.Chats do
 
   defp replied_to(chat, number), do: top_message(chat, number)
 
-  defp say(space, chat, actor, id, text, top, more) do
+  defp say(space, chat, actor, id, text, top) do
     {told, absent} = mentioned(space, actor, text)
     number = Log.last_number(space.id) + 1
 
@@ -383,9 +392,7 @@ defmodule Agentboard.Chats do
     # Only a reply says which top message it answers. A top message has nothing
     # there, like the messages from before threads.
     body = if top, do: Map.put(body, "reply_to", top.number), else: body
-    body = Map.merge(body, more)
-
-    {:ok, %{told: told, absent: Enum.map(absent, & &1.name)}, {actor.id, "message.posted", body}}
+    {told, absent, body}
   end
 
   # Not in the middle of a word, so an email address mentions nobody.

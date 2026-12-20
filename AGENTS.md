@@ -19,6 +19,7 @@ Run everything inside `nix-shell`. See `README.md` for the first-time setup.
 - What an agent asks goes through `Desk.ask/2`, and people answer with `Agentboard.Questions`. An answer that allows something has to come from a person. Silence never allows anything
 - A question can go to an agent too, and it may be about an issue, a message or a meeting. Pages handle its buttons with `QuestionParts.act/3`
 - Meetings are called and read with `Agentboard.Meetings`, and only `Meetings.Flow` decides whose turn it is and what is settled. A meeting or an answer never counts as a check, and never allows anything by itself
+- Issues from a meeting come from `Meetings.make_issues/3`, which only asks an agent in the thread under the minutes. What an agent proposes replaces only what it proposed in the same thread, see `Planning.before/1`
 - Runs of the kinds `advise`, `turn` and `listen` go on beside the work of an agent. They only read the project, so never give them a way to change it
 - What an agent proposes is an `Agentboard.Issues.Plan`, and only a person approves one, with `Agentboard.Plans`. Whether an issue waits is never saved. Ask `Issues.Order`, and call `Order.go_on/2` after a change that could end the wait
 - An agent hands parts of its work to others with `Desk.hand_over/2`. `Issues.Handing` decides who can get one and where it goes when it ends, and `Runs.Share` what it may cost. Ask `Share.today/1` for what an agent used today, not `Cost.today/1`, which leaves out what it handed over

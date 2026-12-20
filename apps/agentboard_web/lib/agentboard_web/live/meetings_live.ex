@@ -5,10 +5,11 @@ defmodule AgentboardWeb.MeetingsLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.{MeetingParts, SpaceParts}
+  import AgentboardWeb.PlanParts, only: [plan: 1]
   import AgentboardWeb.QuestionParts, only: [question: 1]
   alias Agentboard.{Chats, Events, Issues, Meetings, Spaces}
   alias Agentboard.Meetings.Meeting
-  alias AgentboardWeb.QuestionParts
+  alias AgentboardWeb.{PlanParts, QuestionParts}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -95,6 +96,7 @@ defmodule AgentboardWeb.MeetingsLive do
         |> assign(
           asking: QuestionParts.with_able(assigns.current_scope, List.wrap(open.question))
         )
+        |> load_writers()
         |> seen()
 
       _ ->
@@ -102,6 +104,23 @@ defmodule AgentboardWeb.MeetingsLive do
         |> put_flash(:error, gettext("That meeting doesn't exist."))
         |> push_navigate(to: ~p"/spaces/#{assigns.id}/meetings")
     end
+  end
+
+  # Who can turn the results into issues, and who can do those.
+  defp load_writers(%{assigns: %{open: %{meeting: meeting}} = assigns} = socket) do
+    {writers, workers} =
+      if meeting.state == :ended do
+        {:ok, writers} = Meetings.writers(assigns.current_scope, assigns.id)
+        {:ok, workers} = Issues.workers(assigns.current_scope, assigns.id)
+        {writers, workers}
+      else
+        {[], []}
+      end
+
+    assign(socket,
+      writers: for(a <- writers, do: {gettext("Ask %{name}", name: a.name), a.id}),
+      workers: for(w <- workers, do: {w.name, w.id})
+    )
   end
 
   defp title(:between, space), do: "#{gettext("Between agents")} · #{space.name}"
@@ -237,6 +256,39 @@ defmodule AgentboardWeb.MeetingsLive do
   def handle_event(event, params, socket) when event in ~w(answer pass-question),
     do: {:noreply, socket |> QuestionParts.answered(event, params, &problem/1) |> load()}
 
+  def handle_event("make-issues", %{"member" => ""}, socket), do: {:noreply, socket}
+
+  def handle_event("make-issues", %{"member" => member_id}, %{assigns: assigns} = socket) do
+    socket =
+      case Meetings.make_issues(assigns.current_scope, assigns.open.meeting.id, member_id) do
+        {:ok, agent} ->
+          put_flash(
+            socket,
+            :info,
+            gettext(
+              "%{name} proposes issues. Nothing is on the board before someone approves it.",
+              name: agent.name
+            )
+          )
+
+        {:error, reason} ->
+          refused(socket, problem(reason))
+      end
+
+    {:noreply, load(socket)}
+  end
+
+  def handle_event(event, params, %{assigns: assigns} = socket)
+      when event in ~w(plan plan-member) do
+    socket =
+      case PlanParts.decide(assigns.current_scope, params, assigns.names) do
+        {:ok, text} -> put_flash(socket, :info, text)
+        {:error, reason} -> refused(socket, problem(reason))
+      end
+
+    {:noreply, load(socket)}
+  end
+
   defp act(%{assigns: assigns} = socket, change, message) do
     socket =
       case change.(assigns.current_scope, assigns.open.meeting.id) do
@@ -254,6 +306,11 @@ defmodule AgentboardWeb.MeetingsLive do
   defp problem(:there_already), do: gettext("There is a meeting about this issue already.")
   defp problem(:finished), do: gettext("The meeting is over.")
   defp problem(:moved), do: gettext("It changed in the meantime, so have another look.")
+
+  defp problem(:asked_already), do: gettext("Someone asked for that already.")
+
+  defp problem(:archived),
+    do: gettext("The chat with the minutes is archived. Bring it back first.")
 
   defp problem(:invalid),
     do: gettext("It needs a few words, and 1 to 10 points on the agenda.")
@@ -367,6 +424,9 @@ defmodule AgentboardWeb.MeetingsLive do
         <.room
           meeting={@open.meeting}
           messages={@open.messages}
+          asked={@open.asked}
+          writers={@writers}
+          workers={@workers}
           asking={@asking}
           answer={@answer}
           seat={seat(@open.meeting, @current_scope)}
@@ -423,6 +483,9 @@ defmodule AgentboardWeb.MeetingsLive do
 
   attr :meeting, :map, required: true
   attr :messages, :list, required: true
+  attr :asked, :any, required: true, doc: "who writes the results down as issues, or `nil`"
+  attr :writers, :list, required: true, doc: "who can do that, as options"
+  attr :workers, :list, required: true
   attr :asking, :list, required: true
   attr :answer, :map, required: true
   attr :seat, :any, required: true, doc: "of whoever looks at it, or `nil`"
@@ -441,10 +504,15 @@ defmodule AgentboardWeb.MeetingsLive do
     at = Enum.find_index(meeting.items, &(&1["result"] == nil))
     agreed = for s <- meeting.seats, s.member_id in meeting.agreed, do: s.member.name
 
+    settled? = Enum.any?(meeting.items, & &1["result"])
+    write? = not on? and settled? and [:work, :post] -- space.may == []
+
     assigns =
       assign(assigns,
         on?: on?,
         at: on? && at,
+        settled?: settled?,
+        write?: write? and not under_way?(assigns.asked),
         agreed: agreed,
         settle?: on? and not assigns.between? and :work in space.may,
         finish?: on? and (meeting.by_id == assigns.me or :take_back in space.may),
@@ -460,13 +528,46 @@ defmodule AgentboardWeb.MeetingsLive do
           <div :if={!@on?} id="minutes" class="box">
             <b>{gettext("Minutes")}</b>
             <.results meeting={@meeting} />
-            <div :if={:post in @space.may && Enum.any?(@meeting.items, & &1["result"])} class="acts">
+            <p :if={@asked && !@asked.plan} id="asked-for-issues" class="m">
+              {if @asked.waiting?,
+                do: gettext("%{name} was asked to propose issues.", name: @asked.agent.name),
+                else:
+                  gettext("%{name} was asked to propose issues, but none came of it yet.",
+                    name: @asked.agent.name
+                  )}
+              <.link class="link" navigate={asked_path(@asked, @space)}>{gettext("Read the thread")}</.link>
+            </p>
+            <div :if={@settled? && (:post in @space.may || @write?)} class="acts">
+              <.pick
+                :if={@write? && @writers != []}
+                id="make-issues"
+                event="make-issues"
+                name="member"
+                saved=""
+                options={[{gettext("Turn into issues…"), ""} | @writers]}
+                label={gettext("Ask an agent to turn the results into issues")}
+              />
               <.button
+                :if={:post in @space.may}
                 id="learned"
                 class="btn small"
                 navigate={~p"/spaces/#{@space.id}/knowledge/new?meeting=#{@meeting.id}"}
               >{gettext("Keep the result as knowledge")}</.button>
             </div>
+            <p :if={@write? && @writers == []} id="no-writers" class="m">
+              {gettext(
+                "An agent with a model could turn the results into issues. None is in this space."
+              )}
+            </p>
+          </div>
+          <div :if={@asked && @asked.plan} id="issues-from-it">
+            <.plan
+              plan={@asked.plan}
+              me={@me}
+              may?={:work in @space.may}
+              workers={@workers}
+            />
+            <.link class="link" navigate={asked_path(@asked, @space)}>{gettext("Read the thread")}</.link>
           </div>
           <div :if={@on? && match?(%{answer: :invited}, @seat)} id="invitation" class="box">
             <b>{gettext("You're invited.")}</b>
@@ -630,6 +731,15 @@ defmodule AgentboardWeb.MeetingsLive do
     </script>
     """
   end
+
+  # Nobody has to ask for issues now. A proposal that nobody wanted can be followed by another.
+  defp under_way?(nil), do: false
+  defp under_way?(%{waiting?: true}), do: true
+  defp under_way?(%{plan: nil}), do: false
+  defp under_way?(%{plan: plan}), do: plan.state in [:open, :approved]
+
+  defp asked_path(asked, space),
+    do: ~p"/spaces/#{space.id}/chats/#{asked.chat_id}?at=#{asked.number}"
 
   attr :message, :map, required: true
 

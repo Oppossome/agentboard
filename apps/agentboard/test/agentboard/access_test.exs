@@ -288,6 +288,8 @@ defmodule Agentboard.AccessTest do
       {Chats, :replies_since, 3} => &Chats.replies_since(&1, chat(&2), 0),
       {Chats, :post, 4} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello"),
       {Chats, :post, 5} => &Chats.post(&1, chat(&2), Ecto.UUID.generate(), "Hello", 1),
+      {Chats, :post_about, 6} =>
+        &Chats.post_about(&1, chat(&2), Ecto.UUID.generate(), "Hello", 1, meeting(&2)),
       {Chats, :speak_up, 5} => &Chats.speak_up(&1, chat(&2), Ecto.UUID.generate(), "Hello", nil),
       {Chats, :thread, 3} => &Chats.thread(&1, chat(&2), 1),
       {Chats, :threads, 3} => &Chats.threads(&1, chat(&2), [1]),
@@ -347,6 +349,8 @@ defmodule Agentboard.AccessTest do
       {Meetings, :settle, 4} => &Meetings.settle(&1, meeting(&2), 1, "Blue"),
       {Meetings, :finish, 2} => &Meetings.finish(&1, meeting(&2)),
       {Meetings, :close, 2} => &Meetings.close(&1, meeting(&2)),
+      {Meetings, :writers, 2} => &Meetings.writers(&1, &2.id),
+      {Meetings, :make_issues, 3} => &Meetings.make_issues(&1, meeting(&2), &2.lead_id),
       {Questions, :able, 2} => &Questions.able(&1, &2.id),
       {Questions, :agents, 2} => &Questions.agents(&1, question(&2)),
       {Questions, :ask, 4} => &Questions.ask(&1, {:issue, issue(&2)}, &2.lead_id, "Why?"),
@@ -701,9 +705,9 @@ defmodule Agentboard.AccessTest do
   @needs %{
     work: ~w(create_issue create_from_message claim give renew change_kind write answer
              edit tick wait_for drop finish reopen change_plan ask approve decline again
-             able meeting_settle)a,
+             able meeting_settle meeting_make_issues)a,
     take_back: ~w(stop)a,
-    post: ~w(post meeting_say similar knowledge_create knowledge_edit move add_folder
+    post: ~w(post post_about meeting_say similar knowledge_create knowledge_edit move add_folder
              rename_folder delete_folder close_gap)a,
     call_meetings: ~w(meeting_call meeting_able)a,
     review: ~w(decide ask_someone)a,
@@ -785,7 +789,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_say meeting_settle meeting_finish meeting_answer meeting_make_issues change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->

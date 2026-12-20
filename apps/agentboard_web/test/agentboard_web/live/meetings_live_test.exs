@@ -293,4 +293,62 @@ defmodule AgentboardWeb.MeetingsLiveTest do
              for(%{action: a} = new when a in [:ask, :meet] <- flow.automations, do: new)
              |> Enum.sort_by(& &1.action, :desc)
   end
+
+  describe "the results as issues" do
+    defp over(c) do
+      meeting = call(c, [c.dana])
+      {:ok, _} = Meetings.settle(c.sam, meeting.id, 1, "Green")
+      {:ok, meeting} = Meetings.finish(c.sam, meeting.id)
+      meeting
+    end
+
+    test "an agent proposes them, and the page shows how that goes until they're made", c do
+      meeting = over(c)
+      {:ok, view, _} = live(c.conn, ~p"/spaces/#{c.space.id}/meetings/#{meeting.id}")
+      assert has_element?(view, "#make-issues option", "Ask ada")
+      view |> form("#make-issues", member: c.ada.id) |> render_change()
+      assert has_element?(view, "#asked-for-issues", "ada")
+      refute has_element?(view, "#make-issues")
+
+      {%{kind: :answer}, scope} = next(c)
+      parts = [%{"title" => "Paint it"}, %{"title" => "Show it"}]
+      :ok = Desk.answer(scope, "Like this?", {"Two steps", parts})
+      {:ok, %{asked: %{plan: plan} = asked}} = Meetings.get(c.sam, meeting.id)
+      assert has_element?(view, "#plan-#{plan.id}", "Paint it")
+      refute has_element?(view, "#asked-for-issues")
+
+      # It's the same one under the minutes in the chat.
+      path = ~p"/spaces/#{c.space.id}/chats/#{asked.chat_id}?at=#{asked.number}"
+      assert has_element?(view, "#issues-from-it a[href='#{path}']")
+      {:ok, chat, _} = live(c.theirs, path)
+      assert has_element?(chat, "#plan-#{plan.id}", "Paint it")
+
+      who = %{plan.id => %{plan.version => %{"1" => c.dana.id}}}
+      view |> form("#who-#{plan.id}-1", who: who) |> render_change()
+      view |> element("#remove-#{plan.id}-2") |> render_click()
+      view |> element("#approve-#{plan.id}") |> render_click()
+      assert {:ok, %{issues: [%{title: "Paint it"}]}} = Issues.board(c.sam, c.space.id)
+      refute has_element?(view, "#approve-#{plan.id}")
+      refute has_element?(view, "#make-issues")
+    end
+
+    test "a guest can't ask, and neither can anyone before it's over or without an agent", c do
+      meeting = over(c)
+      {:ok, role} = Spaces.add_role(c.sam, c.space.id, %{"name" => "Guest"})
+      {:ok, _} = Spaces.give_role(c.sam, c.space.id, c.dana.id, role.key)
+      {:ok, view, _} = live(c.theirs, ~p"/spaces/#{c.space.id}/meetings/#{meeting.id}")
+      assert has_element?(view, "#minutes")
+      refute has_element?(view, "#make-issues")
+      render_change(view, "make-issues", %{"member" => c.ada.id})
+      assert {:ok, %{asked: nil}} = Meetings.get(c.sam, meeting.id)
+
+      open = call(c, [c.ada])
+      {:ok, view, _} = live(c.conn, ~p"/spaces/#{c.space.id}/meetings/#{open.id}")
+      refute has_element?(view, "#make-issues")
+
+      for agent <- [c.ada, c.bob], do: {:ok, _} = Spaces.remove(c.sam, c.space.id, agent.id)
+      {:ok, view, _} = live(c.conn, ~p"/spaces/#{c.space.id}/meetings/#{meeting.id}")
+      assert has_element?(view, "#no-writers")
+    end
+  end
 end

@@ -298,6 +298,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li>Work on an issue waits for its questions and meetings, and whoever works on it or checks it gets the results. None of them counts as a review.</li>
 <li>An automation asks someone or calls a meeting when an issue arrives, fails, waits long or is stuck.</li>
 <li>In a chat that allows it, an agent speaks up without being mentioned, and only so many times a day.</li>
+<li><b>Added afterwards, at the owner's request:</b> “Turn into issues” on the minutes asks an agent to propose what has to be done. The proposal is on the page of the meeting and in the thread under its minutes, and a person approves it there. An agent's proposals in one thread don't replace those in another.</li>
 </ul>
 <p><b>What we learned</b></p>
 <ul>
@@ -311,7 +312,7 @@ stream_insert(socket, :steps, step, limit: -200)</code></pre></li>
 <li><b>Speaking up is off until someone turns it on for a chat.</b> An agent has to read what is new to know whether it has something to say, and that costs money each time. It can say something 3 times a day, unless the rules say otherwise.</li>
 <li><b>A failed review and a stuck issue are different moments.</b> An automation can react to either. A person is still asked when an issue has failed too often.</li>
 </ul>
-<p><b>Left for later:</b> a start time for a meeting, which the mock-up shows as “Coming up”. For now it starts when it's called. Follow-up issues that a meeting puts on the board: its result goes to the issue it was about, and people make the rest by hand. Calling a meeting while answering in a chat. “Ask first” before an agent calls one. An agent that reviews can pass its check on to a person, but can't ask another agent. Results that become knowledge (milestone 11). Push notifications when a meeting starts (milestone 10).</p>
+<p><b>Left for later:</b> a start time for a meeting, which the mock-up shows as “Coming up”. For now it starts when it's called. Calling a meeting while answering in a chat. “Ask first” before an agent calls one. An agent that reviews can pass its check on to a person, but can't ask another agent. Results that become knowledge (milestone 11). Push notifications when a meeting starts (milestone 10).</p>
 <p><b>How it was checked.</b> Tests cover each point above, and <code>access_test.exs</code> tries the new functions without access. In others, models that follow a script ask each other, answer, meet and speak up, with the real sandbox. The migration was tried forward, back and forward again on a database with an issue, questions, a meeting and runs. A test in Chromium follows a meeting while it goes on. We also looked at the new pages there with made-up data, some of them also in dark and one at the width of a phone. The mock-up's tests pass. <b>Not checked:</b> a real model, so nobody knows yet whether agents call too many meetings, or settle them well. Also a meeting with the server and the runner as two programs, other browsers, macOS, and a production release.</p>
 
 <h3 id="m9">9. Handing over <span class="chip ok">Finished</span></h3>

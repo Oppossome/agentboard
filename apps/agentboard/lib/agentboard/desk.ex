@@ -1247,9 +1247,9 @@ defmodule Agentboard.Desk do
 
         before =
           Repo.one(
-            from p in Plan,
-              where: p.chat_id == ^run.chat_id and p.member_id == ^run.member_id,
+            from p in Planning.before(run),
               where: p.state == :open,
+              order_by: [desc: p.inserted_at],
               limit: 1
           )
 

@@ -8,6 +8,7 @@ defmodule Agentboard.Issues.Planning do
   """
   import Ecto.Changeset
   import Ecto.Query
+  alias Agentboard.Events.Event
   alias Agentboard.Issues.{Asking, Claim, Issue, Making, Moves, Plan}
   alias Agentboard.{Policy, Repo}
   alias Agentboard.Runs.Run
@@ -76,13 +77,11 @@ defmodule Agentboard.Issues.Planning do
 
   @doc """
   An agent proposes issues in a chat, in the answer that `run` is. They take the place of
-  those it proposed there before, if nobody has decided about them.
+  those in `before/1`.
   """
   def draft(c, run, to_id, why, parts) do
-    old =
-      from p in Plan.pending(), where: p.chat_id == ^run.chat_id and p.member_id == ^c.actor.id
-
-    Repo.update_all(old, set: [state: :withdrawn])
+    old = from p in before(run), select: p.id
+    Repo.update_all(from(p in Plan, where: p.id in subquery(old)), set: [state: :withdrawn])
 
     plan =
       Repo.insert!(%Plan{
@@ -97,6 +96,38 @@ defmodule Agentboard.Issues.Planning do
       })
 
     {plan, proposed(c, plan)}
+  end
+
+  @doc """
+  What the agent of this run proposed in the same conversation before, and nobody has decided
+  about. A thread is a conversation of its own, and so is the chat outside of threads. So what
+  comes of one meeting doesn't replace what came of another.
+  """
+  def before(run) do
+    top =
+      Repo.one(
+        from e in Event,
+          where: e.space_id == ^run.space_id and e.number == ^run.message_number,
+          select: fragment("(?->>'reply_to')::bigint", e.body)
+      )
+
+    query =
+      from p in Plan.pending(),
+        join: r in assoc(p, :run),
+        join: e in Event,
+        on: e.space_id == p.space_id and e.number == r.message_number,
+        as: :asked,
+        where: p.chat_id == ^run.chat_id and p.member_id == ^run.member_id
+
+    if top,
+      do: in_thread(query, top),
+      else: from([asked: e] in query, where: is_nil(fragment("?->>'reply_to'", e.body)))
+  end
+
+  @doc "Those plans that someone asked for in a thread, by the number of its top message."
+  def in_thread(query, top) do
+    from [asked: e] in query,
+      where: e.number == ^top or fragment("(?->>'reply_to')::bigint", e.body) == ^top
   end
 
   defp proposed(c, plan) do

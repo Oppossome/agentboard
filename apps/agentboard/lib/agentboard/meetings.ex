@@ -12,9 +12,11 @@ defmodule Agentboard.Meetings do
   import Ecto.Query
   alias Agentboard.Chats
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Moves, Question, Words}
+  alias Agentboard.Issues.{Moves, Plan, Planning, Question, Words}
   alias Agentboard.Meetings.{Flow, Meeting, Seat}
-  alias Agentboard.{Policy, Repo}
+  alias Agentboard.Members.Member
+  alias Agentboard.{Plans, Policy, Repo}
+  alias Agentboard.Runs.Run
 
   @ended 50
   @longest 10_000
@@ -69,6 +71,7 @@ defmodule Agentboard.Meetings do
     * `meeting` - with its seats, issue and who called it
     * `messages` - what was said and what was settled, as events, the oldest first
     * `question` - what a person has to decide before it goes on, or `nil`
+    * `asked` - who writes its results down as issues, see `make_issues/3`, or `nil`
   """
   def get(scope, id) do
     with {:ok, meeting} <- find(scope, id) do
@@ -80,7 +83,14 @@ defmodule Agentboard.Meetings do
         )
 
       [meeting] = with_about([meeting])
-      {:ok, %{meeting: meeting, messages: messages(meeting), question: question}}
+
+      {:ok,
+       %{
+         meeting: meeting,
+         messages: messages(meeting),
+         question: question,
+         asked: asked(scope, meeting)
+       }}
     end
   end
 
@@ -104,7 +114,7 @@ defmodule Agentboard.Meetings do
     from e in Event,
       join: l in "event_links",
       on: l.log_id == e.log_id and l.number == e.number,
-      where: l.record_id == type(^meeting.id, :binary_id)
+      where: l.record_id == type(^meeting.id, :binary_id) and e.space_id == ^meeting.space_id
   end
 
   @doc "Those that someone can call to a meeting, people first."
@@ -298,6 +308,147 @@ defmodule Agentboard.Meetings do
       Log.announce_unread([actor.id])
       if count == 1, do: :ok, else: {:error, :forbidden}
     end
+  end
+
+  ## What comes of it
+
+  @doc "The agents that can write down the results of a meeting as issues, the planners first."
+  def writers(scope, space_id) do
+    with {:ok, _, space} <- Policy.space(scope, :read, space_id) do
+      # They answer in a chat.
+      speakers = MapSet.new(Repo.all(Policy.agents_who(space, :post)), & &1.id)
+      {:ok, Enum.filter(Planning.agents(space), &(&1.id in speakers))}
+    end
+  end
+
+  @doc """
+  A person asks an agent to write down the results of a meeting as issues. That's a message
+  under its minutes, and the agent answers it with a `Agentboard.Issues.Plan`. So nothing is on
+  the board before a person approves it. Someone who asks again before that gets
+  `{:error, :asked_already}`.
+  """
+  def make_issues(scope, id, agent_id) do
+    with {:ok, actor, space, meeting} <- Policy.record(scope, :work, Meeting, id),
+         true <- actor.kind == :person || {:error, :forbidden},
+         {:ok, _, _} <- Policy.space(scope, :post, space.id),
+         true <- meeting.state == :ended || {:error, :not_over},
+         true <- Enum.any?(meeting.items, & &1["result"]) || {:error, :nothing_settled},
+         {:ok, writers} <- writers(scope, space.id),
+         %Member{} = agent <- Enum.find(writers, &(&1.id == agent_id)) || {:error, :not_found},
+         :ok <- may_ask(asked(scope, meeting)),
+         {:ok, minutes} <- minutes(space, meeting, actor) do
+      [meeting] = with_about([meeting])
+
+      posted =
+        Chats.post_about(
+          scope,
+          minutes.body["chat"],
+          Ecto.UUID.generate(),
+          wish(agent, meeting),
+          minutes.number,
+          meeting.id
+        )
+
+      with {:ok, _} <- posted, do: {:ok, agent}
+    end
+  end
+
+  defp may_ask(%{waiting?: true}), do: {:error, :asked_already}
+
+  defp may_ask(%{plan: %{state: state}}) when state in [:open, :approved],
+    do: {:error, :asked_already}
+
+  defp may_ask(_), do: :ok
+
+  # Without the title or the results, because a name in those would be told too.
+  defp wish(agent, meeting) do
+    about = if meeting.issue, do: " It was about #{meeting.issue.ref}.", else: ""
+
+    "@#{agent.name} please propose issues for what has to be done after this meeting, each " <>
+      "with a checklist, and say which come first. Leave out what wasn't settled and what is " <>
+      "on the board already.#{about}"
+  end
+
+  # The message with its minutes. Some meetings end without one.
+  defp minutes(space, meeting, actor) do
+    Log.write(space.id, fn ->
+      case posted(meeting) do
+        nil -> {:ok, :posted, Flow.late_minutes(Repo.preload(meeting, :space), actor)}
+        _ -> {:unchanged, :posted}
+      end
+    end)
+
+    {:ok, posted(meeting)}
+  end
+
+  defp posted(meeting) do
+    Repo.one(
+      from e in events(meeting),
+        where: e.kind == "message.posted",
+        order_by: e.number,
+        limit: 1
+    )
+  end
+
+  # The newest wish for issues, as a map with the `agent`, the `chat_id` and the `number` of
+  # the message, whether the agent is still `waiting?` to answer, and the `plan` that came of
+  # it. People can go on talking about that in the thread.
+  defp asked(_scope, %{state: :open}), do: nil
+
+  defp asked(scope, meeting) do
+    found =
+      Repo.one(
+        from e in events(meeting),
+          join: n in "mentions",
+          on: n.space_id == type(e.space_id, :binary_id) and n.number == e.number,
+          join: m in Member,
+          on: m.id == n.member_id and m.kind == :agent,
+          where: e.kind == "message.posted",
+          order_by: [desc: e.number],
+          limit: 1,
+          select: {e, m, n.seen_at}
+      )
+
+    with {event, agent, seen_at} <- found do
+      chat_id = event.body["chat"]
+
+      %{
+        agent: agent,
+        chat_id: chat_id,
+        number: event.number,
+        waiting?: waiting?(event, agent, seen_at),
+        plan: plan(scope, chat_id, event)
+      }
+    end
+  end
+
+  # An agent doesn't answer what is older than that, see `Agentboard.Desk`.
+  defp waiting?(event, _agent, nil),
+    do: DateTime.diff(DateTime.utc_now(), event.at, :minute) < 60
+
+  defp waiting?(event, agent, _seen_at) do
+    Repo.exists?(
+      from r in Run,
+        where: r.member_id == ^agent.id and r.space_id == ^event.space_id,
+        where: r.message_number == ^event.number and r.state == :running
+    )
+  end
+
+  defp plan(scope, chat_id, event) do
+    plans =
+      from p in Plan,
+        join: r in assoc(p, :run),
+        join: e in Event,
+        on: e.space_id == p.space_id and e.number == r.message_number,
+        as: :asked,
+        where: p.chat_id == ^chat_id and p.state != :withdrawn and e.number >= ^event.number,
+        order_by: [desc: p.inserted_at],
+        limit: 1,
+        select: p.id
+
+    with id when id != nil <- Repo.one(Planning.in_thread(plans, event.body["reply_to"])),
+         {:ok, plan} <- Plans.get(scope, id),
+         do: plan
   end
 
   defp change(scope, action, id, fun) do
