@@ -58,6 +58,7 @@ defmodule AgentboardWeb.ChatLiveTest do
 
     assert Jason.decode!(members) == [
              %{"name" => "dana", "kind" => "person", "initials" => "da"},
+             %{"name" => "engineer", "kind" => "agent", "initials" => "en", "any" => true},
              %{"name" => "coder-1", "kind" => "agent", "initials" => "c1"}
            ]
 
@@ -332,7 +333,7 @@ defmodule AgentboardWeb.ChatLiveTest do
     [awake, other, asleep] = [
       agent(name: "ada", model: "a/model"),
       agent(name: "cara", model: "a/model"),
-      agent(name: "bob")
+      agent(name: "bob", job: "Designer")
     ]
 
     space = space(lead, :open, [awake, other, asleep])

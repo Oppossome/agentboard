@@ -2,7 +2,7 @@ defmodule Agentboard.ReviewTest do
   @moduledoc "How agents check the work of others, and how it gets into the project."
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Desk, Events, Issues, Jobs, Members, Runs, Spaces, Workflow, Workflows}
+  alias Agentboard.{AgentRoles, Desk, Events, Issues, Runs, Spaces, Workflow, Workflows}
   alias Agentboard.Issues.Result
   alias Agentboard.Runs.Run
 
@@ -32,7 +32,7 @@ defmodule Agentboard.ReviewTest do
   # Someone else who builds, while the first one waits for what it handed in.
   defp another_builder(c) do
     bob = agent(name: "bob", model: "a/model")
-    {:ok, _} = Spaces.bring_in(c.sam, c.space.id, bob.id)
+    bring_in(c.space, bob)
     bob
   end
 
@@ -201,16 +201,13 @@ defmodule Agentboard.ReviewTest do
 
   describe "who checks" do
     test "is never the agent that built it, and a person if there's no other", c do
-      {:ok, _} = Members.change_agent(c.sam, c.ada.id, %{job: "Reviewer"})
-      {:ok, _} = Jobs.allow(c.sam, "Reviewer", "work", true)
-      {:ok, _} = Jobs.allow(c.sam, "Reviewer", "files", true)
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.rex.id)
+      let_go(c.space, c.rex)
       issue(c.space)
       build(c.space, "a")
       assert %{issue: %{reviewer: %{name: "sam"}}, agents: []} = now(c)
 
       # Once there is one, a person can give it to them.
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, c.rex.id)
+      bring_in(c.space, c.rex)
       assert %{issue: issue, agents: [%{name: "rex"}]} = now(c)
       assert issue.reviewer.name == "sam"
       assert {:error, :own_work} = Issues.ask_someone(c.sam, issue.id, c.ada.id)
@@ -218,14 +215,56 @@ defmodule Agentboard.ReviewTest do
       assert {%{kind: :review}, _} = next(c.space)
     end
 
+    test "is another one of the role, if that built it too", c do
+      role("Reviewer", allows: ["files"])
+      {:ok, _} = Issues.give(c.sam, issue(c.space).id, "role:Reviewer")
+      build(c.space, "a")
+      # Nobody is there yet who could, so one comes.
+      assert %{issue: %{claim: %{member: %{name: "rex"}}, reviewer: %{name: "reviewer-1"}}} =
+               now(c)
+
+      assert {%{kind: :review}, _} = next(c.space)
+    end
+
+    test "is whoever has time, if the one that was asked is busy", c do
+      role("Engineer", most: 2)
+      for _ <- 1..2, do: issue(c.space)
+      scopes = for _ <- 1..2, do: elem(next(c.space), 1)
+
+      for {scope, letter} <- Enum.zip(scopes, ~w(a b)),
+          do: {:ok, _} = Desk.hand_in(scope, commit(letter))
+
+      assert %{issue: %{reviewer: %{name: "rex"}}} = now(c, 1)
+      assert {%{kind: :review}, _} = next(c.space)
+      assert %{issue: %{reviewer: %{name: "rex"}}} = now(c, 2)
+      # There is only a place for one of them.
+      refute next(c.space)
+      role("Reviewer", most: 2)
+      assert {%{kind: :review}, _} = next(c.space)
+      assert %{issue: %{reviewer: %{name: "reviewer-1"}}} = now(c, 2)
+    end
+
+    test "can be any agent of the role again, when a person says so", c do
+      issue(c.space)
+      build(c.space, "a")
+      {run, _} = next(c.space)
+      :ok = Runs.stop(c.sam, run.id)
+      assert %{issue: %{reviewer: %{name: "sam"}} = issue} = now(c)
+      assert {:error, :own_work} = Issues.ask_someone(c.sam, issue.id, "role:Engineer")
+      assert {:ok, _} = Issues.ask_someone(c.sam, issue.id, "role:Reviewer")
+      assert {%{kind: :review}, _} = next(c.space)
+    end
+
     test "is a person when an agent can't, for whatever reason", c do
       for {stop, start} <- [
-            {fn -> Members.change_agent(c.sam, c.rex.id, %{model: ""}) end,
-             fn -> Members.change_agent(c.sam, c.rex.id, %{model: "a/model"}) end},
-            {fn -> Jobs.allow(c.sam, "Reviewer", "review", false) end,
-             fn -> Jobs.allow(c.sam, "Reviewer", "review", true) end},
-            {fn -> Spaces.allow_role(c.sam, c.space.id, "agent", "review", false) end,
-             fn -> Spaces.allow_role(c.sam, c.space.id, "agent", "review", true) end},
+            {fn -> AgentRoles.change(c.sam, "Reviewer", %{model: ""}) end,
+             fn -> AgentRoles.change(c.sam, "Reviewer", %{model: "a/model"}) end},
+            {fn -> AgentRoles.change(c.sam, "Reviewer", %{most: 0}) end,
+             fn -> AgentRoles.change(c.sam, "Reviewer", %{most: 1}) end},
+            {fn -> Spaces.limit_role(c.sam, c.space.id, "Reviewer", 0) end,
+             fn -> Spaces.limit_role(c.sam, c.space.id, "Reviewer", nil) end},
+            {fn -> Spaces.remove_agent_role(c.sam, c.space.id, "Reviewer") end,
+             fn -> Spaces.let_in_role(c.sam, c.space.id, "Reviewer") end},
             {fn -> Spaces.change_settings(c.sam, c.space.id, %{files: false}) end,
              fn -> Spaces.change_settings(c.sam, c.space.id, %{files: true}) end}
           ] do
@@ -291,7 +330,7 @@ defmodule Agentboard.ReviewTest do
     end
 
     test "work without files goes to a person", c do
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "files", false)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "files", false)
       issue = issue(c.space)
       {:ok, _} = Issues.give(c.sam, issue.id, c.ada.id)
       {_, scope} = next(c.space)

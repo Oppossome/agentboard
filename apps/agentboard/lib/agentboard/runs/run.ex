@@ -62,6 +62,9 @@ defmodule Agentboard.Runs.Run do
     from r in __MODULE__, where: r.state == :running and r.runner in subquery(there)
   end
 
+  @doc "The runs that count as work, for the limit of a role."
+  def at_work, do: from(r in __MODULE__, where: r.state == :running and r.kind not in @beside)
+
   @doc "What an agent can do beside the one thing it works on."
   def beside, do: @beside
 

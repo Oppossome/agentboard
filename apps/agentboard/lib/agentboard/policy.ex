@@ -13,14 +13,14 @@ defmodule Agentboard.Policy do
 
   Only its members write in a space, people and agents alike.
 
-  What a member may do in a space comes from their role there, see
-  `Agentboard.Spaces.Role`. Some things don't depend on a role:
+  What a person may do in a space comes from their role there, see
+  `Agentboard.Spaces.Role`. What an agent may do comes from its agent role, see
+  `Agentboard.Members.AgentRole`, in the spaces that let that role in. The rules of a space can
+  allow less. Some things don't depend on a role:
 
     * Knowing about a private space. Only being in it counts.
     * There are things an agent never does, whatever its role, such as changing access,
-      rules, the workflow or members. See `Agentboard.Permissions.agent/0`.
-    * What an agent's job allows, see `Agentboard.Members.Job`. It means the same in every
-      space, and the stricter of job and role counts.
+      rules, the workflow or members. See `Agentboard.Permissions.agent_role/0`.
     * Only the lead hands a space over.
     * A space can stop everyone in it from skipping reviews.
 
@@ -28,7 +28,7 @@ defmodule Agentboard.Policy do
   """
   import Ecto.Query
   alias Agentboard.{Permissions, Repo, Scope}
-  alias Agentboard.Members.{Job, Member}
+  alias Agentboard.Members.{AgentRole, Member}
   alias Agentboard.Runs.Run
   alias Agentboard.Spaces.{Role, Settings, Space}
 
@@ -67,8 +67,7 @@ defmodule Agentboard.Policy do
               :close_account,
               :require_person,
               :allow,
-              :change_agent,
-              :change_jobs
+              :change_agent_roles
             ],
        do: true
 
@@ -131,20 +130,19 @@ defmodule Agentboard.Policy do
 
   defp allowed(_actor, _space, nil), do: []
 
-  # The stricter of its role and its job, and what the rules of the space decide.
-  defp allowed(%{kind: :agent} = actor, space, role) do
-    job = Job.allows(actor.job)
+  # What its role allows, unless the rules of the space rule it out.
+  defp allowed(%{kind: :agent} = actor, space, _in) do
     {settings, _} = Settings.newest(space)
 
-    here = [
-      files: settings.files,
-      commands: settings.files and settings.commands != :none,
-      speak_up: settings.speak > 0,
-      delegate: settings.deep > 0
+    ruled_out = [
+      files: not settings.files,
+      commands: not settings.files or settings.commands == :none,
+      speak_up: settings.speak == 0,
+      delegate: settings.deep == 0
     ]
 
-    for(p <- Role.get(space.id, role).permissions, p in Permissions.agent(), p in job, do: p) ++
-      for {p, true} <- here, p in job, do: p
+    Permissions.agent() ++
+      for p <- AgentRole.allows(actor.job), not Keyword.get(ruled_out, p, false), do: p
   end
 
   defp allowed(%{kind: :person} = actor, space, role) do
@@ -157,14 +155,21 @@ defmodule Agentboard.Policy do
     end
   end
 
-  @doc "The key of the role that a member has in a space, or `nil`."
+  @doc "The key of the role that a person has in a space, `:agent` for an agent there, or `nil`."
   def role(actor, space) do
-    Repo.one(
-      from [member: m, role: r] in in_spaces(),
-        where: m.id == ^actor.id,
-        where: as(:space).id == ^space.id,
-        select: r.key
-    )
+    in_space =
+      Repo.one(
+        from [member: m, role: r] in in_spaces(),
+          where: m.id == ^actor.id,
+          where: as(:space).id == ^space.id,
+          select: {m.kind, r.key}
+      )
+
+    case in_space do
+      nil -> nil
+      {:agent, _} -> :agent
+      {:person, key} -> key
+    end
   end
 
   @doc """
@@ -177,6 +182,7 @@ defmodule Agentboard.Policy do
   end
 
   def covers?(actor, space, %Member{} = member) do
+    # `nil` for an agent, because it has no role there.
     case Role.get(space.id, role(member, space)) do
       nil -> true
       role -> covers?(actor, space, role.permissions)
@@ -187,20 +193,21 @@ defmodule Agentboard.Policy do
   def people_who(space, permission),
     do: from([member: m] in members_who(space, permission), where: m.kind == :person)
 
-  @doc "The agents in a space who may do this and can work, because they have a model."
+  @doc "The agents in a space who may do this and can work, because their role has a model."
   def agents_who(space, permission) do
-    from [member: m] in members_who(space, permission),
-      where: m.kind == :agent and not is_nil(m.model)
+    from [member: m, agent_role: a] in members_who(space, permission),
+      where: m.kind == :agent and not is_nil(a.model)
   end
 
-  @doc "The people and agents in a space who may do this, the lead first. An agent's job counts too."
+  @doc "The people and agents in a space who may do this, the lead first."
   def members_who(space, permission) do
-    jobs = from j in Job, where: ^to_string(permission) in j.allows, select: j.name
+    every_agent? = permission in Permissions.agent()
 
-    from [member: m, role: r, space: s, in_space: sm] in in_spaces(),
+    from [member: m, role: r, agent_role: a, space: s, in_space: sm] in in_spaces(),
       where: s.id == ^space.id,
-      where: ^to_string(permission) in r.permissions,
-      where: m.kind == :person or m.job in subquery(jobs),
+      where:
+        ^to_string(permission) in r.permissions or
+          (m.kind == :agent and (^every_agent? or ^to_string(permission) in a.allows)),
       order_by: [desc: m.id == s.lead_id, asc: sm.inserted_at, asc: m.name]
   end
 
@@ -216,7 +223,8 @@ defmodule Agentboard.Policy do
 
   def spaces_where(_actor, _permission), do: from(s in Space, where: false)
 
-  # Everyone in every space, with their role. The lead is whoever the space says it is.
+  # Everyone in every space, with their role. The lead is whoever the space says it is. Which
+  # agents are in a space follows from their role, see the migration `agent_roles`.
   defp in_spaces do
     from m in Member,
       as: :member,
@@ -226,10 +234,13 @@ defmodule Agentboard.Policy do
       join: s in Space,
       as: :space,
       on: s.id == sm.space_id,
-      join: r in Role,
+      left_join: a in AgentRole,
+      as: :agent_role,
+      on: m.kind == :agent and a.name == m.job,
+      left_join: r in Role,
       as: :role,
       on:
-        r.space_id == s.id and
+        m.kind == :person and r.space_id == s.id and
           r.key == fragment("CASE WHEN ? = ? THEN 'lead' ELSE ? END", m.id, s.lead_id, sm.role)
   end
 

@@ -14,7 +14,7 @@ defmodule Agentboard.Meetings do
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.{Moves, Plan, Planning, Question, Words}
   alias Agentboard.Meetings.{Flow, Meeting, Seat}
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{AgentRole, Crew, Member}
   alias Agentboard.{Plans, Policy, Repo}
   alias Agentboard.Runs.Run
 
@@ -107,10 +107,13 @@ defmodule Agentboard.Meetings do
       where: l.record_id == type(^meeting.id, :binary_id) and e.space_id == ^meeting.space_id
   end
 
-  @doc "Those that someone can call to a meeting, people first."
+  @doc """
+  Those that someone can call to a meeting, people first. In the end the agent roles that have
+  no agents yet, which are called with `"role:Engineer"`.
+  """
   def able(scope, space_id) do
     with {:ok, actor, space} <- Policy.space(scope, :call_meetings, space_id),
-         do: {:ok, Flow.able(space, actor)}
+         do: {:ok, Flow.able(space, actor) ++ Crew.nobody_yet(space)}
   end
 
   @doc """
@@ -132,20 +135,28 @@ defmodule Agentboard.Meetings do
              # An agent does through the Desk, where its run ends with it.
              true <- actor.kind == :person || {:error, :forbidden},
              {:ok, agenda} <- Flow.agenda(attrs["title"], attrs["why"], attrs["items"]),
-             {:ok, members} <- members(actor, space, attrs["members"]),
+             {:ok, members, came} <- members(actor, space, attrs["members"]),
              {:ok, about} <- issue(space, attrs["issue"]),
              {:ok, from} <- thread(scope, space, attrs["chat"], attrs["message"]) do
           attrs = agenda |> Map.merge(about) |> Map.merge(from)
           {meeting, events} = Flow.call(Moves.context(space, actor), [actor | members], attrs)
-          {:ok, meeting, events}
+          {:ok, meeting, [came, events]}
         end
       end)
     end
   end
 
   defp members(actor, space, ids) do
-    members = for m <- Flow.able(space, actor), m.id in List.wrap(ids), do: m
-    if members == [], do: {:error, :nobody}, else: {:ok, members}
+    able = Flow.able(space, actor) ++ Crew.nobody_yet(space)
+
+    case for(m <- able, AgentRole.key(m) in List.wrap(ids), do: Crew.someone(m)) do
+      [] ->
+        {:error, :nobody}
+
+      called ->
+        {members, events} = Enum.unzip(called)
+        {:ok, members, events}
+    end
   end
 
   defp issue(_space, none) when none in [nil, ""], do: {:ok, %{}}
@@ -274,36 +285,33 @@ defmodule Agentboard.Meetings do
 
   ## What comes of it
 
-  @doc "The agents that can write down the results of a meeting as issues, the planners first."
+  @doc "The agent roles that can write down the results of a meeting as issues, the Planner first."
   def writers(scope, space_id) do
-    with {:ok, _, space} <- Policy.space(scope, :read, space_id) do
-      # They answer in a chat.
-      speakers = MapSet.new(Repo.all(Policy.agents_who(space, :post)), & &1.id)
-      {:ok, Enum.filter(Planning.agents(space), &(&1.id in speakers))}
-    end
+    with {:ok, _, space} <- Policy.space(scope, :read, space_id),
+         do: {:ok, Planning.roles(space)}
   end
 
   @doc """
-  A person asks an agent to write down the results of a meeting as issues. That's a message
+  A person asks an agent with this role to write down the results of a meeting as issues. That's a message
   under its minutes, and the agent answers it with a `Agentboard.Issues.Plan`. So nothing is on
   the board before a person approves it. Someone who asks again before that gets
   `{:error, :asked_already}`.
   """
-  def make_issues(scope, id, agent_id) do
+  def make_issues(scope, id, role) do
     with {:ok, actor, space, meeting} <- Policy.record(scope, :work, Meeting, id),
          true <- actor.kind == :person || {:error, :forbidden},
          {:ok, _, _} <- Policy.space(scope, :post, space.id),
          true <- meeting.state == :ended || {:error, :not_over},
          true <- Enum.any?(meeting.items, & &1["result"]) || {:error, :nothing_settled},
          {:ok, writers} <- writers(scope, space.id),
-         %Member{} = agent <- Enum.find(writers, &(&1.id == agent_id)) || {:error, :not_found},
+         %{} = role <- Enum.find(writers, &(&1.name == role)) || {:error, :not_found},
          :ok <- may_ask(asked(scope, meeting)),
          # Only some from before meetings were threads have none.
          true <- minutes(meeting) != nil || {:error, :not_found} do
       [meeting] = with_about([meeting])
       [id, chat, top] = [Ecto.UUID.generate(), meeting.chat_id, meeting.message_number]
-      posted = Chats.post_about(scope, chat, id, wish(agent, meeting), top, meeting.id)
-      with {:ok, _} <- posted, do: {:ok, agent}
+      posted = Chats.post_about(scope, chat, id, wish(role, meeting), top, meeting.id)
+      with {:ok, _} <- posted, do: {:ok, role}
     end
   end
 
@@ -311,10 +319,10 @@ defmodule Agentboard.Meetings do
   defp may_ask(_), do: :ok
 
   # Without the title or the results, because a name in those would be told too.
-  defp wish(agent, meeting) do
+  defp wish(role, meeting) do
     about = if meeting.issue, do: " It was about #{meeting.issue.ref}.", else: ""
 
-    "@#{agent.name} please propose issues for what has to be done after this meeting, each " <>
+    "@#{role.slug} please propose issues for what has to be done after this meeting, each " <>
       "with a checklist, and say which come first. Leave out what wasn't settled and what is " <>
       "on the board already.#{about}"
   end

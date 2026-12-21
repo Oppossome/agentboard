@@ -29,7 +29,7 @@ defmodule AgentboardWeb.RoleParts do
       do:
         for(
           r <- roles,
-          r.kind == member.kind and r.key != "lead" and r.permissions -- reach == [],
+          r.key != "lead" and r.permissions -- reach == [],
           do: r
         ),
       else: []
@@ -66,9 +66,7 @@ defmodule AgentboardWeb.RoleParts do
           <tr :for={p <- @permissions}>
             <td>{permission(p)}</td>
             <td :for={r <- @roles}>
-              <span :if={p not in Permissions.for(r.kind)} class="d">{gettext("Never")}</span>
               <.switch
-                :if={p in Permissions.for(r.kind)}
                 id={"allow-#{r.key}-#{p}"}
                 event="allow"
                 about={{"role[#{r.key}]", p}}
@@ -104,12 +102,10 @@ defmodule AgentboardWeb.RoleParts do
     """
   end
 
-  defp held(%{kind: :person, held: n}), do: ngettext("1 person", "%{count} people", n)
-  defp held(%{kind: :agent, held: n}), do: ngettext("1 agent", "%{count} agents", n)
+  defp held(%{held: n}), do: ngettext("1 person", "%{count} people", n)
 
-  @doc "What a new role for people or agents starts with, as the fields of its form."
-  def new_role(kind),
-    do: %{"kind" => kind, "like" => if(kind == "agent", do: kind, else: "member")}
+  @doc "What a new role starts with, as the fields of its form."
+  def new_role, do: %{"like" => "member"}
 
   attr :form, :map, required: true
   attr :changing, :any, required: true, doc: "the role to rename, or `nil` for a new one"
@@ -133,13 +129,6 @@ defmodule AgentboardWeb.RoleParts do
       />
       <.input
         :if={!@changing}
-        field={@form[:kind]}
-        type="select"
-        label={gettext("Who is it for?")}
-        options={[{gettext("People"), "person"}, {gettext("Agents"), "agent"}]}
-      />
-      <.input
-        :if={!@changing}
         field={@form[:like]}
         type="select"
         label={gettext("Start with what another role may do")}
@@ -147,7 +136,7 @@ defmodule AgentboardWeb.RoleParts do
           [{gettext("Nothing yet"), ""}] ++
             for(
               r <- @roles,
-              to_string(r.kind) == @form[:kind].value and r.permissions -- @reach == [],
+              r.permissions -- @reach == [],
               do: {role(r.name), r.key}
             )
         }

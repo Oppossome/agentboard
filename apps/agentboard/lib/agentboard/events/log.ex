@@ -19,7 +19,7 @@ defmodule Agentboard.Events.Log do
   `fun` returns `{:ok, result, event}` after a change, `{:unchanged, result}` when
   there was nothing to do, or `{:error, reason}`. An event is `{actor_id, kind, body}`,
   or `{actor_id, kind, body, record_ids}` to show it in the history of those records. `nil` can
-  be among them. Several events go in a list, in the order they happened.
+  be among them. Several events go in a list, in the order they happened. Lists can be nested.
 
   An event that `add/2` added already can be among them, as it came from there.
 
@@ -31,9 +31,14 @@ defmodule Agentboard.Events.Log do
       hold(log(space_id)) || hold(log(nil))
 
       case fun.() do
-        {:ok, result, events} -> {:ok, result, for(e <- List.wrap(events), do: {space_id, e})}
-        {:unchanged, result} -> {:ok, result, []}
-        {:error, reason} -> {:error, reason}
+        {:ok, result, events} ->
+          {:ok, result, for(e <- List.flatten([events]), do: {space_id, e})}
+
+        {:unchanged, result} ->
+          {:ok, result, []}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end)
   end
@@ -203,7 +208,8 @@ defmodule Agentboard.Events.Log do
         "meeting.",
         "knowledge.",
         "folder.",
-        "artifact."
+        "artifact.",
+        "note."
       ])
 
   defp members(space_id) do

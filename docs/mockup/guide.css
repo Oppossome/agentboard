@@ -17,4 +17,4 @@ body { margin: 0; background: var(--menu); color: var(--fg); font: 16px/1.6 var(
 /* The milestones page: longer text, steps and code. */
 .doc-section > p, .doc-section > ul { max-width: 78ch; } .doc-section > ul { padding-left: 20px; } .doc-section > ul li { margin-bottom: 7px; } .doc-section h3 { margin: 30px 0 4px; font-size: 17px; scroll-margin-top: 70px; } .doc-section h3 + p { margin-top: 0; } .doc-section .table-scroll + p { margin-top: 18px; }
 .doc-section pre { overflow-x: auto; max-width: 100%; margin: 8px 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font: 13px/1.55 ui-monospace, "Noto Sans Mono", monospace; } .doc-section pre code { padding: 0; background: none; font: inherit; }
-.done::before { content: "Done when"; display: block; margin: 0 0 4px -20px; color: var(--muted); font-size: 14px; font-weight: 600; } .doc-section h3 .chip { margin-left: 6px; vertical-align: 2px; }
+ul.done::before { content: "Done when"; display: block; margin: 0 0 4px -20px; color: var(--muted); font-size: 14px; font-weight: 600; } .doc-section h3 .chip { margin-left: 6px; vertical-align: 2px; }

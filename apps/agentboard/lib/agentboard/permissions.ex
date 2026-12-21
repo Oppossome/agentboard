@@ -1,7 +1,8 @@
 defmodule Agentboard.Permissions do
   @moduledoc """
   The small things that someone may be allowed to do. The list is fixed, and roles say
-  who gets what: code asks `Agentboard.Policy` for a permission and never for a role.
+  who gets what: code asks `Agentboard.Policy` for a permission and never for a role. People
+  have a role in each space, and agents have an agent role, the same in all of them.
 
   A permission only ever adds something, so there is no way to forbid one. What nobody
   can be given is in `Agentboard.Policy`.
@@ -45,36 +46,35 @@ defmodule Agentboard.Permissions do
     :skip_required_review
   ]
 
-  # All that a role for agents can allow. Agents never change access, the workflow or the
-  # rules, never skip a review, and only propose knowledge. The database refuses those too.
-  @agent [:work, :post, :review, :call_meetings, :arrange_chats, :take_back]
+  # What every agent may do where its role was let in. The stages of the workflow say which
+  # work it takes and checks. Agents never change access, the workflow or the rules, never skip
+  # a review, and only propose knowledge.
+  @agent [:work, :post, :review]
 
-  # All that the job of an agent can allow, the same in every space. What its role allows
-  # counts only if its job does too. The others need the space's rules instead of a role.
-  @job @agent ++
-         [
-           # Reads and changes files, in a copy of the project.
-           :files,
-           # Runs commands in that copy.
-           :commands,
-           # Says something in a chat that allows it, without being mentioned.
-           :speak_up,
-           # Hands parts of its work to other agents, with some of its money.
-           :delegate
-         ]
+  # What an agent role can allow, the same in every space.
+  @agent_role [
+    # Proposes issues, for a person to approve.
+    :propose,
+    # Says something in a chat that allows it, without being mentioned.
+    :speak_up,
+    # Calls others to a meeting.
+    :call_meetings,
+    # Hands parts of its work to other agents, with some of its money.
+    :delegate,
+    # Reads and changes files, in a copy of the project.
+    :files,
+    # Runs commands in that copy.
+    :commands
+  ]
 
-  # Where a job can say that an agent asks a person first.
-  @ask [:work, :files, :commands]
+  # Where an agent role can say that an agent asks a person first.
+  @ask [:files, :commands]
 
   def space, do: @space
   def organisation, do: @organisation
   def agent, do: @agent
-  def job, do: @job
+  def agent_role, do: @agent_role
   def ask, do: @ask
-
-  @doc "Those that a role can have, by whom it's for."
-  def for(:person), do: @space
-  def for(:agent), do: @agent
 
   @doc "Those that are known here. Others, from a newer version, allow nothing."
   def load(names, known), do: for(p <- known, to_string(p) in names, do: p)

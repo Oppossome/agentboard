@@ -116,25 +116,23 @@ defmodule Agentboard.Issues.Asking do
   def people(space, kind), do: Repo.all(Policy.people_who(space, needs(kind)))
 
   @doc """
-  The agents that can answer, those with a `job` if there is one. Only a question: an agent
+  The agents that can answer. Only a question: an agent
   never allows anything, and never decides for others that couldn't agree. It doesn't have
   to do work itself, so one that only reviews can be asked too.
   """
-  def agents(space, question, job \\ nil)
-  def agents(_, %{kind: kind}, _) when kind != :question, do: []
-  def agents(_, %{meeting_id: id}, _) when id != nil, do: []
+  def agents(_, %{kind: kind}) when kind != :question, do: []
+  def agents(_, %{meeting_id: id}) when id != nil, do: []
 
-  def agents(space, question, job) do
+  def agents(space, question) do
     able = Policy.agents_who(space, :post)
-    able = if question.member_id, do: where(able, [m], m.id != ^question.member_id), else: able
-    Repo.all(if job, do: where(able, [m], m.job == ^job), else: able)
+    Repo.all(if id = question.member_id, do: where(able, [m], m.id != ^id), else: able)
   end
 
   @doc "The permission that an answer takes."
   def needs(:command), do: :change_settings
   def needs(_), do: :work
 
-  # An agent has its own time. Then a person is asked, so a job is planned in any case.
+  # An agent has its own time. Then a person is asked, so that is planned in any case.
   defp due(_c, _issue, _question, %{kind: :agent}),
     do: DateTime.add(DateTime.utc_now(), @agent_minutes, :minute)
 

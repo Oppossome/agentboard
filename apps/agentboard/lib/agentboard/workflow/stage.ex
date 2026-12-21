@@ -4,7 +4,8 @@ defmodule Agentboard.Workflow.Stage do
 
     * `type` - `:wait` at the start, `:done` at the end, and between them `:work`
       and `:check`
-    * `who` - `:anyone`, a `:person`, or an `:agent` with this `job`
+    * `who` - people, as `:person`, or an `:agent` with the agent role in `job`. People can take
+      work from an agent's stage too, if their role allows it
     * `pass` and `fail` - where an issue goes next. Only a check can fail
     * `limit` - after how many failures a person decides. Only for an agent's check
     * `tests` - whether the tests run before an agent checks
@@ -16,7 +17,7 @@ defmodule Agentboard.Workflow.Stage do
     :pass,
     :fail,
     :limit,
-    who: :anyone,
+    who: :person,
     job: "",
     tests: false,
     text: ""

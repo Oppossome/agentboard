@@ -32,7 +32,7 @@ defmodule AgentboardWeb.EpicLive do
           space: space,
           chats: chats,
           epic: epic,
-          people: for(%{kind: :person} = w <- workers, do: {w.name, w.id})
+          people: for({id, %{kind: :person, name: name}} <- workers, do: {name, id})
         )
       else
         push_navigate(socket, to: ~p"/spaces/#{space.id}/board")

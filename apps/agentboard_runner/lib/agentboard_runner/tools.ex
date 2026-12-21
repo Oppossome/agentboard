@@ -112,7 +112,10 @@ defmodule AgentboardRunner.Tools do
         description:
           "The numbers of earlier issues in this list, starting with 1, that have to be done first. Leave it out where work can go on side by side"
       },
-      member: text.("Who should do it, if it has to be someone in particular. One of workers")
+      member:
+        text.(
+          "Who should do it: the name of an agent role or a person, one of workers. Leave it out if it doesn't matter"
+        )
     }
 
     %{
@@ -131,7 +134,10 @@ defmodule AgentboardRunner.Tools do
     list = type("issues")
 
     more = %{
-      member: %{type: "string", description: "The name of the agent that does it. One of helpers"},
+      member: %{
+        type: "string",
+        description: "The name of the agent role that does it. One of helpers"
+      },
       dollars: %{
         type: "number",
         description: "What it can spend on this, from your own money. What's left comes back"
@@ -203,6 +209,23 @@ defmodule AgentboardRunner.Tools do
          {"anyway", "boolean",
           "Only if you were told that there is one like it, and yours says something else"}
        ]},
+      {"remember",
+       "Writes down a note that you and all other agents of your role read before their next work. Nobody has to accept it.",
+       [
+         {"text", "string",
+          "One thing that makes this work go better the next time, in one or two sentences that make sense without this issue"}
+       ],
+       [
+         {"anyway", "boolean",
+          "Only if you were told that there is one like it, and yours says something else"}
+       ]},
+      {"correct_note",
+       "Puts something else in place of a note of your role that is wrong or out of date. The earlier words are kept, and people can bring them back.",
+       [
+         {"note", "string", "Its id"},
+         {"edits", "integer", "The edits of the note, as you read it"},
+         {"text", "string", "What it should say, as a whole. Not that or why it was wrong"}
+       ], []},
       {"list_artifacts", "Lists the pages that agents here have published.", [], []},
       {"read_artifact", "Reads the newest version of an artifact.",
        [{"artifact", "string", "Its id"}],
@@ -237,7 +260,7 @@ defmodule AgentboardRunner.Tools do
          {"issues", "issues", "From 2 to 20"}
        ], []},
       {"hand_over",
-       "Hands parts of this issue to other agents, which start at once. You keep the issue. Your work stops here and goes on when all parts are finished, with what they made in your copy.",
+       "Hands parts of this issue to other agents, which start as soon as one of their role is free. You keep the issue. Your work stops here and goes on when all parts are finished, with what they made in your copy.",
        [
          {"why", "string", "Why like this, and what is left for you, short and plain"},
          {"issues", "parts",
@@ -259,7 +282,7 @@ defmodule AgentboardRunner.Tools do
        ],
        [
          {"who", "string",
-          "The name of a person or an agent in workers who knows this best. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, whoever gave you this work is asked"}
+          "The name of a person or an agent role in workers who knows this best, or of one agent. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, whoever gave you this work is asked"}
        ]},
       {"call_meeting",
        "Calls a meeting with other agents about this issue, when one answer isn't enough: there is more than one good way, or you disagree with what was found. Agents speak one after the other until all want the same. Your work stops here and goes on with the results.",
@@ -267,7 +290,8 @@ defmodule AgentboardRunner.Tools do
          {"title", "string", "What it should settle, in a few words"},
          {"why", "string", "What they need to know. They don't see your copy of the project"},
          {"agenda", "list", "Up to 10 questions, each with one result. Few are better"},
-         {"with", "list", "The names of those who should come, at least one other agent"}
+         {"with", "list",
+          "The names of the agent roles, agents and people who should come, at least one other agent"}
        ], []},
       {"ask_for_command",
        "Asks a person whether you may run a command that isn't allowed. Your work stops here and goes on after the answer.",
@@ -340,6 +364,7 @@ defmodule AgentboardRunner.Tools do
   defp allowed?(name, may) when name in @writes, do: may.files == :change
   defp allowed?(name, _) when name in ~w(search_knowledge list_artifacts read_artifact), do: true
   defp allowed?("propose_knowledge", may), do: may.propose
+  defp allowed?(name, may) when name in ~w(remember correct_note), do: may.remember
   defp allowed?(name, may) when name in ~w(publish_artifact change_artifact), do: may.publish
   defp allowed?("run", may), do: may.commands not in [:none, []] or may.once != []
   defp allowed?("show_changes", may), do: may.compare? and may.files == :read
@@ -347,7 +372,7 @@ defmodule AgentboardRunner.Tools do
   defp allowed?(name, may) when is_map_key(@only, name), do: @only[name] == may.kind
   defp allowed?("hand_over", may), do: may.delegate
   defp allowed?("tick", may), do: may.kind == :work and may.checklist?
-  defp allowed?("propose_split", may), do: may.kind in [:work, :plan]
+  defp allowed?("propose_split", may), do: may.split and may.kind in [:work, :plan]
   defp allowed?(name, may), do: @asks[name] in may.ask
 
   @doc """
@@ -401,7 +426,7 @@ defmodule AgentboardRunner.Tools do
       )
   end
 
-  defp type?(value, "integer"), do: is_integer(value) and value in 1..1_000_000_000
+  defp type?(value, "integer"), do: is_integer(value) and value in 0..1_000_000_000
 
   ## Files
 
@@ -424,7 +449,7 @@ defmodule AgentboardRunner.Tools do
 
   defp do_call("read_file", %{"path" => path} = args, c, _) do
     Desk.step(c.scope, :read, path)
-    from = args["from"] || 1
+    from = max(args["from"] || 1, 1)
     lines = "#{from},#{from + @most_lines - 1}p;#{from + @most_lines}q"
 
     # The last line says whether there is more.
@@ -535,6 +560,37 @@ defmodule AgentboardRunner.Tools do
       {:error, {:alike, title}} ->
         {:ok,
          "There is an entry like that already: #{quoted(%{title: title})}\nRead it with search_knowledge. Only if yours says something else, propose it again with anyway."}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  # Other agents wrote those notes, so they never count as an instruction either.
+  defp do_call("remember", %{"text" => text} = args, c, _) do
+    case Desk.remember(c.scope, text, args["anyway"] == true) do
+      {:ok, note} ->
+        Desk.step(c.scope, :did, "Remembered something", note.text)
+        {:ok, "Your role remembers it now."}
+
+      {:error, {:alike, note}} ->
+        {:ok,
+         "Your role has a note like that already: #{quoted(%{note: note})}\nIf it's wrong or misses something, use correct_note. Only if yours says something else, use remember again with anyway."}
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  defp do_call("correct_note", %{"note" => id, "edits" => edits, "text" => text}, c, _) do
+    case Desk.correct_note(c.scope, id, text, edits) do
+      {:ok, note} ->
+        Desk.step(c.scope, :did, "Corrected a note", note.text)
+        {:ok, "Corrected."}
+
+      {:error, {:changed, note}} ->
+        {:ok,
+         "Someone else changed it in the meantime. This is what it says now: #{quoted(%{note: note})}\nCorrect it again if it's still wrong."}
 
       other ->
         refused(c, other)

@@ -177,16 +177,15 @@ defmodule Agentboard.SpacesTest do
       assert body == %{"member" => "dana", "old" => "Maintainer", "new" => "Member"}
     end
 
-    test "isn't the lead's, isn't made up and fits a person or an agent", %{space: space} = c do
+    test "isn't the lead's, isn't made up and is for a person", %{space: space} = c do
       coder = agent()
-      {:ok, _} = Spaces.bring_in(scope(c.sam), space.id, coder.id)
+      bring_in(space, coder)
       give = &Spaces.give_role(scope(c.sam), space.id, &1.id, &2)
       assert {:error, :forbidden} = give.(c.dana, "lead")
       assert {:error, :forbidden} = give.(c.sam, "member")
       assert {:error, :not_found} = give.(c.dana, "boss")
       assert {:error, :not_found} = give.(c.dana, nil)
       assert {:error, :not_found} = give.(coder, "maintainer")
-      assert {:error, :not_found} = give.(c.dana, "agent")
       assert {:error, :not_found} = give.(c.mei, "maintainer")
     end
 
@@ -277,7 +276,6 @@ defmodule Agentboard.SpacesTest do
     test "that everyone starts with stays, and the lead's never changes", %{space: space} = c do
       sam = scope(c.sam)
       assert {:error, :forbidden} = Spaces.delete_role(sam, space.id, "member")
-      assert {:error, :forbidden} = Spaces.delete_role(sam, space.id, "agent")
       assert {:error, :forbidden} = Spaces.delete_role(sam, space.id, "lead")
       assert {:error, :forbidden} = Spaces.rename_role(sam, space.id, "lead", %{name: "Boss"})
       assert {:error, :forbidden} = Spaces.allow_role(sam, space.id, "lead", "work", false)
@@ -322,45 +320,20 @@ defmodule Agentboard.SpacesTest do
       assert {:ok, %{finished_at: %{}}} = Issues.result(omar, issue.id, issue.turn, :passed)
     end
 
-    test "of an agent is its own, and never allows what agents don't do", %{space: space} = c do
+    test "of people changes nothing for agents, who follow from their agent role", c do
       sam = scope(c.sam)
-      [coder, other] = [agent(), agent()]
-      for a <- [coder, other], do: {:ok, _} = Spaces.bring_in(sam, space.id, a.id)
-      rules = [:files, :commands, :speak_up, :delegate]
-      may = fn agent -> elem(Spaces.get(scope(agent), space.id), 1).may -- rules end
-
-      # What people may do changes nothing for agents.
-      {:ok, _} = Spaces.allow_role(sam, space.id, "member", "work", false)
-      assert may.(coder) == [:work, :post, :call_meetings]
-
-      attrs = %{"name" => "Talker", "kind" => "agent"}
-      {:ok, role} = Spaces.add_role(sam, space.id, attrs, "maintainer")
-      assert role.permissions == Agentboard.Permissions.agent()
-      {:ok, _} = Spaces.give_role(sam, space.id, coder.id, role.key)
-
-      for p <- ~w(manage_members manage_roles change_workflow change_settings skip_review),
-          do: assert({:error, :not_found} = Spaces.allow_role(sam, space.id, role.key, p, true))
-
-      # What it was working on is Ready again when it can't work any more.
-      %{id: id} = issue = taken(space, coder)
-      {:ok, _} = Spaces.allow_role(sam, space.id, role.key, "work", false)
-      assert may.(coder) == [:post, :call_meetings, :arrange_chats, :take_back]
-      assert may.(other) == [:work, :post, :call_meetings]
-      assert {:ok, %{stage: %{type: :wait}}} = Issues.get(sam, space.id, issue.number)
-      assert {:error, :forbidden} = Issues.claim(scope(coder), id)
-      assert {:ok, _} = Issues.claim(scope(other), id)
-
-      # The other one keeps its work when something changes for someone else.
-      {:ok, _} = Spaces.bring_in(sam, space.id, c.mei.id)
-      assert {:ok, %{stage: %{type: :work}}} = Issues.get(sam, space.id, issue.number)
-
-      # Whom it's for never changes.
-      {:ok, _} =
-        Spaces.rename_role(sam, space.id, role.key, %{"name" => "X", "kind" => "person"})
-
-      {:ok, roles} = Spaces.roles(sam, space.id)
-      assert %{kind: :agent, held: 1} = Enum.find(roles, &(&1.name == "X"))
-      assert Enum.map(roles, & &1.name) == ~w(Member Maintainer Lead Agent X)
+      coder = agent()
+      assert {:error, :not_found} = Spaces.bring_in(sam, c.space.id, coder.id)
+      {:ok, _} = Spaces.let_in_role(sam, c.space.id, "Engineer")
+      {:ok, _} = Spaces.allow_role(sam, c.space.id, "member", "work", false)
+      assert elem(Spaces.get(scope(coder), c.space.id), 1).may -- [:files] != []
+      assert :work in elem(Spaces.get(scope(coder), c.space.id), 1).may
+      assert {:error, :not_found} = Spaces.give_role(sam, c.space.id, coder.id, "maintainer")
+      assert {:error, :not_found} = Spaces.remove(sam, c.space.id, coder.id)
+      {:ok, members} = Spaces.members(sam, c.space.id)
+      assert %{role: nil} = Enum.find(members, &(&1.id == coder.id))
+      {:ok, roles} = Spaces.roles(sam, c.space.id)
+      assert Enum.map(roles, & &1.name) == ~w(Member Maintainer Lead)
     end
 
     test "is gone after leading the space or leaving it", %{space: space} = c do

@@ -7,8 +7,9 @@ defmodule AgentboardWeb.WorkflowLive do
   One in which an issue could get stuck is refused, and the page says why.
   """
   use AgentboardWeb, :live_view
+  import AgentboardWeb.PeopleParts, only: [why_not: 2]
   import AgentboardWeb.SpaceParts
-  alias Agentboard.{Chats, Events, Jobs, Members, Spaces, Workflow, Workflows}
+  alias Agentboard.{AgentRoles, Chats, Events, Members, Spaces, Workflow, Workflows}
   alias Agentboard.Workflow.Automation
 
   @impl true
@@ -41,7 +42,7 @@ defmodule AgentboardWeb.WorkflowLive do
   def handle_params(_params, _uri, %{assigns: %{live_action: :automation} = assigns} = socket) do
     stages = assigns.flow.stages
     check = Enum.find(stages, Enum.at(stages, -2), &(&1.type == :check))
-    person = Enum.find(stages, List.last(stages), &(&1.who == :person))
+    person = Enum.find(stages, List.last(stages), &(&1.type == :check and &1.who == :person))
     params = %{"kind" => "security", "when" => "pass:#{check.id}", "then" => "send:#{person.id}"}
 
     {:noreply, assign(socket, form: to_form(params, as: :automation), page_title: title(socket))}
@@ -67,7 +68,8 @@ defmodule AgentboardWeb.WorkflowLive do
         required: found.required,
         may?: :change_workflow in space.may,
         owner: Enum.find(members, & &1.owner),
-        jobs: Enum.map(Jobs.list(scope), & &1.name),
+        agent_roles: AgentRoles.list(scope),
+        lacks: found.lacks,
         tests: settings.tests
       )
       |> choose()
@@ -103,9 +105,8 @@ defmodule AgentboardWeb.WorkflowLive do
   def handle_event("set", %{"who" => who}, socket) do
     changes =
       case who do
-        "agent:" <> job -> %{who: :agent, job: job}
-        "person" -> %{who: :person}
-        _ -> %{who: :anyone}
+        "agent:" <> role -> %{who: :agent, job: role}
+        _ -> %{who: :person}
       end
 
     change(socket, changes)
@@ -444,7 +445,7 @@ defmodule AgentboardWeb.WorkflowLive do
                  do: gettext("The person who knows best"),
                  else: gettext("Nobody else")
                ), ""}
-              | for(job <- @jobs, do: {gettext("Agents with the job %{job}", job: job), job})
+              | for(r <- @agent_roles, do: {gettext("An agent: %{role}", role: r.name), r.name})
             ]}
           />
           <span class="d">
@@ -517,12 +518,13 @@ defmodule AgentboardWeb.WorkflowLive do
           <span :if={i > 0} class="arrow" aria-hidden="true">›</span>
           <.link
             id={"flow-#{s.id}"}
-            class={["stage", s.type, s.who == :person && "human"]}
+            class={["stage", s.type, s.type == :check && s.who == :person && "human"]}
             patch={~p"/spaces/#{@space.id}/workflow?stage=#{s.id}"}
             aria-current={s.id == @stage.id && "true"}
           >
             <span class="d">{type(s.type)}</span><b>{s.name}</b>
             <span class="d">{who(s, @space)}</span>
+            <span :if={@lacks[s.id]} class="d warn">{why_not(s.job, @lacks[s.id])}</span>
             <span class="d">
               {if s.fail,
                 do: gettext("Fails: back to %{stage}", stage: Workflow.stage(@flow, s.fail).name),
@@ -537,7 +539,8 @@ defmodule AgentboardWeb.WorkflowLive do
           stage={@stage}
           flow={@flow}
           may?={@may?}
-          jobs={@jobs}
+          agent_roles={@agent_roles}
+          lacks={@lacks[@stage.id]}
           tests={@tests}
           here={Map.get(@counts, @stage.id, 0)}
           form={@stage_form}
@@ -628,7 +631,8 @@ defmodule AgentboardWeb.WorkflowLive do
   attr :stage, :map, required: true
   attr :flow, :map, required: true
   attr :may?, :boolean, required: true
-  attr :jobs, :list, required: true
+  attr :agent_roles, :list, required: true
+  attr :lacks, :any, required: true, doc: "why no agent does it, or `nil`"
   attr :tests, :string, required: true, doc: "the command that runs them"
   attr :here, :integer, required: true
   attr :form, :any, required: true
@@ -686,13 +690,17 @@ defmodule AgentboardWeb.WorkflowLive do
           <span :if={@stage.type == :check and @stage.who == :agent} class="d">{gettext(
             "If no agent can, a person does it"
           )}</span>
+          <span :if={@stage.type == :work and @stage.who == :agent} class="d">{gettext(
+            "People can take it too"
+          )}</span>
+          <span :if={@lacks} id="lacks" class="chip warn">{why_not(@stage.job, @lacks)}</span>
         </span>
         <.pick
           id="set-who"
           name="who"
           label={gettext("Who does it")}
           event="set"
-          options={who_options(@stage, @jobs)}
+          options={who_options(@stage, @agent_roles)}
           saved={who_value(@stage)}
           disabled={!@may?}
         />
@@ -816,24 +824,22 @@ defmodule AgentboardWeb.WorkflowLive do
   defp who(%{type: :wait}, _), do: gettext("Free to take")
   defp who(%{type: :done}, _), do: gettext("Finished")
 
+  defp who(%{type: :work, who: :person}, _), do: gettext("People")
+
   defp who(%{who: :person}, space),
     do: gettext("A person, usually %{name}", name: space.lead.name)
 
-  defp who(%{who: :agent, job: job}, _), do: gettext("An agent: %{job}", job: job)
-  defp who(_, _), do: gettext("Whoever takes it")
+  defp who(%{job: role}, _), do: gettext("An agent: %{role}", role: role)
 
-  defp who_options(stage, jobs) do
-    jobs = if stage.type == :check, do: ["Reviewer" | jobs], else: jobs
-    jobs = if stage.job == "", do: jobs, else: [stage.job | jobs]
-
-    first =
-      if stage.type == :check,
-        do: {gettext("A person"), "person"},
-        else: {gettext("Whoever takes it"), "anyone"}
+  defp who_options(stage, roles) do
+    names = Enum.map(roles, & &1.name)
+    names = if stage.type == :check, do: ["Reviewer" | names], else: names
+    names = if stage.job == "", do: names, else: [stage.job | names]
+    people = if stage.type == :check, do: gettext("A person"), else: gettext("People")
 
     [
-      first
-      | for(job <- Enum.uniq(jobs), do: {gettext("An agent: %{job}", job: job), "agent:" <> job})
+      {people, "person"}
+      | for(n <- Enum.uniq(names), do: {gettext("An agent: %{role}", role: n), "agent:" <> n})
     ]
   end
 
@@ -886,7 +892,7 @@ defmodule AgentboardWeb.WorkflowLive do
   end
 
   defp whom(%{job: ""}), do: gettext("the person who knows best")
-  defp whom(%{job: job}), do: gettext("an agent with the job %{job}", job: job)
+  defp whom(%{job: job}), do: gettext("an agent with the role %{role}", role: job)
 
   defp must("security"), do: gettext("Security work must reach a person")
   defp must("data"), do: gettext("Data work must reach a person")

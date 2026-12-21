@@ -1,8 +1,9 @@
 defmodule AgentboardWeb.SpaceLive do
   @moduledoc "One space: what happened in it, who is in it, and its rules. Its chat is `ChatLive`."
   use AgentboardWeb, :live_view
-  import AgentboardWeb.{Happened, RoleParts, RunParts, SpaceParts}
-  alias Agentboard.{Chats, Events, Members, Runs, Spaces}
+  import AgentboardWeb.{Happened, PeopleParts, RoleParts, RunParts, SpaceParts}
+  alias Agentboard.Members.AgentRole
+  alias Agentboard.{Issues, AgentRoles, Chats, Events, Members, Runs, Spaces}
 
   @filters %{"people" => :person, "agents" => :agent}
   # The limits that go up and down: the setting, by how much, and the most it can be.
@@ -37,15 +38,20 @@ defmodule AgentboardWeb.SpaceLive do
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, {settings, version}} <- Spaces.settings(scope, id),
          {:ok, roles} <- Spaces.roles(scope, id),
+         {:ok, crews} <- Spaces.agent_roles(scope, id),
          {:ok, ready} <- Runs.readiness(scope, id),
          {:ok, chats} <- Chats.list(scope, id) do
       inside = MapSet.new(members, & &1.id)
+      manages? = :manage_members in space.may
+      let_in = MapSet.new(crews, & &1.role.name)
 
       assign(socket,
         page_title: space.name,
         space: space,
         chats: chats,
-        members: members,
+        members: Enum.filter(members, &(&1.kind == :person)),
+        crews: crews,
+        waiting: waiting(socket),
         settings: settings,
         version: version,
         not_ready: not_ready(ready),
@@ -53,8 +59,13 @@ defmodule AgentboardWeb.SpaceLive do
         roles: roles,
         reach: reach(roles, members, scope.member),
         outside:
-          if(:manage_members in space.may,
-            do: Enum.reject(Members.list(scope), &(&1.id in inside)),
+          if(manages?,
+            do: for(m <- Members.list(scope), m.kind == :person and m.id not in inside, do: m),
+            else: []
+          ),
+        other_roles:
+          if(manages?,
+            do: for(r <- AgentRoles.list(scope), r.name not in let_in, do: r),
             else: []
           )
       )
@@ -62,6 +73,14 @@ defmodule AgentboardWeb.SpaceLive do
       {:error, _} -> leave_hidden(socket)
     end
   end
+
+  # How many issues are Ready for each role. Only the page with the members shows that.
+  defp waiting(%{assigns: %{live_action: :members, current_scope: scope, id: id}}) do
+    {:ok, issues} = Issues.for_agents(scope, id)
+    Enum.frequencies_by(issues, fn {_, {role, _}} -> role end)
+  end
+
+  defp waiting(_), do: %{}
 
   defp load_events(%{assigns: %{live_action: :activity} = assigns} = socket) do
     case Events.recent(assigns.current_scope, assigns.id, by: assigns.by) do
@@ -94,6 +113,14 @@ defmodule AgentboardWeb.SpaceLive do
 
   def handle_event("bring-in", %{"member" => ""}, socket), do: {:noreply, socket}
 
+  def handle_event("bring-in", %{"member" => "role:" <> name}, socket) do
+    act(
+      socket,
+      &Spaces.let_in_role(&1, &2, name),
+      &gettext("Agents with the role %{role} work here now", role: &1.name)
+    )
+  end
+
   def handle_event("bring-in", %{"member" => id}, socket) do
     act(socket, &Spaces.bring_in(&1, &2, id), &gettext("%{name} is in now", name: &1.name))
   end
@@ -103,6 +130,31 @@ defmodule AgentboardWeb.SpaceLive do
       socket,
       &Spaces.remove(&1, &2, id),
       &gettext("%{name} can't see this space any more", name: &1.name)
+    )
+  end
+
+  def handle_event("limit", %{"limit" => given}, socket) do
+    [{slug, most}] = Map.to_list(given)
+    crew = Enum.find(socket.assigns.crews, &(&1.role.slug == slug))
+
+    most =
+      case Integer.parse(most) do
+        {n, ""} -> n
+        _ -> nil
+      end
+
+    act(
+      socket,
+      &Spaces.limit_role(&1, &2, crew && crew.role.name, most),
+      &gettext("Saved for the role %{role}", role: &1.name)
+    )
+  end
+
+  def handle_event("remove-role", %{"role" => name}, socket) do
+    act(
+      socket,
+      &Spaces.remove_agent_role(&1, &2, name),
+      &gettext("No agent with the role %{role} works here any more", role: &1.name)
     )
   end
 
@@ -158,20 +210,13 @@ defmodule AgentboardWeb.SpaceLive do
 
     form =
       if open?,
-        do: to_form(if(role, do: %{"name" => role.name}, else: new_role("person")), as: :role)
+        do: to_form(if(role, do: %{"name" => role.name}, else: new_role()), as: :role)
 
     {:noreply, assign(socket, changing: role, form: form)}
   end
 
-  def handle_event("typing", %{"role" => params}, socket) do
-    # A role for agents starts with other things than one for people.
-    params =
-      if params["kind"] == socket.assigns.form[:kind].value,
-        do: params,
-        else: Map.merge(params, new_role(params["kind"]))
-
-    {:noreply, assign(socket, :form, to_form(params, as: :role))}
-  end
+  def handle_event("typing", %{"role" => params}, socket),
+    do: {:noreply, assign(socket, :form, to_form(params, as: :role))}
 
   def handle_event("save-role", %{"role" => params}, %{assigns: assigns} = socket) do
     result =
@@ -319,12 +364,15 @@ defmodule AgentboardWeb.SpaceLive do
           {gettext("New role")}
         </.button>
       </:actions>
-      <:actions :if={@live_action == :members && @outside != []}>
+      <:actions :if={@live_action == :members && (@outside != [] || @other_roles != [])}>
         <form id="bring-in" phx-change="bring-in">
           <select name="member" class="sel" aria-label={gettext("Bring someone in")}>
             <option value="">{gettext("Bring someone in…")}</option>
             <option :for={m <- @outside} value={m.id}>
               {Enum.join([m.name | List.wrap((m.job != "" && m.job) || nil)], ", ")}
+            </option>
+            <option :for={r <- @other_roles} value={AgentRole.key(r)}>
+              {gettext("Agents: %{role}", role: r.name)}
             </option>
           </select>
         </form>
@@ -364,6 +412,7 @@ defmodule AgentboardWeb.SpaceLive do
         )}
       </.confirm>
 
+      <h4 :if={@live_action == :members}>{gettext("People")}</h4>
       <div :if={@live_action == :members} class="scroll">
         <table id="members">
           <thead>
@@ -401,7 +450,7 @@ defmodule AgentboardWeb.SpaceLive do
               <td>
                 <div class="acts">
                   <.button
-                    :if={@lead? && m.kind == :person && m.id != @space.lead_id}
+                    :if={@lead? && m.id != @space.lead_id}
                     class="btn small make-lead"
                     phx-click="sure"
                     phx-value-member={m.id}
@@ -426,12 +475,20 @@ defmodule AgentboardWeb.SpaceLive do
         </table>
       </div>
 
+      <.crews
+        :if={@live_action == :members}
+        crews={@crews}
+        waiting={@waiting}
+        stages={@settings.workflow.stages}
+        may?={:manage_members in @space.may}
+      />
+
       <div :if={@live_action == :roles}>
         <.role_form :if={@form} form={@form} changing={@changing} roles={@roles} reach={@reach} />
         <.role_table roles={@roles} reach={@reach} />
         <p class="m under">
           {gettext(
-            "These roles are only for this space. The lead may do everything here, so that role never changes. Agents never change who is here, the workflow or the rules, and never skip a review."
+            "These roles are for people, and only for this space. The lead may do everything here, so that role never changes. What agents may do is up to their agent role, under People."
           )}
         </p>
         <p :if={!@settings.skip_review} id="no-skipping" class="m">
@@ -703,7 +760,8 @@ defmodule AgentboardWeb.SpaceLive do
         )}
       </:foot>
       <:foot :if={@live_action == :members}>
-        {gettext("Led by %{lead}. Someone brought in keeps the spaces they're already in.",
+        {gettext(
+          "Led by %{lead}. Someone brought in keeps the spaces they're already in. Which agent of a role comes is up to the role.",
           lead: @space.lead.name
         )}
       </:foot>
@@ -715,6 +773,83 @@ defmodule AgentboardWeb.SpaceLive do
       </:foot>
     </Layouts.app>
     """
+  end
+
+  attr :crews, :list, required: true, doc: "as `Agentboard.Spaces.agent_roles/2` returns them"
+  attr :waiting, :map, required: true, doc: "how many issues are Ready for a role, by its name"
+  attr :stages, :list, required: true
+  attr :may?, :boolean, required: true
+
+  defp crews(assigns) do
+    ~H"""
+    <h4>{gettext("Agent roles")}</h4>
+    <p :if={@crews == []} id="no-crews" class="m">
+      {gettext("No agents work here. Bring in a role, and its agents come when there's work.")}
+    </p>
+    <div :if={@crews != []} class="scroll">
+      <table id="agent-roles">
+        <thead>
+          <tr>
+            <th>{gettext("Role")}</th>
+            <th>{gettext("At most here at once")}</th>
+            <th>{gettext("At work here")}</th>
+            <th>{gettext("Takes work from")}</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={c <- @crews} id={"crew-#{c.role.slug}"}>
+            <td>
+              <.link class="link" navigate={~p"/people/roles/#{c.role.slug}"}>{c.role.name}</.link>
+              <span class="d">{c.role.about}</span>
+              <span :if={c.lacks} class="chip warn">{why_not(c.role.name, c.lacks)}</span>
+            </td>
+            <td>
+              <.pick
+                id={"limit-#{c.role.slug}"}
+                event="limit"
+                name={"limit[#{c.role.slug}]"}
+                saved={c.most}
+                options={limits(c)}
+                label={gettext("At most this many with the role %{role} here", role: c.role.name)}
+                disabled={!@may?}
+              />
+            </td>
+            <td>
+              {c.working}
+              <span :if={n = @waiting[c.role.name]} class="d">
+                {ngettext("1 issue waits", "%{count} issues wait", n)}
+              </span>
+            </td>
+            <td class="m">{takes(@stages, c.role.name)}</td>
+            <td>
+              <.button
+                :if={@may?}
+                class="btn small remove-role"
+                phx-click="remove-role"
+                phx-value-role={c.role.name}
+              >{gettext("Remove")}</.button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  # One that is higher than the limit of the role can be saved from before.
+  defp limits(%{role: role, most: most}) do
+    numbers = Enum.uniq(Enum.to_list(0..role.most//1) ++ List.wrap(most))
+
+    [{gettext("%{n}, as everywhere", n: role.most), ""}] ++
+      for n <- numbers, do: {if(n == 0, do: gettext("None for now"), else: n), n}
+  end
+
+  defp takes(stages, name) do
+    case for(s <- stages, s.who == :agent and s.job == name, do: s.name) do
+      [] -> gettext("What it's asked to do")
+      names -> Enum.join(names, ", ")
+    end
   end
 
   attr :id, :string, required: true

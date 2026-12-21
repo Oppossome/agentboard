@@ -9,7 +9,8 @@ defmodule Agentboard.Plans do
   """
   import Ecto.Query
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Issue, Moves, Plan, Planning, Words}
+  alias Agentboard.Issues.{Issue, Making, Moves, Plan, Planning, Words}
+  alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
@@ -70,40 +71,46 @@ defmodule Agentboard.Plans do
     )
   end
 
-  @doc "The agents that can be asked for a plan in a space, the planners first."
-  def agents(scope, space_id) do
+  @doc "The agent roles that can be asked for a plan in a space, the Planner first."
+  def roles(scope, space_id) do
     with {:ok, _, space} <- Policy.space(scope, :read, space_id),
-         do: {:ok, Planning.agents(space)}
+         do: {:ok, Planning.roles(space)}
   end
 
   @doc """
-  Asks an agent to split an issue into parts. Only where nobody has it, because whoever works
-  on it can propose that themselves.
+  Asks an agent with this role to split an issue into parts. Only where nobody has it, because
+  whoever works on it can propose that themselves.
   """
-  def ask(scope, issue_id, agent_id) do
+  def ask(scope, issue_id, role) do
     with {:ok, _, _, issue} <- Policy.record(scope, :read, Issue, issue_id),
          {:ok, _, space} <- Policy.space(scope, :work, issue.space_id) do
       Log.write(space.id, fn ->
         with {:ok, actor, space} <- person(scope, space.id) do
           c = Moves.context(space, actor)
           issue = Moves.get!(issue.id)
-          agent = Enum.find(Planning.agents(space), &(&1.id == agent_id))
+          role = Enum.find(Planning.roles(space), &(&1.name == role))
 
           cond do
             issue.finished_at -> {:error, :finished}
             holder = Moves.holder(issue) -> {:error, {:taken, holder.member.name}}
             plan = Planning.pending(issue) -> {:unchanged, plan}
-            agent == nil -> {:error, :not_found}
-            true -> with_events(Planning.ask(c, issue, agent))
+            role == nil -> {:error, :not_found}
+            true -> ask_one(c, issue, role)
           end
         end
       end)
     end
   end
 
+  defp ask_one(c, issue, role) do
+    {agent, came} = Crew.pick(role)
+    {plan, events} = Planning.ask(c, issue, agent)
+    {:ok, plan, came ++ events}
+  end
+
   @doc """
-  Changes a plan before it's approved: `{:member, number, id}` says who does a part, `nil`
-  for anyone, and `{:remove, number}` takes one out. Parts are counted from 1.
+  Changes a plan before it's approved: `{:member, number, id}` says who does a part, as in
+  `Agentboard.Issues.workers/2`, or `nil` for whoever the workflow says, and `{:remove, number}` takes one out. Parts are counted from 1.
 
   `version` is the one that someone saw, here and below. If it changed since, the answer is
   `{:error, :moved}`.
@@ -121,9 +128,7 @@ defmodule Agentboard.Plans do
     do: {:ok, Plan.without(parts, n)}
 
   defp changed(c, parts, {:member, n, member_id}) when n in 1..length(parts)//1 do
-    workers = Repo.all(Policy.members_who(c.space, :work))
-
-    if member_id == nil or Enum.any?(workers, &(&1.id == member_id)),
+    if member_id == nil or Enum.any?(Making.workers(c.space), &(AgentRole.key(&1) == member_id)),
       do: {:ok, List.update_at(parts, n - 1, &Map.put(&1, "member", member_id))},
       else: {:error, :not_found}
   end

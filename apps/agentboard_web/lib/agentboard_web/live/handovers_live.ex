@@ -192,7 +192,7 @@ defmodule AgentboardWeb.HandoversLive do
       about={@branch.issue.id}
       yes={gettext("Stop it")}
     >
-      {after_stop(@branch.issue.ref, @branch.member.name, @back_to)}
+      {after_stop(@branch.issue.ref, @back_to)}
       <span :if={@branch.below != []}>
         {gettext("What it handed over goes on, and nobody waits for that then.")}
       </span>
@@ -212,7 +212,7 @@ defmodule AgentboardWeb.HandoversLive do
       about={@branch.issue.id}
       yes={gettext("Stop all of it")}
     >
-      {after_stop(@branch.issue.ref, @branch.member.name, @back_to)}
+      {after_stop(@branch.issue.ref, @back_to)}
       {gettext("All parts below it are Ready again too. What is finished already stays.")}
     </.confirm>
     """

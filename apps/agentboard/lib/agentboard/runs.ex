@@ -9,7 +9,7 @@ defmodule Agentboard.Runs do
   """
   import Ecto.Query
   alias Agentboard.Events.Log
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{Crew, Member}
   alias Agentboard.{Issues, Policy, Repo, Scope}
   alias Agentboard.Issues.Moves
   alias Agentboard.Runs.{Cost, Run, Runner, Share, Step, TakeOver}
@@ -50,7 +50,8 @@ defmodule Agentboard.Runs do
   def agents(scope) do
     Policy.with_actor(scope, fn actor ->
       members =
-        Repo.all(from m in Policy.known_members(actor), where: m.kind == :agent, order_by: m.name)
+        Repo.all(from m in Policy.known_members(actor), where: m.kind == :agent)
+        |> Enum.sort_by(&Crew.number/1)
 
       running = MapSet.new(Repo.all(from r in Run.going_on(), select: r.member_id))
 

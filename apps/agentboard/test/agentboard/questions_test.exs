@@ -3,7 +3,7 @@ defmodule Agentboard.QuestionsTest do
   use Agentboard.DataCase
   use Oban.Testing, repo: Agentboard.Repo
   import Agentboard.Fixtures
-  alias Agentboard.{Desk, Events, Issues, Jobs, Questions, Spaces}
+  alias Agentboard.{AgentRoles, Desk, Events, Issues, Questions, Spaces}
   alias Agentboard.Issues.{AnswerTime, Claim, Question}
 
   setup do
@@ -188,32 +188,9 @@ defmodule Agentboard.QuestionsTest do
     end
   end
 
-  describe "a job that asks first" do
-    test "asks before it takes an issue", c do
-      {:ok, %{asks: [:work]}} = Jobs.allow(c.sam, "Engineer", "work", :ask)
-      [first, second] = [issue(c.space), issue(c.space)]
-      refute next(c)
-      refute next(c)
-      assert [%{kind: :work, claim_id: nil} = question] = Questions.waiting(c.sam)
-      assert question.issue_id == first.id
-      {:ok, _} = Questions.answer(c.sam, question.id, :no)
-      refute next(c)
-      assert [%{kind: :work} = question] = Questions.waiting(c.sam)
-      assert question.issue_id == second.id
-      {:ok, _} = Questions.answer(c.sam, question.id, :yes)
-      assert {%{issue_id: id}, _} = next(c)
-      assert id == second.id
-    end
-
-    test "doesn't ask about what a person gives it", c do
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "work", :ask)
-      issue = issue(c.space)
-      {:ok, _} = Issues.give(c.sam, issue.id, c.ada.id)
-      assert {%{kind: :work}, _} = next(c)
-    end
-
+  describe "a role that asks first" do
     test "asks once for an issue before it changes files", c do
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "files", :ask)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "files", :ask)
       issue(c.space)
       {_, scope} = next(c)
       assert {:ok, %{files: :read, ask: [:question, :files]}} = Desk.tools(scope)
@@ -225,13 +202,13 @@ defmodule Agentboard.QuestionsTest do
     end
 
     test "only runs what's on the list without asking", c do
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "commands", :ask)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "commands", :ask)
       issue(c.space)
       {_, scope} = next(c)
       assert {:ok, %{commands: [], ask: [:question, :command]}} = Desk.tools(scope)
       # Some things can only be allowed or not.
-      assert {:error, :not_found} = Jobs.allow(c.sam, "Engineer", "post", :ask)
-      {:ok, %{asks: []}} = Jobs.allow(c.sam, "Engineer", "commands", true)
+      assert {:error, :not_found} = AgentRoles.allow(c.sam, "Engineer", "post", :ask)
+      {:ok, %{asks: []}} = AgentRoles.allow(c.sam, "Engineer", "commands", true)
       assert {:ok, %{commands: :any}} = Desk.tools(scope)
     end
   end

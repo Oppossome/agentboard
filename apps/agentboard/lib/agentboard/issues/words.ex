@@ -24,4 +24,15 @@ defmodule Agentboard.Issues.Words do
   end
 
   def tidy(_, _), do: {:error, :invalid}
+
+  @longest_title 80
+
+  @doc "The first line of a text, as a title."
+  def title(text) do
+    line = text |> String.split("\n", parts: 2) |> hd() |> String.trim()
+
+    if String.length(line) > @longest_title,
+      do: String.slice(line, 0, @longest_title - 1) <> "…",
+      else: line
+  end
 end

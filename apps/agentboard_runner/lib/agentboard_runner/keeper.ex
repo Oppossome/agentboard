@@ -12,7 +12,7 @@ defmodule AgentboardRunner.Keeper do
 
   @look 2_000
   @say 10_000
-  @most 4
+  @most 8
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

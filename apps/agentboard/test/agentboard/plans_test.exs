@@ -45,7 +45,7 @@ defmodule Agentboard.PlansTest do
   # The issue, and the plan that the planner made for it.
   defp planned(c, parts \\ parts()) do
     issue = create(c, title: "Large")
-    {:ok, _} = Plans.ask(c.sam, issue.id, c.planner.id)
+    {:ok, _} = Plans.ask(c.sam, issue.id, "Planner")
     {%{kind: :plan}, scope} = next(c)
     {:ok, plan} = Desk.propose(scope, "Two steps", parts)
     {issue, plan}
@@ -59,8 +59,8 @@ defmodule Agentboard.PlansTest do
   describe "asking for a plan" do
     test "the agent reads, proposes parts, and a person makes them issues", c do
       issue = create(c, title: "Large", checklist: ["It's all there"], priority: "high")
-      assert {:ok, [%{name: "pam"}, %{name: "ada"}]} = Plans.agents(c.sam, c.space.id)
-      assert {:ok, %{state: :asked}} = Plans.ask(c.sam, issue.id, c.planner.id)
+      assert {:ok, [%{name: "Planner"}, %{name: "Engineer"}]} = Plans.roles(c.sam, c.space.id)
+      assert {:ok, %{state: :asked}} = Plans.ask(c.sam, issue.id, "Planner")
 
       # Nobody starts on it meanwhile, and only who was asked plans.
       assert {:error, :waits} = Issues.claim(scope(c.agent), issue.id)
@@ -71,7 +71,7 @@ defmodule Agentboard.PlansTest do
       assert {:ok, %{files: :read, ask: []}} = Desk.tools(scope)
       assert {:ok, brief} = Desk.brief(scope)
       assert %{priority: :high, checklist: [%{"text" => "It's all there"}]} = brief.issue
-      assert "ada" in Enum.map(brief.workers, & &1.name)
+      assert Enum.map(brief.workers, & &1.name) == ~w(sam kim Engineer Planner)
 
       parts =
         parts([%{"title" => "Third", "member" => "kim", "checklist" => ["a"], "kind" => "data"}])
@@ -103,7 +103,7 @@ defmodule Agentboard.PlansTest do
     end
 
     test "what isn't right goes back to the agent, in words", c do
-      create(c, []) |> then(&Plans.ask(c.sam, &1.id, c.planner.id))
+      create(c, []) |> then(&Plans.ask(c.sam, &1.id, "Planner"))
       {_, scope} = next(c)
 
       for {parts, about} <- [
@@ -130,10 +130,10 @@ defmodule Agentboard.PlansTest do
 
     test "only where nobody has it, and never by an agent", c do
       issue = create(c, [])
-      assert {:error, :forbidden} = Plans.ask(scope(c.agent), issue.id, c.planner.id)
-      assert {:error, :not_found} = Plans.ask(c.sam, issue.id, c.kim.member.id)
+      assert {:error, :forbidden} = Plans.ask(scope(c.agent), issue.id, "Planner")
+      assert {:error, :not_found} = Plans.ask(c.sam, issue.id, "Reviewer")
       {:ok, _} = Issues.claim(c.kim, issue.id)
-      assert {:error, {:taken, "kim"}} = Plans.ask(c.sam, issue.id, c.planner.id)
+      assert {:error, {:taken, "kim"}} = Plans.ask(c.sam, issue.id, "Planner")
     end
 
     test "whoever takes the issue ends it", c do
@@ -145,7 +145,7 @@ defmodule Agentboard.PlansTest do
 
     test "after three failures nobody waits for it any more", c do
       issue = create(c, [])
-      {:ok, _} = Plans.ask(c.sam, issue.id, c.planner.id)
+      {:ok, _} = Plans.ask(c.sam, issue.id, "Planner")
 
       for left <- 2..0//-1 do
         {run, scope} = next(c)
@@ -158,21 +158,21 @@ defmodule Agentboard.PlansTest do
       assert %{plan: %{state: :withdrawn}, waits?: false} = get(c, issue)
       assert [%{kind: "plan_failed", body: %{"reason" => "It broke."}}] = Issues.notices(c.sam)
       # Asked once more, it starts afresh.
-      {:ok, _} = Plans.ask(c.sam, issue.id, c.planner.id)
+      {:ok, _} = Plans.ask(c.sam, issue.id, "Planner")
       assert {%{kind: :plan}, _} = next(c)
     end
 
     test "someone can stop it, or the agent leaves", c do
       issue = create(c, [])
-      {:ok, _} = Plans.ask(c.sam, issue.id, c.planner.id)
+      {:ok, _} = Plans.ask(c.sam, issue.id, "Planner")
       {run, scope} = next(c)
       assert :ok = Runs.stop(c.sam, run.id)
       refute Desk.alive?(scope)
       assert %{plan: %{state: :withdrawn}} = get(c, issue)
 
-      {:ok, _} = Plans.ask(c.sam, issue.id, c.planner.id)
+      {:ok, _} = Plans.ask(c.sam, issue.id, "Planner")
       {_, scope} = next(c)
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.planner.id)
+      let_go(c.space, c.planner)
       refute Desk.alive?(scope)
       assert %{plan: %{state: :withdrawn}, waits?: false} = get(c, issue)
     end
@@ -186,9 +186,9 @@ defmodule Agentboard.PlansTest do
       assert [%{"title" => "First"}, %{"title" => "Third", "after" => [1]}] = new.parts
       assert {:error, :moved} = Plans.approve(c.kim, plan.id, plan.version)
 
-      assert {:ok, new} = Plans.change(c.sam, plan.id, new.version, {:member, 2, c.agent.id})
+      assert {:ok, new} = Plans.change(c.sam, plan.id, new.version, {:member, 2, "role:Engineer"})
       {:ok, _} = Plans.approve(c.sam, plan.id, new.version)
-      assert %{parts: [_, %{for: %{name: "ada"}}]} = get(c, issue)
+      assert %{parts: [_, %{agent_role: "Engineer"}]} = get(c, issue)
 
       assert {:error, :moved} = Plans.change(c.sam, plan.id, new.version, {:remove, 1})
     end

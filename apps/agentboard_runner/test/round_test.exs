@@ -6,7 +6,7 @@ defmodule AgentboardRunner.RoundTest do
   use Agentboard.DataCase
   import Agentboard.Fixtures
   import AgentboardRunner.FakeModel, only: [uses: 1, results: 1]
-  alias Agentboard.{Desk, Issues, Jobs, Questions, Runs, Spaces, Workflows}
+  alias Agentboard.{AgentRoles, Desk, Issues, Questions, Runs, Spaces, Workflows}
   alias AgentboardRunner.{FakeModel, Project, Sandbox, Worker}
 
   @moduletag :tmp_dir
@@ -93,8 +93,8 @@ defmodule AgentboardRunner.RoundTest do
         assert user["content"] =~ "Add right"
         names = Enum.map(request["tools"], & &1["function"]["name"])
 
-        assert ~w(list_files read_file search run search_knowledge propose_knowledge list_artifacts
-                 read_artifact show_changes approve send_back pass_on) ==
+        assert ~w(list_files read_file search run search_knowledge propose_knowledge remember
+                 correct_note list_artifacts read_artifact show_changes approve send_back pass_on) ==
                  names
 
         uses([
@@ -165,7 +165,7 @@ defmodule AgentboardRunner.RoundTest do
     setup c do
       use_workflow(c, "No review")
       bob = agent(name: "bob", model: "a/model")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, bob.id)
+      {:ok, _} = bring_in(c.space, bob)
       for _ <- 1..2, do: issue(c.space)
       :ok
     end
@@ -276,7 +276,7 @@ defmodule AgentboardRunner.RoundTest do
     setup c do
       use_workflow(c, "No review")
       [bob, cyd] = for n <- ~w(bob cyd), do: agent(name: n, model: "a/model")
-      for m <- [bob, cyd], do: {:ok, _} = Spaces.bring_in(c.sam, c.space.id, m.id)
+      for m <- [bob, cyd], do: {:ok, _} = bring_in(c.space, m)
       whole = %{title: "Shop", kind: "feature", member: c.ada.id}
       {:ok, _} = Issues.create(c.sam, c.space.id, whole)
       %{bob: bob, cyd: cyd}
@@ -298,7 +298,7 @@ defmodule AgentboardRunner.RoundTest do
       script([
         fn request ->
           assert "hand_over" in Enum.map(request["tools"], & &1["function"]["name"])
-          assert content(request) =~ ~s("name": "cyd")
+          assert content(request) =~ ~s("name": "Engineer")
           assert content(request) =~ "each step needs up to $0.01"
 
           uses([
@@ -309,7 +309,7 @@ defmodule AgentboardRunner.RoundTest do
         end,
         fn request ->
           assert [_, _, "Issue 1: member has to be one of helpers."] = results(request)
-          uses(hand_over([part("Cart", "bob"), part("Pay", "cyd")]))
+          uses(hand_over([part("Cart", "Engineer"), part("Pay", "Engineer")]))
         end
       ])
 
@@ -351,7 +351,7 @@ defmodule AgentboardRunner.RoundTest do
 
     test "can be finished without a change of its own, and that is checked", c do
       use_workflow(c, "Build and review")
-      script([uses(hand_over([part("Cart", "bob")]))])
+      script([uses(hand_over([part("Cart", "Engineer")]))])
       assert step(c) == {:work, c.ada.id}
 
       script([
@@ -377,7 +377,7 @@ defmodule AgentboardRunner.RoundTest do
     end
 
     test "gets a part back when its money is used up", c do
-      script([uses(hand_over([part("Cart", "bob", 0.01)]))])
+      script([uses(hand_over([part("Cart", "Engineer", 0.01)]))])
       assert step(c) == {:work, c.ada.id}
       FakeModel.cost(%{request: 0.02})
       assert step(c) == {:work, c.bob.id}
@@ -389,7 +389,7 @@ defmodule AgentboardRunner.RoundTest do
     end
 
     test "gets nothing new into its copy if nothing is new", c do
-      script([uses(hand_over([part("Look", "bob")])), uses(hand_in())])
+      script([uses(hand_over([part("Look", "Engineer")])), uses(hand_in())])
       assert step(c) == {:work, c.ada.id}
       assert step(c) == {:work, c.bob.id}
       # Without a commit a person checks it, and here nobody has to.
@@ -438,7 +438,7 @@ defmodule AgentboardRunner.RoundTest do
     end
 
     test "only reads before a person said that it may change files", c do
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "files", :ask)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "files", :ask)
       issue(c.space)
 
       script([

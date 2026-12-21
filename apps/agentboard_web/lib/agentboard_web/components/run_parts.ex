@@ -1,6 +1,7 @@
 defmodule AgentboardWeb.RunParts do
   @moduledoc "What an agent does, how that went and what it costs, in words."
   use AgentboardWeb, :html
+  alias AgentboardWeb.PeopleParts
 
   @doc "Whether someone can stop the work on an issue, or a run, in the space it's in."
   def may_stop?(scope, %{space_id: space_id}) do
@@ -30,29 +31,26 @@ defmodule AgentboardWeb.RunParts do
   end
 
   defp state(%{running?: true}), do: :running
-  defp state(%{member: %{model: nil}}), do: :no_model
   defp state(%{run: %{state: state}}) when state in [:paused, :failed], do: state
   defp state(_), do: :free
 
   defp state_name(:running), do: gettext("Running")
   defp state_name(:paused), do: gettext("Paused")
   defp state_name(:failed), do: gettext("Failed")
-  defp state_name(:no_model), do: gettext("No model yet")
   defp state_name(:free), do: gettext("Not running")
 
   @doc """
   What happens to the work on an issue when it's stopped. `back_to` is the agent that gets it
   back because it had handed it over, see `Agentboard.Handovers.of_issue/2`.
   """
-  def after_stop(ref, name, nil) do
+  def after_stop(ref, nil) do
     gettext(
-      "%{ref} is Ready again, with its notes and all changes. %{name} doesn't take it again by itself.",
-      ref: ref,
-      name: name
+      "%{ref} is Ready again, with its notes and all changes. No agent takes it again by itself.",
+      ref: ref
     )
   end
 
-  def after_stop(ref, _, back_to) do
+  def after_stop(ref, back_to) do
     gettext(
       "%{ref} goes back to %{name}, who handed it over, with its notes and all changes.",
       ref: ref,
@@ -125,13 +123,21 @@ defmodule AgentboardWeb.RunParts do
   def not_ready(:no_project),
     do: gettext("This space has no project for its agents yet. The README says how to add one.")
 
-  @doc "Why an agent that has an issue isn't working on it right now."
-  def idle(%{model: nil} = agent, _, _),
-    do: gettext("%{name} has no model yet. The owner chooses one under People.", name: agent.name)
+  @doc """
+  Why an agent that has an issue isn't working on it right now. `crews` are the agent roles in
+  its space, see `Agentboard.Spaces.agent_roles/2`.
+  """
+  def idle(agent, ready, run, crews) do
+    crew = Enum.find(crews, &(&1.role.name == agent.job))
 
-  def idle(_, ready, _) when ready != :ready, do: not_ready(ready)
-  def idle(_, _, %{state: state, reason: reason}) when state in [:paused, :failed], do: reason
-  def idle(agent, _, _), do: gettext("%{name} starts in a moment.", name: agent.name)
+    cond do
+      ready != :ready -> not_ready(ready)
+      crew && crew.lacks -> PeopleParts.why_not(agent.job, crew.lacks)
+      match?(%{state: state} when state in [:paused, :failed], run) -> run.reason
+      crew && crew.full? -> PeopleParts.why_not(agent.job, :full)
+      true -> gettext("%{name} starts in a moment.", name: agent.name)
+    end
+  end
 
   @doc "Why a test run or a merge doesn't happen right now, or `nil` while it does."
   def held_up(ready, _) when ready != :ready, do: not_ready(ready)

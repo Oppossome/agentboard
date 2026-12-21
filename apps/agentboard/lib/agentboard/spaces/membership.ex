@@ -8,17 +8,17 @@ defmodule Agentboard.Spaces.Membership do
   alias Agentboard.Repo
   alias Agentboard.Spaces.Role
 
-  @doc "Puts someone in a space, in their first role. Returns 0 if they were in it, or 1."
+  @doc "Puts a person in a space, in their first role. Returns 0 if they were in it, or 1."
   def add(space, member) do
     row = %{
       space_id: Ecto.UUID.dump!(space.id),
       member_id: Ecto.UUID.dump!(member.id),
-      role: Role.first(member),
+      role: Role.first(),
       from_number: Log.last_number(space.id),
       inserted_at: DateTime.utc_now()
     }
 
-    {count, _} = Repo.insert_all("space_members", [row], on_conflict: :nothing)
+    {count, _} = Repo.insert_all("space_people", [row], on_conflict: :nothing)
     count
   end
 
@@ -26,11 +26,14 @@ defmodule Agentboard.Spaces.Membership do
   def make_lead(space, member) do
     space = space |> Ecto.Changeset.change(lead_id: member.id) |> Repo.update!()
     # They don't get an older role back when they hand it over again.
-    Repo.update_all(row("space_members", space, member), set: [role: "member"])
+    Repo.update_all(row("space_people", space, member), set: [role: "member"])
     space
   end
 
-  @doc "The row of a member in a table about a space, as a query."
+  @doc """
+  The row of a person in a table about a space, as a query. To change who is in it, use
+  `space_people`. In `space_members` are the agents too, and it can only be read.
+  """
   def row(table, space, member) do
     from r in table,
       where:

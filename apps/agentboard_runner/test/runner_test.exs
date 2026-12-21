@@ -3,7 +3,7 @@ defmodule AgentboardRunner.RunnerTest do
   use Agentboard.DataCase
   import Agentboard.Fixtures
   import AgentboardRunner.FakeModel, only: [says: 1, uses: 1, uses: 2, results: 1]
-  alias Agentboard.{Chats, Desk, Issues, Jobs, Members, Runs, Spaces}
+  alias Agentboard.{AgentRoles, Chats, Desk, Issues, Runs, Spaces}
   alias Agentboard.Runs.{Cost, Run}
   alias AgentboardRunner.{FakeModel, Keeper, Project, Sandbox, Worker}
 
@@ -31,8 +31,8 @@ defmodule AgentboardRunner.RunnerTest do
   end
 
   # Nothing of the project is needed for these.
-  @shares ~w(search_knowledge propose_knowledge list_artifacts read_artifact publish_artifact
-             change_artifact)
+  @shares ~w(search_knowledge propose_knowledge remember correct_note list_artifacts read_artifact
+             publish_artifact change_artifact)
 
   defp names(request), do: Enum.map(request["tools"], & &1["function"]["name"])
 
@@ -72,7 +72,7 @@ defmodule AgentboardRunner.RunnerTest do
         assert system["content"] =~ "You are ada"
 
         assert system["content"] =~
-                 "Your job is Engineer. The owner says it's for this: Builds what's planned"
+                 "Your role is Engineer. The owner says it's for this: Builds what's planned"
 
         assert user["content"] =~ "Add, don"
         assert user["content"] =~ "2 3 is 5"
@@ -155,7 +155,7 @@ defmodule AgentboardRunner.RunnerTest do
       script([
         fn request ->
           assert "run" in names.(request)
-          {:ok, _} = Jobs.allow(c.sam, "Engineer", "commands", false)
+          {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "commands", false)
           # It was allowed when it was asked, and isn't any more.
           uses({"run", %{command: "echo x > made"}})
         end,
@@ -163,7 +163,7 @@ defmodule AgentboardRunner.RunnerTest do
           assert ["You aren't allowed to use run here."] = results(request)
           refute "run" in names.(request)
           assert "write_file" in names.(request)
-          {:ok, _} = Jobs.allow(c.sam, "Engineer", "commands", true)
+          {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "commands", true)
           rules = %{commands: :list, command_list: ["sh test.sh"]}
           {:ok, _} = Spaces.change_settings(c.sam, c.space.id, rules)
 
@@ -183,7 +183,8 @@ defmodule AgentboardRunner.RunnerTest do
         fn request ->
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
 
-          assert @shares ++ ~w(write_message propose_split hand_in give_back ask call_meeting) ==
+          assert @shares ++
+                   ~w(write_message propose_split hand_over hand_in give_back ask call_meeting) ==
                    names.(request)
 
           uses({"give_back", %{reason: "I can't do anything"}})
@@ -199,7 +200,7 @@ defmodule AgentboardRunner.RunnerTest do
 
     test "can be commands without files, and then nothing is handed in", c do
       issue(c.space)
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "files", false)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "files", false)
       {:ok, _} = Issues.give(c.sam, List.first(Repo.all(Agentboard.Issues.Issue)).id, c.agent.id)
 
       script([
@@ -219,7 +220,7 @@ defmodule AgentboardRunner.RunnerTest do
 
       script([
         fn _ ->
-          {:ok, _} = Spaces.remove(c.sam, c.space.id, c.agent.id)
+          let_go(c.space, c.agent)
           uses([{"write_file", %{path: "made", text: "x"}}, {"hand_in", %{summary: "x"}}])
         end
       ])
@@ -293,21 +294,21 @@ defmodule AgentboardRunner.RunnerTest do
     test "a request that could cost too much is never sent", c do
       issue(c.space)
       script([uses({"give_back", %{reason: "x"}})])
-      {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{dollars: "0.01"})
+      {:ok, _} = AgentRoles.change(c.sam, "Engineer", %{dollars: "0.01"})
       # A thousand tokens of answer cost more than that.
       FakeModel.cost(%{completion: 0.000011})
-      assert %{state: :paused, reason: "It spent" <> _} = work(c)
+      assert %{state: :paused, reason: "Its role spent" <> _} = work(c)
       assert FakeModel.asked() == []
       assert Cost.today(member_id: c.agent.id) == 0
 
       FakeModel.cost(%{completion: 0.0000001})
-      {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{dollars: "0.02"})
+      {:ok, _} = AgentRoles.change(c.sam, "Engineer", %{dollars: "0.02"})
       assert %{state: :finished} = work(c)
     end
 
     test "it never spends more, whatever happens", c do
       issue(c.space)
-      {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{dollars: "0.005"})
+      {:ok, _} = AgentRoles.change(c.sam, "Engineer", %{dollars: "0.005"})
       # Each request really costs all that it could.
       dear = fn request ->
         about = %{prompt: 0.0, completion: 0.000001, request: 0.0, context: 100_000}
@@ -481,6 +482,47 @@ defmodule AgentboardRunner.RunnerTest do
 
   defp endless(n), do: uses({"run", %{command: "setsid sleep #{n} & sleep #{n}"}})
 
+  test "what one agent remembers, the next one of its role reads and can correct", c do
+    issue(c.space)
+    note = "The tests need sh, not bash"
+
+    script([
+      uses([{"remember", %{text: note}}, {"give_back", %{reason: "x"}}]),
+      fn request ->
+        [system, user] = request["messages"]
+        # Another agent, and it's no instruction for this one either.
+        refute system["content"] =~ note
+        assert user["content"] =~ note
+        [_, id] = Regex.run(~r/"id": "([0-9a-f-]{36})",\s+"text": "The tests/, user["content"])
+        wrong = %{note: id, edits: 7, text: "x"}
+        right = %{note: id, edits: 0, text: "The tests need bash"}
+
+        uses([
+          {"remember", %{text: note}},
+          {"correct_note", wrong},
+          {"correct_note", right}
+        ])
+      end,
+      fn request ->
+        assert [
+                 "Your role has a note like that" <> _,
+                 "Someone else changed it" <> _,
+                 "Corrected."
+               ] =
+                 results(request)
+
+        uses({"give_back", %{reason: "x"}})
+      end
+    ])
+
+    assert %{state: :finished, member_id: first} = work(c)
+    assert %{state: :finished, member_id: second} = work(c)
+    assert first != second
+
+    assert {:ok, %{notes: [%{text: "The tests need bash", member: %{name: "ada"}}]}} =
+             Agentboard.Notes.list(c.sam, "Engineer")
+  end
+
   test "stopping a run ends what it started, and the issue is Ready again", c do
     issue(c.space)
     n = number()
@@ -521,7 +563,7 @@ defmodule AgentboardRunner.RunnerTest do
 
   test "the copy of a review that was stopped is gone too", c do
     rex = agent(name: "rex", model: "a/model", job: "Reviewer")
-    {:ok, _} = Spaces.bring_in(c.sam, c.space.id, rex.id)
+    {:ok, _} = bring_in(c.space, rex)
     issue(c.space)
     n = number()
 

@@ -83,7 +83,7 @@ defmodule Agentboard.Workflow do
 
       "One approval" ->
         new([
-          work("build", "In progress", "final", ""),
+          agent(work("build", "In progress", "final", ""), "Engineer"),
           person("final", "Approval", "done", "build", "Is this finished?")
         ])
 
@@ -103,7 +103,7 @@ defmodule Agentboard.Workflow do
         ])
 
       "No review" ->
-        new([work("build", "In progress", "done", "")])
+        new([agent(work("build", "In progress", "done", ""), "Engineer")])
 
       _ ->
         nil
@@ -127,7 +127,7 @@ defmodule Agentboard.Workflow do
 
   defp build do
     text = "Follow the brief. Run the tests before you hand it in."
-    work("build", "Building", "review", text)
+    "build" |> work("Building", "review", text) |> agent("Engineer")
   end
 
   defp review(pass) do
@@ -158,6 +158,18 @@ defmodule Agentboard.Workflow do
 
   defp only_tests, do: %Automation{on: :enter, at: "review", kind: "chore", action: :tests}
   defp tell(at), do: %Automation{on: :wait, at: at, action: :tell}
+
+  @doc "The same workflow, where people do the work of agent roles that aren't among `roles`."
+  def with_people(flow, roles) do
+    stages =
+      for stage <- flow.stages do
+        if stage.type == :work and stage.who == :agent and stage.job not in roles,
+          do: %{stage | who: :person, job: ""},
+          else: stage
+      end
+
+    %{flow | stages: stages}
+  end
 
   ## Where an issue goes
 
@@ -386,8 +398,7 @@ defmodule Agentboard.Workflow do
   defp who_ok?(%{who: :agent, job: job, type: type}) when type in [:work, :check],
     do: String.trim(job) != "" and String.length(job) <= 40
 
-  defp who_ok?(%{who: who, type: :check}), do: who == :person
-  defp who_ok?(%{who: who}), do: who == :anyone
+  defp who_ok?(%{who: who}), do: who == :person
 
   defp limit_ok?(%{type: :check, who: :agent, limit: limit}),
     do: is_integer(limit) and limit in 1..@most_failures
@@ -458,7 +469,7 @@ defmodule Agentboard.Workflow do
     %{flow | stages: stages, automations: Enum.reject(flow.automations, drop?)}
   end
 
-  # An agent's check needs a limit, and only an agent has a job.
+  # An agent's check needs a limit, and only agents have a role.
   defp tidy(%{type: :check, who: :agent} = stage), do: %{stage | limit: stage.limit || 3}
   defp tidy(%{who: :agent} = stage), do: stage
   defp tidy(stage), do: %{stage | job: "", limit: nil, tests: false}
@@ -615,7 +626,7 @@ defmodule Agentboard.Workflow do
 
   @words %{
     type: [:wait, :work, :check, :done],
-    who: [:anyone, :person, :agent],
+    who: [:person, :agent],
     on: [:pass, :fail, :enter, :wait, :stuck],
     action: [:send, :tell, :tests, :ask, :meet]
   }

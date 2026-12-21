@@ -10,6 +10,7 @@ defmodule Agentboard.Issues.Planning do
   import Ecto.Query
   alias Agentboard.Events.Event
   alias Agentboard.Issues.{Asking, Claim, Issue, Making, Moves, Plan}
+  alias Agentboard.Members.Crew
   alias Agentboard.{Policy, Repo}
   alias Agentboard.Runs.Run
 
@@ -25,11 +26,14 @@ defmodule Agentboard.Issues.Planning do
   @doc "The plan for an issue that isn't decided yet, or `nil`."
   def pending(issue), do: Repo.one(from p in Plan.pending(), where: p.issue_id == ^issue.id)
 
-  @doc "The agents that can plan in a space, those with that job first."
-  def agents(space) do
-    Repo.all(Policy.agents_who(space, :work))
-    |> Enum.sort_by(&(&1.job != "Planner"))
+  @doc "The agent roles that can plan in a space, the Planner first."
+  def roles(space) do
+    for({role, _} <- Crew.let_in(space), able?(role, space), do: role)
+    |> Enum.sort_by(&(&1.name != "Planner"))
   end
+
+  defp able?(role, space),
+    do: :propose in role.allows and Crew.lacks(role, space, nil) in [nil, :no_money]
 
   @doc "A person asks an agent to split an issue."
   def ask(c, issue, agent) do
@@ -200,6 +204,7 @@ defmodule Agentboard.Issues.Planning do
   """
   def settle(c) do
     workers = from m in Policy.members_who(c.space, :work), select: m.id
+    planners = from m in Policy.agents_who(c.space, :propose), select: m.id
     here = from p in Plan.pending(), where: p.space_id == ^c.space.id, order_by: p.inserted_at
 
     Repo.update_all(
@@ -211,7 +216,7 @@ defmodule Agentboard.Issues.Planning do
     )
 
     never =
-      Repo.all(from p in here, where: p.state == :asked and p.member_id not in subquery(workers))
+      Repo.all(from p in here, where: p.state == :asked and p.member_id not in subquery(planners))
 
     for plan <- never do
       plan |> change(state: :withdrawn) |> Repo.update!()

@@ -93,7 +93,7 @@ defmodule Agentboard.NotificationsTest do
     test "work that can't go on without them", c do
       on(c.sam)
       agent = agent()
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, agent.id)
+      bring_in(c.space, agent)
       issue = issue(c.space)
 
       Repo.insert!(%Issues.Question{

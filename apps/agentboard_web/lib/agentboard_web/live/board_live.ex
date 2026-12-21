@@ -9,6 +9,7 @@ defmodule AgentboardWeb.BoardLive do
   import AgentboardWeb.QuestionParts, only: [answered_questions: 1, ask_form: 1, question: 1]
   import AgentboardWeb.MeetingParts, only: [meeting_now: 1, meeting_results: 1]
   import AgentboardWeb.KnowledgeParts, only: [knowledge: 1]
+  import AgentboardWeb.PeopleParts, only: [why_not: 2]
   import AgentboardWeb.PlanParts, only: [plan: 1]
 
   alias Agentboard.{
@@ -101,7 +102,9 @@ defmodule AgentboardWeb.BoardLive do
          {:ok, workers} <- Issues.workers(scope, id),
          {:ok, ready} <- Runs.readiness(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
-         {:ok, planners} <- Plans.agents(scope, id),
+         {:ok, planners} <- Plans.roles(scope, id),
+         {:ok, crews} <- Spaces.agent_roles(scope, id),
+         {:ok, for_agents} <- Issues.for_agents(scope, id),
          {:ok, epics} <- Epics.list(scope, id),
          {:ok, board} <- Issues.board(scope, id) do
       assign(socket,
@@ -111,14 +114,22 @@ defmodule AgentboardWeb.BoardLive do
         ready: ready,
         chats: chats,
         planners: planners,
+        crews: crews,
+        for_agents: for_agents,
         epics: epics,
         board: board,
-        names: Map.new(members, &{&1.id, &1.name}),
+        names: names(members, workers),
         stages: Map.new(board.workflow.stages, &{&1.id, &1.name})
       )
     else
       {:error, _} -> leave_hidden(socket)
     end
+  end
+
+  # Members by their id, and agent roles by what stands for one of its agents.
+  defp names(members, workers) do
+    roles = for {"role:" <> _ = key, who} <- workers, do: {key, QuestionParts.name(who)}
+    Map.new(roles ++ Enum.map(members, &{&1.id, &1.name}))
   end
 
   defp open(%{redirected: redirected} = socket, _) when redirected != nil, do: socket
@@ -257,6 +268,14 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("give", %{"member" => ""}, socket), do: {:noreply, socket}
 
+  def handle_event("give", %{"member" => "role:" <> name = key}, socket) do
+    act(
+      socket,
+      &Issues.give(&1, &2.id, key),
+      &gettext("%{ref} is for an agent with the role %{role} now", ref: &1.ref, role: name)
+    )
+  end
+
   def handle_event("give", %{"member" => member_id}, socket) do
     act(socket, &Issues.give(&1, &2.id, member_id), fn issue ->
       name = socket.assigns.names[member_id]
@@ -364,10 +383,11 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("ask-for-plan", %{"member" => ""}, socket), do: {:noreply, socket}
 
-  def handle_event("ask-for-plan", %{"member" => member_id}, socket) do
-    act(socket, &Plans.ask(&1, &2.id, member_id), fn _ ->
-      gettext("%{name} makes a plan. Nothing starts before someone approves it.",
-        name: socket.assigns.names[member_id]
+  def handle_event("ask-for-plan", %{"member" => role}, socket) do
+    act(socket, &Plans.ask(&1, &2.id, role), fn _ ->
+      gettext(
+        "An agent with the role %{role} makes a plan. Nothing starts before someone approves it.",
+        role: role
       )
     end)
   end
@@ -667,7 +687,7 @@ defmodule AgentboardWeb.BoardLive do
                 others(@workers, @current_scope)
             }
           />
-          <span :if={@ready != :ready && Enum.any?(@workers, &(&1.kind == :agent))} class="d">
+          <span :if={@ready != :ready && @crews != []} class="d">
             {not_ready(@ready)}
           </span>
         </div>
@@ -788,6 +808,7 @@ defmodule AgentboardWeb.BoardLive do
             asking={i.id in @board.asking}
             meeting={i.id in @board.meeting}
             waits={Map.get(@board.waits, i.id, [])}
+            for_agents={@for_agents[i.id]}
             parts={@board.parts[i.id]}
             plan={@board.plans[i.id]}
             under={under(i, @refs, @titles, @within)}
@@ -851,14 +872,8 @@ defmodule AgentboardWeb.BoardLive do
   end
 
   # Everyone else who can work here, people first.
-  defp others(workers, scope) do
-    {people, agents} =
-      workers
-      |> Enum.reject(&(&1.id == scope.member.id))
-      |> Enum.split_with(&(&1.kind == :person))
-
-    Enum.map(people ++ agents, &{QuestionParts.name(&1), &1.id})
-  end
+  defp others(workers, scope),
+    do: for({key, who} <- workers, key != scope.member.id, do: {QuestionParts.name(who), key})
 
   defp kind_hint(workflow) do
     if Enum.all?(Workflow.strict_kinds(), &Workflow.safe?(workflow, &1)),
@@ -891,7 +906,15 @@ defmodule AgentboardWeb.BoardLive do
       skip: assigns.skip,
       skipping: skipping,
       skipping?: assigns.skipping?,
-      others: Enum.reject(reviewers ++ assigns.open.agents, &(&1.id in [me, issue.reviewer_id])),
+      others:
+        any_agent(assigns) ++
+          for(
+            m <- reviewers ++ assigns.open.agents,
+            m.id not in [me, issue.reviewer_id],
+            do: {m.name, m.id}
+          ),
+      crews: assigns.crews,
+      for_agents: assigns.for_agents[issue.id],
       workers: workers,
       ready: assigns.ready,
       me: me,
@@ -903,7 +926,7 @@ defmodule AgentboardWeb.BoardLive do
       open: assigns.open,
       stages: assigns.stages,
       epics: assigns.epics,
-      planners: Enum.map(assigns.planners, &{gettext("Ask %{name}", name: &1.name), &1.id}),
+      planners: Enum.map(assigns.planners, &{gettext("Ask %{name}", name: &1.name), &1.name}),
       workers_and_me: [{gettext("Me"), me} | workers],
       after_options: after_options(assigns),
       editing?: assigns.editing?,
@@ -914,6 +937,10 @@ defmodule AgentboardWeb.BoardLive do
       again: assigns.again
     }
   end
+
+  # Whichever agent of the role that checks it here has time.
+  defp any_agent(%{open: %{checker: nil}}), do: []
+  defp any_agent(%{open: %{checker: role}}), do: QuestionParts.choices([role])
 
   # What it could come after. Agentboard refuses what would go round in a circle.
   defp after_options(%{open: open, board: board}) do
@@ -953,6 +980,8 @@ defmodule AgentboardWeb.BoardLive do
   attr :open, :map, required: true, doc: "what `Agentboard.Issues.get/3` returned"
   attr :stages, :map, required: true, doc: "the name of each stage, by its id"
   attr :epics, :list, required: true
+  attr :crews, :list, required: true, doc: "as `Agentboard.Spaces.agent_roles/2` returns them"
+  attr :for_agents, :any, required: true, doc: "its role and why nobody starts, or `nil`"
   attr :planners, :list, required: true, doc: "who can make a plan, as options"
   attr :workers_and_me, :list, required: true
   attr :after_options, :list, required: true
@@ -1033,7 +1062,7 @@ defmodule AgentboardWeb.BoardLive do
       <span :if={!@running?} class="d">
         {if @handed.waits? && !@issue.waiting,
           do: gettext("It handed over parts, and goes on when all of them are finished."),
-          else: idle(@agent, @ready, @run)}
+          else: idle(@agent, @ready, @run, @crews)}
       </span>
     </.link>
     <.by_itself :if={@issue.waiting in [:tests, :merge]} issue={@issue} ready={@ready} task={@task} />
@@ -1153,6 +1182,9 @@ defmodule AgentboardWeb.BoardLive do
     </div>
 
     <p :if={waits_why(@open, @stage)} id="waits" class="box">{waits_why(@open, @stage)}</p>
+    <p :if={@for_agents && !waits_why(@open, @stage)} id="for-agents" class="box">
+      {starts(@for_agents, @ready)}
+    </p>
     <div :if={@stage.type == :wait && :work in @space.may} class="acts">
       <.button id="claim" class="btn small primary" phx-click="claim">{gettext("Take it")}</.button>
       <.pick
@@ -1307,6 +1339,16 @@ defmodule AgentboardWeb.BoardLive do
   end
 
   defp waits_why(_, _), do: nil
+
+  # When an agent takes it, or why none does.
+  defp starts({role, nil}, :ready),
+    do:
+      gettext("An agent with the role %{role} takes it soon. A person can take it too.",
+        role: role
+      )
+
+  defp starts({_, nil}, ready), do: not_ready(ready)
+  defp starts({role, why}, _), do: why_not(role, why)
 
   defp newest_run(%{runs: runs}, fits?), do: runs |> Enum.reverse() |> Enum.find(fits?)
 
@@ -1529,7 +1571,7 @@ defmodule AgentboardWeb.BoardLive do
       event="ask"
       name="member"
       saved=""
-      options={[{gettext("Someone else knows better…"), ""} | Enum.map(@others, &{&1.name, &1.id})]}
+      options={[{gettext("Someone else knows better…"), ""} | @others]}
       label={gettext("Pass it on")}
     />
     """

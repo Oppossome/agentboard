@@ -2,7 +2,7 @@ defmodule Agentboard.DeskTest do
   @moduledoc "How a runner gets work for agents, and how that ends."
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Chats, Desk, Events, Issues, Members, Runs, Spaces, Workflow, Workflows}
+  alias Agentboard.{Chats, Desk, Events, Issues, Runs, Spaces, Workflow, Workflows}
   alias Agentboard.Runs.{Cost, Run, Runner}
 
   setup do
@@ -45,12 +45,12 @@ defmodule Agentboard.DeskTest do
       # One thing at a time.
       refute next(c.space)
       other = agent(name: "bob", model: "a/model")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)
+      bring_in(c.space, other)
       assert {%{issue_id: id}, _} = next(c.space)
       assert id == second.id
     end
 
-    test "nothing new until what it handed in is merged", c do
+    test "something new while others look at what it handed in", c do
       [first, second] = [issue(c.space), issue(c.space)]
       {%{issue_id: id}, scope} = next(c.space)
       assert id == first.id
@@ -65,27 +65,22 @@ defmodule Agentboard.DeskTest do
       {:ok, _} = Desk.hand_in(scope, change)
 
       # While a person checks it.
-      refute next(c.space)
+      assert {%{issue_id: id} = run, _} = next(c.space)
+      assert {id, run.member_id} == {second.id, c.agent.id}
       {:ok, %{issue: issue}} = Issues.get(c.sam, c.space.id, first.number)
       {:ok, _} = Issues.result(c.sam, issue.id, issue.turn, :passed)
-
-      # While it is merged.
-      assert {%{kind: :merge}, merge} = next(c.space)
+      assert {%{kind: :merge}, _} = next(c.space)
       refute next(c.space)
-      {:ok, _} = Desk.done(merge, {:merged, String.duplicate("b", 40)})
-
-      assert {%{issue_id: id}, _} = next(c.space)
-      assert id == second.id
     end
 
-    test "not without a model, a project, a sandbox, the permission or the right job", c do
+    test "not without a model, a project, a sandbox, files or the right role", c do
       issue(c.space)
       refute next(c.space, projects: ["XX"])
       refute next(c.space, sandbox: false)
 
-      Repo.update!(change(c.agent, model: nil))
+      role("Engineer", model: nil)
       refute next(c.space)
-      Repo.update!(change(Repo.reload!(c.agent), model: "a/model"))
+      role("Engineer", model: "a/model")
 
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{files: false})
       refute next(c.space)
@@ -95,7 +90,9 @@ defmodule Agentboard.DeskTest do
       {:ok, %{version: version}} = Workflows.get(c.sam, c.space.id)
       {:ok, _} = Workflows.save(c.sam, c.space.id, version, flow)
       refute next(c.space)
-      {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{job: "Designer"})
+      role("Designer", model: "a/model")
+      refute next(c.space)
+      {:ok, _} = Spaces.let_in_role(c.sam, c.space.id, "Designer")
       assert {_, _} = next(c.space)
     end
 
@@ -123,9 +120,9 @@ defmodule Agentboard.DeskTest do
       assert {:error, {:taken, "sam"}} = Issues.give(c.sam, issue.id, c.agent.id)
     end
 
-    test "it's told what the owner says its job is for", c do
+    test "it's told what the owner says its role is for", c do
       issue(c.space)
-      {:ok, _} = Agentboard.Jobs.describe(c.sam, "Engineer", "Builds it simply")
+      {:ok, _} = Agentboard.AgentRoles.change(c.sam, "Engineer", %{about: "Builds it simply"})
       assert {_, scope} = next(c.space)
       assert {:ok, %{job: "Engineer", job_about: "Builds it simply"}} = Desk.brief(scope)
     end
@@ -225,7 +222,7 @@ defmodule Agentboard.DeskTest do
 
     test "agents don't answer each other, nor what was written long ago", c do
       other = agent(name: "bob")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)
+      bring_in(c.space, other)
       post(scope(other), c.space, "@ada hello")
       refute next(c.space)
 
@@ -271,10 +268,8 @@ defmodule Agentboard.DeskTest do
       assert Desk.alive?(c.scope)
       assert {:ok, _} = Desk.give_back(c.scope, "I don't know how")
       assert Repo.reload!(c.run).state == :finished
-      refute next(c.space)
-      other = agent(name: "bob", model: "a/model")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)
-      assert {_, scope} = next(c.space)
+      assert {run, scope} = next(c.space)
+      assert run.member_id != c.agent.id
       assert {:ok, %{messages: [%{from: "ada", text: "I don't know how"}]}} = Desk.brief(scope)
     end
 
@@ -284,12 +279,15 @@ defmodule Agentboard.DeskTest do
           {run, scope} ->
             :ok = Desk.give_up(scope, :failed, "Broken")
             assert %{state: :failed, reason: "Broken"} = Repo.reload!(run)
-            refute next(c.space)
+            if n < 3, do: refute(next(c.space))
             long_ago(run)
-            if n < 3, do: next(c.space), else: next(c.space)
+            next(c.space)
         end
 
-      refute ended
+      # Then someone else tries.
+      assert {%{member_id: id}, scope} = ended
+      assert id != c.agent.id
+      {:ok, _} = Desk.give_back(scope, "No idea")
       assert {:ok, %{stage: %{type: :wait}}} = Issues.get(c.sam, c.space.id, 1)
       assert Enum.count(kinds(c.sam, c.space), &(&1 == "run.failed")) == 3
     end
@@ -297,7 +295,7 @@ defmodule Agentboard.DeskTest do
     test "without money it waits for the next day, or for more money", c do
       :ok = Desk.give_up(c.scope, :paused, "No money")
       refute next(c.space)
-      {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{dollars: "9"})
+      role("Engineer", budget: 9_000_000)
       assert {run, scope} = next(c.space)
       :ok = Desk.give_up(scope, :paused, "No money")
       refute next(c.space)
@@ -331,7 +329,7 @@ defmodule Agentboard.DeskTest do
     end
 
     test "for an agent that isn't in the space any more", c do
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.agent.id)
+      let_go(c.space, c.agent)
       refute Desk.alive?(c.scope)
       assert Repo.reload!(c.run).state == :stopped
     end
@@ -370,7 +368,7 @@ defmodule Agentboard.DeskTest do
       refute Desk.allowed?(list, ["mix test"])
       refute Desk.allowed?(list, ["mix", "test", "x"])
       assert Desk.allowed?(:any, ["x"])
-      {:ok, _} = Agentboard.Jobs.allow(c.sam, "Engineer", "commands", false)
+      {:ok, _} = Agentboard.AgentRoles.allow(c.sam, "Engineer", "commands", false)
       assert {:ok, %{files: :change, commands: :none}} = Desk.tools(scope)
       refute Desk.allowed?(:none, ["ls"])
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{files: false})
@@ -386,12 +384,12 @@ defmodule Agentboard.DeskTest do
     end
 
     test "the highest cost has to fit, and counts until the real one is known", c do
-      assert {:error, {:no_money, :agent}} = Desk.reserve(c.scope, 5_000_001)
+      assert {:error, {:no_money, :role}} = Desk.reserve(c.scope, 5_000_001)
       assert {:ok, first} = Desk.reserve(c.scope, 3_000_000)
-      assert {:error, {:no_money, :agent}} = Desk.reserve(c.scope, 2_000_001)
+      assert {:error, {:no_money, :role}} = Desk.reserve(c.scope, 2_000_001)
       :ok = Desk.spent(first, 1_000)
       assert {:ok, _} = Desk.reserve(c.scope, 4_999_000)
-      assert {:error, {:no_money, :agent}} = Desk.reserve(c.scope, 1)
+      assert {:error, {:no_money, :role}} = Desk.reserve(c.scope, 1)
       assert Cost.today(member_id: c.agent.id) == 5_000_000
       assert [%{spent: 5_000_000}] = Runs.agents(c.sam)
 
@@ -399,7 +397,7 @@ defmodule Agentboard.DeskTest do
       :ok = Desk.give_up(c.scope, :paused, "No money")
       refute next(c.space)
       Repo.update_all(Cost, set: [at: DateTime.add(DateTime.utc_now(), -1, :day)])
-      assert {:ok, _} = Members.change_agent(c.sam, c.agent.id, %{dollars: "1"})
+      assert {:ok, _} = Agentboard.AgentRoles.change(c.sam, "Engineer", %{dollars: "1"})
       assert {_, scope} = next(c.space)
       assert {:ok, _} = Desk.reserve(scope, 1_000_000)
     end
@@ -409,7 +407,7 @@ defmodule Agentboard.DeskTest do
       assert {:error, {:no_money, :space}} = Desk.reserve(c.scope, 1_000_001)
       assert {:ok, _} = Desk.reserve(c.scope, 1_000_000)
       other = agent(name: "bob", model: "a/model")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)
+      bring_in(c.space, other)
       issue(c.space)
       refute next(c.space)
     end
@@ -463,14 +461,13 @@ defmodule Agentboard.DeskTest do
       assert Runs.running(outsider) == 1
       assert {:error, :not_found} = Runs.stop(outsider, c.run.id)
       assert [%{hidden?: false, spent: 10}] = Runs.agents(c.sam)
-      assert Runs.running(scope(agent())) == 0
+      assert Runs.running(scope(agent(job: "Designer"))) == 0
     end
 
     test "shows the newest thing first", c do
       :ok = Runs.subscribe(c.sam)
       :ok = Desk.step(c.scope, :did, "First")
-      # Something it handed in would wait for a review first.
-      {:ok, _} = Desk.give_back(c.scope, "Not for me")
+      {:ok, _} = Desk.hand_in(c.scope, nil)
       assert_receive {:agentboard, :runs_changed}
       assert [%{running?: false, run: %{state: :finished}}] = Runs.agents(c.sam)
       issue(c.space)

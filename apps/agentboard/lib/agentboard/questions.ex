@@ -9,6 +9,7 @@ defmodule Agentboard.Questions do
   import Ecto.Query
   alias Agentboard.Events.Log
   alias Agentboard.Issues.{Asking, Moves, Question, Words}
+  alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
@@ -109,14 +110,17 @@ defmodule Agentboard.Questions do
     end
   end
 
-  @doc "The people and agents that someone can ask in a space, people first."
+  @doc """
+  The people and agents that someone can ask in a space, people first. In the end the agent
+  roles that have no agents yet, which are asked with `"role:Engineer"`.
+  """
   def able(scope, space_id) do
     with {:ok, actor, space} <- Policy.space(scope, :work, space_id) do
       asking = %Question{kind: :question, member_id: actor.id}
 
       {:ok,
        Enum.reject(Asking.people(space, :question), &(&1.id == actor.id)) ++
-         Asking.agents(space, asking)}
+         Asking.agents(space, asking) ++ Crew.nobody_yet(space)}
     end
   end
 
@@ -132,10 +136,15 @@ defmodule Agentboard.Questions do
         with {:ok, actor, space} <- Policy.space(scope, :work, space_id),
              true <- actor.kind == :person || {:error, :forbidden},
              {:ok, able} <- able(scope, space.id),
-             %{} = to <- Enum.find(able, &(&1.id == member_id)) || {:error, :not_found} do
+             %{} = to <-
+               Enum.find(able, &(AgentRole.key(&1) == member_id)) || {:error, :not_found} do
+          {to, came} = Crew.someone(to)
           attrs = attrs ++ [kind: :question, text: text, holds: false, to: to]
           {issue, attrs} = Keyword.pop(attrs, :issue)
-          Asking.ask(Moves.context(space, actor), issue, nil, attrs)
+
+          with {:ok, question, events} <-
+                 Asking.ask(Moves.context(space, actor), issue, nil, attrs),
+               do: {:ok, question, [came, events]}
         end
       end)
     end
@@ -190,7 +199,7 @@ defmodule Agentboard.Questions do
       else: {:ok, to_string(answer), answer != :no}
   end
 
-  defp read(%{kind: kind}, answer) when kind in [:files, :work] and answer in [:yes, :no],
+  defp read(%{kind: :files}, answer) when answer in [:yes, :no],
     do: {:ok, to_string(answer), answer == :yes}
 
   defp read(_, _), do: {:error, :invalid}

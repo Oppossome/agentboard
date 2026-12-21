@@ -8,10 +8,15 @@ defmodule Agentboard.Workflows do
   import Ecto.Query
   alias Agentboard.Events.Log
   alias Agentboard.Issues.Moves
+  alias Agentboard.Members.Crew
   alias Agentboard.{Policy, Repo, Workflow}
   alias Agentboard.Spaces.{Settings, Space}
 
-  @doc "The workflow of a space, the version of its settings, and how many issues are in each stage."
+  @doc """
+  The workflow of a space, the version of its settings, and how many issues are in each stage.
+  `lacks` says for the stages of agents why none of them does it, by the id of the stage, see
+  `Agentboard.Members.Crew.lacks/3`.
+  """
   def get(scope, space_id) do
     with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
       {settings, version} = Settings.newest(space)
@@ -21,6 +26,12 @@ defmodule Agentboard.Workflows do
          workflow: settings.workflow,
          version: version,
          counts: Moves.counts(space),
+         lacks:
+           for(
+             %{who: :agent} = s <- settings.workflow.stages,
+             into: %{},
+             do: {s.id, Crew.lacks(s.job, space, s.type)}
+           ),
          required: required()
        }}
     end

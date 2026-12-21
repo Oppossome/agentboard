@@ -5,6 +5,7 @@ defmodule AgentboardWeb.QuestionParts do
   """
   use AgentboardWeb, :html
   alias Agentboard.Issues.Question
+  alias Agentboard.Members.AgentRole
   alias Agentboard.Questions
 
   @doc "The question in words. Those that agentboard asks for an agent are the same each time."
@@ -215,7 +216,14 @@ defmodule AgentboardWeb.QuestionParts do
     """
   end
 
-  @doc "The name of a member to choose. It says which ones are agents."
+  @doc "Members and agent roles to choose from, as options."
+  def choices(able), do: for(m <- able, do: {name(m), AgentRole.key(m)})
+
+  @doc """
+  The name of a member to choose. It says which ones are agents. With a role it's whichever
+  of its agents has time.
+  """
+  def name(%AgentRole{name: name}), do: gettext("%{role}, any agent", role: name)
   def name(%{kind: :agent, name: name}), do: gettext("%{name}, an agent", name: name)
   def name(%{name: name}), do: name
 
@@ -339,7 +347,7 @@ defmodule AgentboardWeb.QuestionParts do
         field={@form[:member]}
         type="select"
         label={gettext("Who knows it?")}
-        options={for m <- @able, do: {name(m), m.id}}
+        options={choices(@able)}
       />
       <span class="d">
         {gettext(

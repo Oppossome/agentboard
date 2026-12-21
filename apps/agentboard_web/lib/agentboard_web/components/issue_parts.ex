@@ -2,7 +2,7 @@ defmodule AgentboardWeb.IssueParts do
   @moduledoc "How an issue looks: its card on the board, and what its panel and its page show."
   use AgentboardWeb, :html
   alias Agentboard.Workflow
-  alias AgentboardWeb.RunParts
+  alias AgentboardWeb.{PeopleParts, RunParts}
 
   attr :issue, :map, required: true
   attr :type, :atom, required: true, doc: "the type of the stage it's in"
@@ -13,6 +13,7 @@ defmodule AgentboardWeb.IssueParts do
   attr :open, :boolean, required: true
   attr :to, :string, required: true
   attr :waits, :list, default: [], doc: "the names of open issues that come first"
+  attr :for_agents, :any, default: nil, doc: "the role that it's for, and why none starts on it"
   attr :parts, :any, default: nil, doc: "how many of its parts are done, and how many there are"
   attr :plan, :atom, default: nil, doc: "whether a plan is made, or waits for someone"
   attr :under, :string, default: nil, doc: "what it's a part of, or its epic"
@@ -70,6 +71,10 @@ defmodule AgentboardWeb.IssueParts do
             <span class="chip warn">{gettext("Needs an answer")}</span>
           <% @type == :wait && @waits != [] -> %>
             <span class="chip">{waits_for(@waits)}</span>
+          <% match?({_, :full}, @for_agents) -> %>
+            <span class="chip">{gettext("Waits for %{role}", role: elem(@for_agents, 0))}</span>
+          <% match?({_, why} when why != nil, @for_agents) -> %>
+            <span class="chip warn">{PeopleParts.why_not(elem(@for_agents, 0), elem(@for_agents, 1))}</span>
           <% @type == :work && @sent_back -> %>
             <span class="chip warn">{gettext("Sent back")}</span>
           <% @skipped -> %>

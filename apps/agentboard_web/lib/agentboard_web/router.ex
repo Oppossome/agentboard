@@ -42,9 +42,9 @@ defmodule AgentboardWeb.Router do
       live "/notifications", NotificationsLive
       live "/people", PeopleLive, :list
       live "/people/new", PeopleLive, :new
-      live "/people/jobs", JobsLive
+      live "/people/roles", AgentRolesLive, :list
+      live "/people/roles/:role", AgentRolesLive, :role
       live "/people/work", HandoversLive
-      live "/people/:member/change", PeopleLive, :change
       live "/running", RunningLive
       live "/running/:agent", RunningLive
       live "/spaces", SpacesLive, :list

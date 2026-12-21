@@ -36,7 +36,7 @@ defmodule AgentboardWeb.ConfirmBrowserTest do
   end
 
   test "a branch is stopped", c do
-    part = %{"title" => "Cart", "member" => "bob", "dollars" => 1}
+    part = %{"title" => "Cart", "member" => "Engineer", "dollars" => 1}
     {:ok, [_]} = Desk.hand_over(c.run, [part])
     Browser.visit(c.page, "#{c.url}/people/work")
     click(c, "#work-#{c.whole.id}")

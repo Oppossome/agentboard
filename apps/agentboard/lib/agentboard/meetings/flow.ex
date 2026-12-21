@@ -140,8 +140,9 @@ defmodule Agentboard.Meetings.Flow do
 
   @doc "Those that a member can call to a meeting in a space, people first."
   def able(space, member) do
-    for m <- Repo.all(Policy.members_who(space, :post)),
-        m.id != member.id and (m.kind == :person or m.model != nil),
+    for m <-
+          Repo.all(Policy.people_who(space, :post)) ++ Repo.all(Policy.agents_who(space, :post)),
+        m.id != member.id,
         do: m
   end
 

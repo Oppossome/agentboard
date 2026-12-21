@@ -135,7 +135,7 @@ defmodule AgentboardWeb.MeetingParts do
   # What the components here need to know, which the page keeps as `:in_thread`:
   #
   #   * `talks` - its meetings, each as in `Meetings.get/2`
-  #   * `writers` - the agents that can turn the results into issues, as options
+  #   * `writers` - the agent roles that can turn the results into issues, as options
   #   * `settling?` and `settle` - whether someone writes down a result, and the form for it
   #   * `sure?` - whether they're asked if the meeting should end
   @nothing_begun %{settling?: false, settle: to_form(%{}, as: :settle), sure?: false}
@@ -181,7 +181,7 @@ defmodule AgentboardWeb.MeetingParts do
   defp writers(assigns, talks) do
     with true <- Enum.any?(talks, &(&1.meeting.state == :ended)),
          {:ok, writers} <- Meetings.writers(assigns.current_scope, assigns.id) do
-      for a <- writers, do: {gettext("Ask %{name}", name: a.name), a.id}
+      for r <- writers, do: {gettext("Ask %{name}", name: r.name), r.name}
     else
       _ -> []
     end
@@ -230,18 +230,19 @@ defmodule AgentboardWeb.MeetingParts do
   def act("make-issues", %{"to" => to}, socket) do
     case Map.to_list(to) do
       [{_, ""}] -> socket
-      [{id, agent}] -> make_issues(socket, id, agent)
+      [{id, role}] -> make_issues(socket, id, role)
     end
   end
 
-  defp make_issues(socket, id, agent_id) do
-    case Meetings.make_issues(socket.assigns.current_scope, id, agent_id) do
-      {:ok, agent} ->
+  defp make_issues(socket, id, role) do
+    case Meetings.make_issues(socket.assigns.current_scope, id, role) do
+      {:ok, role} ->
         put_flash(
           socket,
           :info,
-          gettext("%{name} proposes issues. Nothing is on the board before someone approves it.",
-            name: agent.name
+          gettext(
+            "An agent with the role %{role} proposes issues. Nothing is on the board before someone approves it.",
+            role: role.name
           )
         )
 
@@ -544,7 +545,7 @@ defmodule AgentboardWeb.MeetingParts do
       >{gettext("Keep the result as knowledge")}</.button>
     </div>
     <p :if={@write? && @writers == []} id={"no-writers-#{@meeting.id}"} class="m">
-      {gettext("An agent with a model could turn the results into issues. None is in this space.")}
+      {gettext("An agent could turn the results into issues, but no agent role here may propose any.")}
     </p>
     """
   end

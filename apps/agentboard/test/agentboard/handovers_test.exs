@@ -3,14 +3,25 @@ defmodule Agentboard.HandoversTest do
   use Agentboard.DataCase
   import Agentboard.Fixtures
 
-  alias Agentboard.{Desk, Events, Handovers, Issues, Jobs, Plans, Questions, Runs, Spaces}
+  alias Agentboard.{AgentRoles, Desk, Events, Handovers, Issues, Plans, Questions, Runs, Spaces}
   alias Agentboard.Issues.{AnswerTime, Claim, Handover, Question}
+  alias Agentboard.Members.AgentRole
   alias Agentboard.Runs.{Run, Share}
 
-  # ada gets the work, and bob, cyd and rex are there to help.
+  # ada gets the work, and bob and cyd are there to help. Each is the only one of a role, so
+  # their money and their limits are apart.
   setup do
     owner = owner(name: "sam")
-    [ada, bob, cyd] = for name <- ~w(ada bob cyd), do: agent(name: name, model: "a/model")
+    ada = agent(name: "ada", model: "a/model")
+
+    [bob, cyd] =
+      for name <- ~w(bob cyd) do
+        allows = Enum.map(Agentboard.Permissions.agent_role(), &to_string/1)
+        job = String.capitalize(name)
+        Repo.insert!(%AgentRole{name: job, slug: name, allows: allows})
+        agent(name: name, model: "a/model", job: job)
+      end
+
     space = space(owner, :open, [ada, bob, cyd])
     sam = scope(owner)
     {:ok, whole} = Issues.create(sam, space.id, %{title: "Shop", kind: "feature", member: ada.id})
@@ -64,7 +75,7 @@ defmodule Agentboard.HandoversTest do
     :ok = Desk.spent(cost, round(dollars * 1_000_000))
   end
 
-  defp today(agent), do: Share.today(Repo.reload!(agent)) / 1_000_000
+  defp today(agent), do: Share.today(AgentRole.get(agent.job)) / 1_000_000
 
   # Without a commit a person checks it.
   defp finish(c, scope) do
@@ -85,13 +96,14 @@ defmodule Agentboard.HandoversTest do
       assert cart.parent_id == c.whole.id
       assert "issue.handed_over" in kinds(c, c.whole)
 
-      # It keeps the whole, and takes nothing new while it waits.
+      # It keeps the whole, and takes nothing new while it waits. Someone else does.
       other = issue(c.space)
       assert holder(c, c.whole) == "ada"
       assert now(c, c.whole).issue.claim.until == nil
       [bob, cyd] = [work(c, c.bob, cart), work(c, c.cyd, pay)]
       refute run(c, c.ada)
-      assert holder(c, other) == nil
+      assert holder(c, other) == "engineer-1"
+      role("Engineer", most: 2)
 
       {:ok, brief} = Desk.brief(bob)
       assert %{from: "ada", issue: %{part_of: %{title: "Shop"}}} = brief
@@ -128,30 +140,29 @@ defmodule Agentboard.HandoversTest do
     end
 
     test "only to agents here that can work, and never to itself", c do
-      outside = agent(model: "a/model").name
-      lazy = agent(name: "lazy")
-      careful = agent(name: "careful", model: "a/model", job: "Reviewer")
-      for m <- [lazy, careful], do: {:ok, _} = Spaces.bring_in(c.sam, c.space.id, m.id)
-      {:ok, _} = Jobs.allow(c.sam, "Reviewer", "work", :ask)
+      agent(model: "a/model", job: "Designer")
+      bring_in(c.space, agent(job: "Planner"))
+      role("Reviewer", allows: ["delegate"], model: "a/model")
+      {:ok, _} = Spaces.let_in_role(c.sam, c.space.id, "Reviewer")
       scope = work(c, c.ada, c.whole)
 
-      for name <- ["sam", "ada", "lazy", "careful", outside, nil] do
+      for name <- ["sam", "ada", "engineer-1", "Designer", "Planner", "Reviewer", nil] do
         assert {:error, text} = Desk.hand_over(scope, [part("Cart", name)])
         assert text =~ "helpers" or text =~ "nobody who works here"
       end
 
       {:ok, %{helpers: helpers}} = Desk.brief(scope)
-      assert Enum.map(helpers, & &1.name) == ~w(bob cyd)
+      assert Enum.map(helpers, & &1.name) == ~w(Engineer Bob Cyd)
     end
 
     test "not without the permission, or where the space doesn't let them", c do
       scope = work(c, c.ada, c.whole)
       assert {:ok, %{delegate: true}} = Desk.tools(scope)
 
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "delegate", false)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "delegate", false)
       assert {:ok, %{delegate: false}} = Desk.tools(scope)
       assert {:error, :forbidden} = Desk.hand_over(scope, [part("Cart", "bob")])
-      {:ok, _} = Jobs.allow(c.sam, "Engineer", "delegate", true)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "delegate", true)
 
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{deep: 0})
       assert {:error, :forbidden} = Desk.hand_over(scope, [part("Cart", "bob")])
@@ -168,8 +179,33 @@ defmodule Agentboard.HandoversTest do
     test "not back to whoever it came from", c do
       [cart] = hand_over(c)
       bob = work(c, c.bob, cart)
-      assert {:ok, %{helpers: [%{name: "cyd"}]}} = Desk.brief(bob)
-      assert {:error, "Issue 1: member" <> _} = Desk.hand_over(bob, [part("Sum", "ada", 0.5)])
+      {:ok, [sum]} = Desk.hand_over(bob, [part("Sum", "Engineer", 0.5)])
+      # Another one of that role gets it, and that one is new.
+      assert holder(c, sum) == "engineer-1"
+    end
+
+    test "to several of one role, which has one budget", c do
+      role("Engineer", most: 3)
+      parts = for title <- ~w(Cart Pay Mail), do: part(title, "Engineer")
+      made = hand_over(c, parts)
+      assert for(p <- made, do: holder(c, p)) == ~w(engineer-1 engineer-2 engineer-3)
+      # All that was set aside counts for the role, and what is spent of it only once.
+      assert today(c.ada) == 3.0
+
+      for _ <- 1..3,
+          do:
+            assert(
+              {%{kind: :work}, _} =
+                Desk.next(runner: "r", projects: [c.space.prefix], sandbox: true)
+            )
+
+      run = Repo.one!(from r in Run, where: r.issue_id == ^hd(made).id)
+      member = Repo.preload(run, :member).member
+      scope = %Agentboard.Scope{member: member, run_id: run.id}
+      spend(scope, 0.5)
+      assert today(c.ada) == 3.0
+      finish(c, scope)
+      assert today(c.ada) == 2.5
     end
 
     test "it isn't done by its parts, because they aren't all of it", c do
@@ -254,10 +290,10 @@ defmodule Agentboard.HandoversTest do
     end
 
     test "the day of whoever does it counts as well", c do
-      Repo.update!(change(c.bob, budget: 200_000))
+      role("Bob", budget: 200_000)
       [cart] = hand_over(c)
       bob = work(c, c.bob, cart)
-      assert {:error, {:no_money, :agent}} = Desk.reserve(bob, 200_001)
+      assert {:error, {:no_money, :role}} = Desk.reserve(bob, 200_001)
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{money: 0})
       assert {:error, {:no_money, :space}} = Desk.reserve(bob, 100)
     end
@@ -334,12 +370,12 @@ defmodule Agentboard.HandoversTest do
       [cart, pay] =
         hand_over(c, [part("Cart", "bob"), Map.put(part("Pay", "cyd"), "after", [1])])
 
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.cyd.id)
+      let_go(c.space, c.cyd)
       assert now(c, pay).issue.for.name == "ada"
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.bob.id)
+      let_go(c.space, c.bob)
       assert holder(c, cart) == "ada"
       # And when nobody is left above it.
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.ada.id)
+      let_go(c.space, c.ada)
       assert {holder(c, cart), holder(c, c.whole)} == {nil, nil}
     end
 
@@ -359,8 +395,9 @@ defmodule Agentboard.HandoversTest do
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
       assert holder(c, cart) == nil
       assert Repo.one!(Handover).outcome == :split
-      # ada may do one of the pieces, but can't go on with the whole yet.
-      {run, _} = run(c, c.ada)
+      # ada can't go on with the whole yet, and others do the pieces.
+      {run, _} = Desk.next(runner: "r", projects: [c.space.prefix], sandbox: true)
+      assert run.member_id != c.ada.id
       assert Repo.get!(Agentboard.Issues.Issue, run.issue_id).parent_id == cart.id
     end
   end
@@ -462,11 +499,13 @@ defmodule Agentboard.HandoversTest do
       {:ok, [sum]} = c |> work(c.bob, cart) |> Desk.hand_over([part("Sum", "cyd", 0.5)])
       assert {:ok, _} = Handovers.stop(c.sam, cart.id)
       assert {holder(c, cart), holder(c, sum)} == {nil, nil}
-      # ada gets it after what was below, which is free for anyone. So also for ada, or they
-      # could all wait for each other.
+      # ada gets it after what was below, which someone new does, or they could all wait for
+      # each other.
       assert now(c, cart).issue.for.name == "ada"
       assert now(c, c.whole).issue.claim.until
-      finish(c, work(c, c.ada, sum))
+      {run, scope} = Desk.next(runner: "r", projects: [c.space.prefix], sandbox: true)
+      assert run.issue_id == sum.id
+      finish(c, scope)
       finish(c, work(c, c.ada, cart))
       assert work(c, c.ada, c.whole)
     end

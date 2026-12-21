@@ -21,7 +21,7 @@ defmodule AgentboardWeb.HandoversLiveTest do
 
   defp hand_over(c) do
     {_, scope} = start(c)
-    parts = for {t, m} <- [{"Cart", "bob"}, {"Pay", "cyd"}], do: part(t, m)
+    parts = for {t, m} <- [{"Cart", "Engineer"}, {"Pay", "Engineer"}], do: part(t, m)
     {:ok, [cart, pay]} = Desk.hand_over(scope, parts)
     Map.merge(c, %{cart: cart, pay: pay})
   end

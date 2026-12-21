@@ -51,6 +51,15 @@ defmodule Agentboard.EscalationTest do
       %{scope: next(c, :work)}
     end
 
+    test "by its role, which can bring a new one", c do
+      assert {:ok, %{to_id: to}} = ask(c.scope, "@engineer")
+      assert Repo.get!(Agentboard.Members.Member, to).name == "engineer-1"
+      scope = next(c, :advise)
+      assert {:ok, _} = Desk.advise(scope, "A")
+      assert {:ok, %{to_id: to}} = c |> next(:work) |> ask("Reviewer")
+      assert to == c.rex.id
+    end
+
     test "which answers, also while it works on something else", c do
       assert {:error, {:not_here, "eve"}} = ask(c.scope, "eve")
       assert {:error, {:not_here, "ada"}} = ask(c.scope, "ada")
@@ -287,10 +296,12 @@ defmodule Agentboard.EscalationTest do
 
     test "asks a person in place of a meeting that nobody could hold", c do
       {:ok, _} = automate(c, %{on: :fail, at: "review", action: :meet, text: "What now?"})
-      {:ok, _} = Spaces.allow_role(c.sam, c.space.id, "agent", "post", false)
       issue(c.space)
+      # A person checks it then, and an agent doesn't meet alone.
+      role("Reviewer", model: nil)
       c |> next(:work) |> Desk.hand_in(commit("a"))
-      c |> next(:review) |> Desk.reviewed({:failed, ["No"]})
+      %{issue: issue} = now(c)
+      {:ok, _} = Issues.result(c.sam, issue.id, issue.turn, {:failed, ["No"]})
       assert {:ok, []} = Meetings.in_chat(c.sam, general(c.space).id)
       assert [%{text: "What now?", why: "- No"}] = Questions.waiting(c.sam)
     end
@@ -360,8 +371,8 @@ defmodule Agentboard.EscalationTest do
       refute next(c)
     end
 
-    test "only so many times a day, and only if its job allows it", c do
-      {:ok, _} = Agentboard.Jobs.allow(c.sam, "Reviewer", "speak_up", false)
+    test "only so many times a day, and only if its role allows it", c do
+      {:ok, _} = Agentboard.AgentRoles.allow(c.sam, "Reviewer", "speak_up", false)
       {:ok, _} = Spaces.change_settings(c.sam, c.space.id, %{speak: 1})
       said(c, "One")
       assert :ok = c |> next(:listen) |> Desk.speak_up("First")

@@ -58,7 +58,7 @@ defmodule Agentboard.ArtifactsTest do
   test "only its own agent changes it, and others can read it", c do
     {:ok, %{id: id}} = publish(c)
     other = agent(name: "bob", model: "a/model")
-    {:ok, _} = Spaces.bring_in(c.sam, c.space.id, other.id)
+    bring_in(c.space, other)
     issue(c.space)
     {_, bob} = Desk.next(runner: "r", projects: [c.space.prefix], sandbox: true)
     assert bob.member.id == other.id

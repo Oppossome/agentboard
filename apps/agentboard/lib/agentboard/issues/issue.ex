@@ -46,6 +46,12 @@ defmodule Agentboard.Issues.Issue do
     field :edits, :integer, default: 0
     # Why nobody will do it. Then it's finished, but wasn't done.
     field :dropped, :string
+    # The agent role that someone wanted for it, instead of the one that its stage names. And
+    # since when: agents who gave it back before that don't count.
+    field :agent_role, :string
+    field :role_asked_at, :utc_datetime_usec
+    # When a person took it from an agent. Then no other one takes it by itself.
+    field :role_stopped_at, :utc_datetime_usec
     # Such as AB-12, filled by `Agentboard.Issues.Moves.query/0`.
     field :ref, :string, virtual: true
     belongs_to :space, Agentboard.Spaces.Space

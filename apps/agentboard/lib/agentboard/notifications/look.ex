@@ -27,7 +27,7 @@ defmodule Agentboard.Notifications.Look do
 
   def at_spaces(space_ids) do
     at(
-      from sm in "space_members",
+      from sm in "space_people",
         where: sm.space_id in type(^space_ids, {:array, :binary_id}),
         select: sm.member_id
     )

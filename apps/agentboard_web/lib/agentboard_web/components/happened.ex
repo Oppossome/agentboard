@@ -2,7 +2,7 @@ defmodule AgentboardWeb.Happened do
   @moduledoc "What happened, in words. Activity and the history of an issue show the same lines."
   use AgentboardWeb, :html
   alias Agentboard.Permissions
-  alias AgentboardWeb.RunParts
+  alias AgentboardWeb.{PeopleParts, RunParts}
   import AgentboardWeb.QuestionParts, only: [asks: 1]
 
   attr :id, :string, required: true
@@ -196,6 +196,33 @@ defmodule AgentboardWeb.Happened do
       "issue.handed_back" ->
         gettext("%{ref} went back to %{name}, who handed it over", ref: ref, name: body["member"])
 
+      "issue.for_role" ->
+        gettext("Wants an agent with the role %{role} for %{ref}", ref: ref, role: body["role"])
+
+      "issue.passed_to" ->
+        gettext("%{name} goes on with %{ref}", ref: ref, name: body["member"])
+
+      "issue.no_agents" ->
+        gettext("No agent takes %{ref}: %{why}",
+          ref: ref,
+          why: PeopleParts.why_not(body["role"], body["why"])
+        )
+
+      "agents.let_in" ->
+        gettext("Let agents with the role %{role} work here", role: body["role"])
+
+      "agents.removed" ->
+        gettext("Lets no agents with the role %{role} work here any more", role: body["role"])
+
+      "agents.limited" ->
+        limited_text(body["role"], body["new"])
+
+      "agent.came" ->
+        gettext("%{name} is here now, as %{role}", name: body["member"], role: body["role"])
+
+      "note." <> what ->
+        note_text(what, body["role"])
+
       "issue.planned_for" ->
         gettext("%{name} gets %{ref} once it doesn't wait any more",
           ref: ref,
@@ -320,6 +347,28 @@ defmodule AgentboardWeb.Happened do
         kind
     end
   end
+
+  defp limited_text(role, nil),
+    do: gettext("As many agents with the role %{role} can work here as anywhere", role: role)
+
+  defp limited_text(role, 0), do: gettext("Paused the role %{role} here", role: role)
+
+  defp limited_text(role, n),
+    do: gettext("At most %{n} agents with the role %{role} work here at once", n: n, role: role)
+
+  defp note_text("learned", role),
+    do: gettext("Learned something, for all agents with the role %{role}", role: role)
+
+  defp note_text("taught", role),
+    do: gettext("Taught agents with the role %{role} something", role: role)
+
+  defp note_text("corrected", role),
+    do: gettext("Corrected a note of the role %{role}", role: role)
+
+  defp note_text("restored", role),
+    do: gettext("Brought back the earlier words of a note of the role %{role}", role: role)
+
+  defp note_text(_, role), do: gettext("Let the role %{role} forget a note", role: role)
 
   # A meeting, or the chat of a message.
   defp place(body), do: body["title"] || body["name"]
@@ -799,7 +848,7 @@ defmodule AgentboardWeb.Happened do
 
   defp field_name("name"), do: gettext("its name")
   defp field_name("who"), do: gettext("who does it")
-  defp field_name("job"), do: gettext("the agent's job")
+  defp field_name("job"), do: gettext("which agent role does it")
   defp field_name("pass"), do: gettext("where it goes next")
   defp field_name("fail"), do: gettext("where it goes back to")
   defp field_name("limit"), do: gettext("how often it can fail")

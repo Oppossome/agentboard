@@ -132,14 +132,25 @@ defmodule AgentboardWeb.ChatLive do
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
          {:ok, workers} <- Issues.workers(scope, id),
+         {:ok, crews} <- Spaces.agent_roles(scope, id),
          {:ok, {settings, _}} <- Spaces.settings(scope, id),
          %{} = chat <- chat(chats, socket.assigns.chat_id) do
       # Anyone who can read the space may know everyone in it, so the members are
       # just those there, without the writer.
-      mentionable =
-        for m <- members,
-            m.id != scope.member.id,
-            do: %{name: m.name, kind: m.kind, initials: initials(m.name)}
+      {people, agents} =
+        members
+        |> Enum.reject(&(&1.id == scope.member.id))
+        |> Enum.split_with(&(&1.kind == :person))
+
+      known = &%{name: &1.name, kind: &1.kind, initials: initials(&1.name)}
+
+      # With the name of a role, whichever of its agents has time answers.
+      roles =
+        for %{role: r} <- crews,
+            do: %{name: r.slug, kind: :agent, initials: initials(r.slug), any: true}
+
+      mentionable = Enum.map(people, known) ++ roles ++ Enum.map(agents, known)
+      workers = for {key, w} <- workers, do: {QuestionParts.name(w), key}
 
       assign(socket,
         page_title: page_title(socket.assigns, chat, space),
@@ -148,8 +159,12 @@ defmodule AgentboardWeb.ChatLive do
         chat: chat,
         count: length(members),
         speak: settings.speak,
-        names: Map.new(members, &{&1.id, &1.name}),
-        workers: for(w <- workers, do: {w.name, w.id}),
+        names:
+          Map.new(
+            for({name, key} <- workers, do: {key, name}) ++ for(m <- members, do: {m.id, m.name})
+          ),
+        workers: workers,
+        asleep: for(%{role: %{model: nil} = r} <- crews, do: r),
         mentionable: mentionable
       )
     else
@@ -493,9 +508,10 @@ defmodule AgentboardWeb.ChatLive do
   defp problem(:moved), do: gettext("It changed in the meantime, so have another look.")
 
   # Says so when a mention doesn't do what the writer may expect.
-  defp tell(socket, %{told: told, absent: absent}) do
+  defp tell(%{assigns: %{asleep: asleep}} = socket, %{told: told, absent: absent}) do
     agents = for %{kind: :agent} = agent <- told, do: agent
-    asleep = for %{model: nil, name: name} <- agents, do: name
+    # Their role has no model.
+    asleep = for a <- agents, Enum.any?(asleep, &(&1.name == a.job)), do: a.name
 
     cond do
       absent != [] ->
@@ -1048,7 +1064,9 @@ defmodule AgentboardWeb.ChatLive do
             const kind = document.createElement("span")
             kind.className = "m"
             kind.textContent =
-              member.kind === "agent" ? this.el.dataset.agent : this.el.dataset.person
+              member.any
+                ? this.el.dataset.any
+                : member.kind === "agent" ? this.el.dataset.agent : this.el.dataset.person
             item.append(face, name, kind)
             item.addEventListener("mousedown", e => {
               e.preventDefault()
@@ -1214,6 +1232,7 @@ defmodule AgentboardWeb.ChatLive do
       data-members={if @mentionable, do: Jason.encode!(@mentionable)}
       data-person={gettext("Person")}
       data-agent={gettext("Agent")}
+      data-any={gettext("Whichever agent has time")}
     >
       <div
         id={@mentions}

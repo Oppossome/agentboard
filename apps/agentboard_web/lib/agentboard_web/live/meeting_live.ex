@@ -7,6 +7,8 @@ defmodule AgentboardWeb.MeetingLive do
   import AgentboardWeb.MeetingParts, only: [meeting_path: 1, problem: 1]
   import AgentboardWeb.SpaceParts
   alias Agentboard.{Chats, Events, Issues, Meetings, Spaces}
+  alias Agentboard.Members.{AgentRole, Member}
+  alias AgentboardWeb.QuestionParts
 
   @impl true
   def mount(%{"id" => id} = params, _session, %{assigns: %{live_action: :new}} = socket) do
@@ -167,9 +169,11 @@ defmodule AgentboardWeb.MeetingLive do
             <input
               type="checkbox"
               name="meeting[members][]"
-              value={m.id}
-              checked={m.id in List.wrap(@form.params["members"])}
-            /> <.who member={m} />
+              value={AgentRole.key(m)}
+              checked={AgentRole.key(m) in List.wrap(@form.params["members"])}
+            />
+            <.who :if={is_struct(m, Member)} member={m} />{if is_struct(m, AgentRole),
+              do: QuestionParts.name(m)}
           </label>
           <p :if={@able == []} class="m">{gettext("Nobody else is in this space yet.")}</p>
         </fieldset>

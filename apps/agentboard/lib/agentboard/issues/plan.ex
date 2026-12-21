@@ -13,12 +13,13 @@ defmodule Agentboard.Issues.Plan do
 
   Each of `parts` is a map with `"title"`, `"text"`, `"kind"`, `"priority"`, `"checklist"`, a
   list of texts, `"after"`, the numbers of earlier parts that come first, and `"member"`,
-  the id of who should do it, or `nil`.
+  who should do it as `Agentboard.Members.AgentRole.key/1` says it: the id of a person or an agent,
+  `"role:Engineer"` for any agent with that role, or `nil`.
   """
   use Agentboard.Schema
   import Ecto.Query
   alias Agentboard.Issues.{Issue, Words}
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{AgentRole, Member}
   alias Agentboard.Workflow
 
   @type t :: %__MODULE__{}
@@ -51,11 +52,16 @@ defmodule Agentboard.Issues.Plan do
   @doc "Those that aren't over yet."
   def pending, do: from(p in __MODULE__, where: p.state in @pending)
 
+  @doc "The ids of the issues that they're about, as a query."
+  def pending_issues,
+    do: from(p in pending(), where: not is_nil(p.issue_id), select: p.issue_id)
+
   @doc "Whether there is a plan and it isn't over yet."
   def pending?(plan), do: plan != nil and plan.state in @pending
 
   @doc """
-  Reads the parts that an agent wrote, with the names of `workers` who could do them.
+  Reads the parts that an agent wrote, with the names of `workers` who could do them, members
+  and agent roles.
   Returns `{:ok, parts}`, or `{:error, text}` that says what's wrong, for the agent.
   """
   def read(parts, workers) when is_list(parts) and parts != [] do
@@ -148,11 +154,15 @@ defmodule Agentboard.Issues.Plan do
   defp member(none, _) when none in [nil, ""], do: {:ok, nil}
 
   defp member(name, workers) do
-    case Enum.find(workers, &(&1.name == name)) do
+    case Enum.find(workers, &called?(&1, name)) do
       nil -> {:error, "nobody who works here is called #{inspect(name)}"}
-      member -> {:ok, member.id}
+      worker -> {:ok, AgentRole.key(worker)}
     end
   end
+
+  defp called?(%AgentRole{} = role, name) when is_binary(name), do: AgentRole.called?(role, name)
+
+  defp called?(worker, name), do: worker.name == name
 
   @doc "Takes out a part. What came after it now comes after what it waited for."
   def without(parts, n) when n in 1..length(parts)//1 do

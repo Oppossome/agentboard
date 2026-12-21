@@ -416,8 +416,8 @@ defmodule AgentboardWeb.MeetingsLiveTest do
       meeting = over(c)
       {:ok, view, _} = live(c.conn, meeting_path(meeting))
       [make, asked] = ["#make-issues-#{meeting.id}", "#asked-for-issues-#{meeting.id}"]
-      assert has_element?(view, "#{make} option", "Ask ada")
-      view |> form(make, to: %{meeting.id => c.ada.id}) |> render_change()
+      assert has_element?(view, "#{make} option", "Ask Engineer")
+      view |> form(make, to: %{meeting.id => "Engineer"}) |> render_change()
       assert has_element?(view, asked, "ada")
       refute has_element?(view, make)
 
@@ -444,14 +444,14 @@ defmodule AgentboardWeb.MeetingsLiveTest do
       {:ok, view, _} = live(c.theirs, meeting_path(meeting))
       assert has_element?(view, "#thread-replies", "Minutes of")
       refute has_element?(view, "#make-issues-#{meeting.id}")
-      render_change(view, "make-issues", %{"to" => %{meeting.id => c.ada.id}})
+      render_change(view, "make-issues", %{"to" => %{meeting.id => "Engineer"}})
       assert {:ok, %{asked: nil}} = Meetings.get(c.sam, meeting.id)
 
       open = call(c, [c.ada])
       {:ok, view, _} = live(c.conn, meeting_path(open))
       refute has_element?(view, "#make-issues-#{open.id}")
 
-      for agent <- [c.ada, c.bob], do: {:ok, _} = Spaces.remove(c.sam, c.space.id, agent.id)
+      let_go(c.space, c.ada)
       {:ok, view, _} = live(c.conn, meeting_path(meeting))
       assert has_element?(view, "#no-writers-#{meeting.id}")
     end

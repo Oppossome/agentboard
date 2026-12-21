@@ -6,6 +6,8 @@ defmodule Agentboard.Issues.Notice do
     * `"given"` - someone gave them the issue
     * `"expired"` - their claim ran out
     * `"released"` - someone took it back
+    * `"yours"` - it got to a stage for people, and is with them now
+    * `"no_agents"` - the agent role that should take it can't, see `Agentboard.Members.Crew.lacks/3`
     * `"told"` - an automation tells them, because they lead the space
   """
   use Agentboard.Schema

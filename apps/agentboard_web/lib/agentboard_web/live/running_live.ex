@@ -206,10 +206,7 @@ defmodule AgentboardWeb.RunningLive do
               <.who member={@open.member} /> <.state_chip agent={@open} />
               <span :if={@open.run && !@open.hidden?} class="d"><.about run={@open.run} /></span>
               <span class="d">
-                {gettext("%{spent} of %{budget} spent today",
-                  spent: dollars(@open.spent),
-                  budget: dollars(@open.member.budget)
-                )}
+                {@open.member.job}, {gettext("%{spent} spent today", spent: dollars(@open.spent))}
               </span>
               <span :if={@open.handed > 0} id="handed" class="d">
                 {gettext("%{amount} more went to agents that work for it",
@@ -268,7 +265,7 @@ defmodule AgentboardWeb.RunningLive do
                 )
 
               @open.run.issue ->
-                after_stop(@open.run.issue.ref, @open.member.name, @back_to)
+                after_stop(@open.run.issue.ref, @back_to)
 
               true ->
                 gettext("The question stays without an answer.")

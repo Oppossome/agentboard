@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.SpacesLive do
   @moduledoc "Every space you may know about, and the form for a new one."
   use AgentboardWeb, :live_view
-  alias Agentboard.{Spaces, Workflow}
+  alias Agentboard.{AgentRoles, Spaces, Workflow}
 
   @impl true
   def mount(_params, _session, socket), do: {:ok, load(socket)}
@@ -10,7 +10,9 @@ defmodule AgentboardWeb.SpacesLive do
 
   @impl true
   def handle_params(_params, _uri, %{assigns: %{live_action: :new}} = socket) do
-    {:noreply, assign(socket, page_title: gettext("New space"), form: to_form(%{}, as: :space))}
+    roles = AgentRoles.list(socket.assigns.current_scope)
+    form = to_form(%{"agent_roles" => Enum.map(roles, & &1.name)}, as: :space)
+    {:noreply, assign(socket, page_title: gettext("New space"), form: form, roles: roles)}
   end
 
   def handle_params(_params, _uri, socket),
@@ -24,7 +26,7 @@ defmodule AgentboardWeb.SpacesLive do
          socket
          |> put_flash(
            :info,
-           gettext("%{space} is ready. Bring people and agents in here.", space: space.name)
+           gettext("%{space} is ready. Bring people in here.", space: space.name)
          )
          |> push_navigate(to: ~p"/spaces/#{space.id}/members")}
 
@@ -160,6 +162,25 @@ defmodule AgentboardWeb.SpacesLive do
           />
           <span class="d">{gettext("You can change every stage later")}</span>
         </div>
+        <fieldset>
+          <legend><b>{gettext("Which agent roles may work here?")}</b></legend>
+          <%!-- So that nothing chosen is known as nothing. --%>
+          <input type="hidden" name="space[agent_roles][]" value="" />
+          <label :for={r <- @roles}>
+            <input
+              id={"let-in-#{r.slug}"}
+              type="checkbox"
+              name="space[agent_roles][]"
+              value={r.name}
+              checked={r.name in List.wrap(@form.params["agent_roles"])}
+            />{r.name}<span class="d">{r.about}</span>
+          </label>
+          <span class="d">
+            {gettext(
+              "Its agents can read everything in this space. People do the work of a role that you leave out."
+            )}
+          </span>
+        </fieldset>
         <div class="acts">
           <.button id="create-space" variant="primary">{gettext("Create space")}</.button>
           <.button patch={~p"/spaces"}>{gettext("Cancel")}</.button>

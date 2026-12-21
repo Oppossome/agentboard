@@ -157,7 +157,7 @@ defmodule Agentboard.AccountsTest do
 
   test "names are unique, also between people and agents" do
     owner = scope(owner())
-    assert {:ok, %{kind: :agent}} = Members.add_agent(owner, %{name: "Coder-1"})
+    agent(name: "coder-1")
     assert {:error, changeset} = Members.add_person(owner, %{name: "coder-1"})
     assert %{name: ["is already taken"]} = errors_on(changeset)
     assert {:error, _} = Members.add_person(owner, %{name: "two words"})

@@ -24,7 +24,7 @@ defmodule Agentboard.Chats do
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.Words
   alias Agentboard.Meetings.{Flow, Meeting}
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{Crew, Member}
 
   @page 50
   @most 500
@@ -369,19 +369,21 @@ defmodule Agentboard.Chats do
             true ->
               with {:ok, top} <- replied_to(chat, reply_to) do
                 heard = if about == [], do: heard(space, chat, actor, top), else: @unheard
-                {found, absent} = mentioned(space, actor, text)
+                names = names_in(text)
+                roles = named_roles(space, names)
+                {found, absent, came} = mentioned(space, chat, actor, names, roles, top)
                 told = Enum.reject(found, &(&1.id in heard.readers))
-                tell(space, chat, told)
+                tell(space, chat, told, length(came))
 
                 more =
-                  %{"mentions" => Enum.map(found, & &1.name)}
+                  %{"mentions" => Enum.map(found, & &1.name) ++ Enum.map(roles, & &1.slug)}
                   |> Map.merge(heard.body)
                   |> Map.merge(more)
 
                 body = Chat.message(chat.id, id, text, top && top.number, more)
                 event = {actor.id, "message.posted", body, about ++ heard.about}
                 absent = Enum.map(absent, & &1.name)
-                {:ok, %{told: told, absent: absent}, [event | heard.events]}
+                {:ok, %{told: told, absent: absent}, came ++ [event | heard.events]}
               end
           end
         end
@@ -400,9 +402,9 @@ defmodule Agentboard.Chats do
 
   defp replied_to(chat, number), do: top_message(chat, number)
 
-  # The message comes next in the log of the space.
-  defp tell(space, chat, told) do
-    number = Log.last_number(space.id) + 1
+  # The message comes next in the log of the space, after the agents that came for it.
+  defp tell(space, chat, told, before) do
+    number = Log.last_number(space.id) + before + 1
 
     rows =
       for member <- told do
@@ -420,8 +422,8 @@ defmodule Agentboard.Chats do
   # Not in the middle of a word, so an email address mentions nobody.
   @mention ~r/(?<![\w@.\/-])@([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?!\w|-\w)/iu
 
-  defp mentioned(space, actor, text) do
-    names = for [_, name] <- Regex.scan(@mention, text), uniq: true, do: Member.normalize(name)
+  defp mentioned(space, chat, actor, names, roles, top) do
+    {called, came} = called(chat, roles, top)
 
     # Only those the sender may know. Otherwise an agent could find out who exists.
     Policy.known_members(actor)
@@ -434,8 +436,43 @@ defmodule Agentboard.Chats do
     |> Repo.all()
     |> Enum.split_with(&elem(&1, 1))
     |> then(fn {told, absent} ->
-      {Enum.map(told, &elem(&1, 0)), Enum.map(absent, &elem(&1, 0))}
+      told = Enum.uniq_by(Enum.map(told, &elem(&1, 0)) ++ called, & &1.id)
+      {Enum.reject(told, &(&1.id == actor.id)), Enum.map(absent, &elem(&1, 0)), came}
     end)
+  end
+
+  defp names_in(text),
+    do: for([_, name] <- Regex.scan(@mention, text), uniq: true, do: Member.normalize(name))
+
+  # The roles that are named. A page shows those names as a mention too.
+  defp named_roles(_space, []), do: []
+
+  defp named_roles(space, names),
+    do: for({role, _} <- Crew.let_in(space), role.slug in names, do: role)
+
+  # With the name of an agent role, one of its agents answers: the one that already speaks in
+  # the thread, or whoever has the least to do.
+  defp called(chat, roles, top) do
+    roles = Enum.filter(roles, & &1.model)
+    speak = if roles != [] and top, do: speakers(chat, top.number), else: []
+
+    Enum.reduce(roles, {[], []}, fn role, {members, events} ->
+      {member, came} = Crew.anyone(role, first: speak)
+      {members ++ [member], events ++ came}
+    end)
+  end
+
+  # Whoever spoke last, first.
+  defp speakers(chat, top) do
+    Repo.all(
+      from e in exclude(posted(chat), :preload),
+        where: e.space_id == ^chat.space_id,
+        where: e.number == ^top or fragment("?->>'reply_to'", e.body) == ^to_string(top),
+        where: not is_nil(e.actor_id),
+        order_by: [desc: e.number],
+        select: e.actor_id
+    )
+    |> Enum.uniq()
   end
 
   defp sent?(space, actor, id) do

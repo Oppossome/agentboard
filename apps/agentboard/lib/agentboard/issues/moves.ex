@@ -6,14 +6,15 @@ defmodule Agentboard.Issues.Moves do
   Each function returns the issue and the events, in order. A `stage.entered` event is
   the only way into a stage.
 
-  Between Ready and Done an issue always has a holder.
+  Between Ready and Done an issue always has a holder. When it gets to a stage for work of
+  another agent role, or of people, it goes on to one of those, see `right_holder/3`.
 
   Work that was handed in as a commit isn't finished before that is in the project. Only
   the runner does that, so the issue waits for it in its last stage, see `merged/2`.
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{AgentRole, Crew, Member}
 
   alias Agentboard.Issues.{
     Asking,
@@ -113,6 +114,33 @@ defmodule Agentboard.Issues.Moves do
     )
   end
 
+  @doc "The same for one of many, whose `flows/1` were read once."
+  def stage(issue, flows), do: Workflow.stage(flow_of(issue, flows), issue.stage)
+
+  @doc "The workflows that these issues came in with, for `stage/2` and `flow_of/2`."
+  def flows(issues) do
+    for {space_id, version} = key <- Enum.uniq(Enum.map(issues, &came_in/1)),
+        into: %{},
+        do: {key, Settings.at_version(space_id, version).workflow}
+  end
+
+  def flow_of(issue, flows), do: flows[came_in(issue)]
+
+  defp came_in(issue), do: {issue.space_id, issue.settings_version}
+
+  @doc "Which of these issues, as ids, were sent back the last time that someone checked them."
+  def sent_back(ids) do
+    Repo.all(
+      from r in Result,
+        where: r.issue_id in ^ids,
+        distinct: r.issue_id,
+        order_by: [r.issue_id, desc: r.inserted_at],
+        select: {r.issue_id, r.passed or r.skipped}
+    )
+    |> Enum.reject(&elem(&1, 1))
+    |> MapSet.new(&elem(&1, 0))
+  end
+
   def event(c, issue, kind, body \\ %{}) do
     body =
       Map.merge(%{"ref" => issue.ref, "number" => issue.number, "title" => issue.title}, body)
@@ -171,16 +199,63 @@ defmodule Agentboard.Issues.Moves do
 
   @doc "Gives a free issue to a member, who starts in the first stage where someone works."
   def take(c, issue, member) do
+    stage = Workflow.first_work(c.flow)
+    insert_claim(issue, member, c.actor.id)
+
+    # Someone wanted this one, so the later stages of its work are for that role too.
+    issue =
+      if member.kind == :agent and stage.job != member.job,
+        do: issue |> change(agent_role: member.job) |> Repo.update!(),
+        else: issue
+
+    enter(c, issue, stage)
+  end
+
+  defp insert_claim(issue, member, by_id) do
     last = Repo.one(from x in Claim, where: x.issue_id == ^issue.id, select: max(x.number)) || 0
 
-    Repo.insert!(%Claim{
-      issue_id: issue.id,
-      member_id: member.id,
-      by_id: c.actor.id,
-      number: last + 1
-    })
+    Repo.insert!(%Claim{issue_id: issue.id, member_id: member.id, by_id: by_id, number: last + 1})
+  end
 
-    enter(c, issue, Workflow.first_work(c.flow))
+  # Whoever has it keeps it, if the stage is theirs. Otherwise it goes to someone of the role
+  # that the stage names, first to one who had it before, or to a person. A person who has it
+  # keeps it, because people can do the work of an agent too. Returns events.
+  defp right_holder(c, issue, stage) do
+    %{member: holder, claim: claim} = holder(issue)
+    name = if stage.who == :agent, do: issue.agent_role || stage.job
+
+    cond do
+      stage(issue).type == :wait or issue.stage == stage.id -> []
+      holder.kind == :person or holder.job == name -> []
+      true -> pass_to(c, issue, stage, claim, next_holder(c, issue, claim, name))
+    end
+  end
+
+  defp next_holder(c, issue, claim, name) do
+    # At the limit, or without money for today, it waits for one of them.
+    if name != nil and
+         Crew.lacks(name, c.space, :work) in [nil, :no_money, :paused, :paused_here],
+       do: Crew.pick(AgentRole.get(name), first: Crew.had(issue)),
+       else: {Asking.whom(nobody(c), issue, claim, :question), []}
+  end
+
+  defp pass_to(_c, _issue, _stage, _claim, {nil, _}), do: []
+
+  defp pass_to(c, issue, stage, claim, {member, came}) do
+    end_claim(issue)
+    insert_claim(issue, member, claim.by_id)
+    # The money for it goes with it.
+    if member.kind == :agent, do: Handing.now_with(issue, member)
+    if member.kind == :person, do: notify(member.id, issue, "yours", %{"stage" => stage.name})
+    came ++ [event(nobody(c), issue, "issue.passed_to", %{"member" => member.name})]
+  end
+
+  @doc "Issues that someone wanted a role for, which isn't let in any more."
+  def not_for(space, role) do
+    Repo.update_all(
+      from(i in Issue, where: i.space_id == ^space.id and i.agent_role == ^role.name),
+      set: [agent_role: nil]
+    )
   end
 
   @doc "Starts the time of a claim again."
@@ -193,6 +268,22 @@ defmodule Agentboard.Issues.Moves do
 
   @doc "Puts an issue back in Ready. What was written and found stays with it."
   def release(c, issue), do: enter(c, issue, hd(c.flow.stages))
+
+  @doc """
+  Keeps other agents from taking an issue by themselves, that a person took from one. If someone
+  else has it now, such as whoever handed it over, nothing changes.
+  """
+  def stop_role(%{actor: %{kind: :person}}, issue) do
+    if holder(issue) do
+      issue
+    else
+      now = DateTime.utc_now()
+      Repo.update_all(from(i in Issue, where: i.id == ^issue.id), set: [role_stopped_at: now])
+      %{issue | role_stopped_at: now}
+    end
+  end
+
+  def stop_role(_, issue), do: issue
 
   @doc "Stops the time of a claim, while someone else has to act. So nobody loses an issue then."
   def stop_time(issue), do: Repo.update_all(open_claim(issue), set: [until: nil])
@@ -233,15 +324,16 @@ defmodule Agentboard.Issues.Moves do
       for_id: nil
     }
 
-    {changes, body} =
+    {changes, body, came} =
       case stage.type do
         :wait ->
           end_claim(issue)
-          {changes, %{}}
+          {changes, %{}, []}
 
         :work ->
+          passed = right_holder(c, issue, stage)
           renew(Repo.one!(open_claim(issue)))
-          {changes, %{}}
+          {changes, %{}, passed}
 
         :check ->
           stop_time(issue)
@@ -249,16 +341,16 @@ defmodule Agentboard.Issues.Moves do
           new? = came_from != :check and not Map.get(c, :handed_in, false)
           version = if new?, do: issue.version + 1, else: issue.version
 
-          {check, body} =
+          {check, body, came} =
             start_check(c, %{issue | version: version, waiting: nil}, stage, automation)
 
           check = Map.put(check, :version, version)
-          {Map.merge(changes, check), Map.put(body, "version", version)}
+          {Map.merge(changes, check), Map.put(body, "version", version), came}
 
         :done ->
           end_claim(issue)
           done = %{finished_at: DateTime.utc_now(), dropped: c[:dropped]}
-          {Map.merge(changes, done), if(c[:dropped], do: %{"dropped" => true}, else: %{})}
+          {Map.merge(changes, done), if(c[:dropped], do: %{"dropped" => true}, else: %{}), []}
       end
 
     issue = issue |> change(changes) |> Repo.update!()
@@ -287,7 +379,7 @@ defmodule Agentboard.Issues.Moves do
           {issue, escalate(plain, issue, stage, :enter)}
       end
 
-    {issue, [entered | next]}
+    {issue, came ++ [entered | next]}
   end
 
   @doc "Nobody will do it. It's finished, and nothing goes into the project."
@@ -297,10 +389,10 @@ defmodule Agentboard.Issues.Moves do
   # The tests come first, so nobody reads what doesn't work.
   defp start_check(c, issue, stage, automation) do
     if tests?(c, issue, stage) do
-      {%{waiting: :tests, reviewer_id: nil}, %{"tests" => true}}
+      {%{waiting: :tests, reviewer_id: nil}, %{"tests" => true}, []}
     else
-      {reviewer, body} = ask(c, issue, stage, automation)
-      {%{waiting: :review, reviewer_id: reviewer && reviewer.id}, body}
+      {reviewer, body, came} = ask(c, issue, stage, automation)
+      {%{waiting: :review, reviewer_id: reviewer && reviewer.id}, body, came}
     end
   end
 
@@ -324,54 +416,78 @@ defmodule Agentboard.Issues.Moves do
   end
 
   @doc """
-  The agents that can check an issue where it is: with the job that the stage asks for, a
-  model, and files to look at. Never one that had it. The one that checked it before comes
-  first, then who has the fewest to check.
+  The agents that can check an issue where it is: those of the role that the stage asks for,
+  if it can work here and there are files to look at. Never one that had it. The one that
+  checked it before comes first. The role can send others that aren't there yet.
   """
-  def agents(c, issue, stage \\ nil) do
-    stage = stage || stage(issue)
+  def agents(c, issue) do
+    case checking_role(c, issue) do
+      nil ->
+        []
 
-    if stage.type == :check and stage.who == :agent and c.settings.files and
-         issue.waiting != :stuck and commit(issue) != nil do
-      had = from x in Claim, where: x.issue_id == ^issue.id, select: x.member_id
+      role ->
+        had = Crew.had(issue)
+        before = checked_by(issue)
 
-      checked =
-        from r in Result,
-          where: r.issue_id == ^issue.id and r.how == :review,
-          distinct: r.member_id,
-          select: %{member_id: r.member_id}
-
-      busy =
-        from i in Issue,
-          where: i.waiting == :review,
-          group_by: i.reviewer_id,
-          select: %{member_id: i.reviewer_id, count: count()}
-
-      Repo.all(
-        from m in subquery(able_agents(c.space, stage.job)),
-          left_join: r in subquery(checked),
-          on: r.member_id == m.id,
-          left_join: b in subquery(busy),
-          on: b.member_id == m.id,
-          where: m.id not in subquery(had),
-          order_by: [asc: is_nil(r.member_id), asc: coalesce(b.count, 0), asc: m.name],
-          select: m
-      )
-    else
-      []
+        Crew.agents(role)
+        |> Enum.reject(&(&1.id in had))
+        |> Enum.sort_by(&(&1.id not in before))
     end
   end
 
-  defp able_agents(space, job) do
-    from(m in Policy.agents_who(space, :review), where: m.job == ^job) |> exclude(:order_by)
+  # The role that checks an issue in a stage, or `nil` if a person has to.
+  defp checks(c, issue, stage) do
+    if stage.type == :check and stage.who == :agent and c.settings.files and
+         issue.waiting != :stuck and commit(issue) != nil and
+         Crew.lacks(stage.job, c.space, :check) == nil,
+       do: AgentRole.get(stage.job)
   end
 
-  # A person, where the stage asks for one or no agent can do it.
-  defp ask(c, issue, stage, automation \\ nil) do
-    reviewer = List.first(agents(c, issue, stage) ++ reviewers(c.space, issue))
-    why = if reviewer && automation, do: "automation"
-    {reviewer, %{"asked" => reviewer && reviewer.name, "why" => why}}
+  # The newest first.
+  defp checked_by(issue) do
+    Repo.all(
+      from r in Result,
+        where: r.issue_id == ^issue.id and r.how == :review and not is_nil(r.member_id),
+        order_by: [desc: r.inserted_at],
+        select: r.member_id
+    )
   end
+
+  # A person, where the stage asks for one or no agent can do it. Whoever is asked has it at
+  # once, also if they are busy, see `Agentboard.Desk`.
+  defp ask(c, issue, stage, automation \\ nil) do
+    {reviewer, came} =
+      case checks(c, issue, stage) do
+        nil ->
+          {List.first(reviewers(c.space, issue)), []}
+
+        role ->
+          pick_checker(role, issue)
+      end
+
+    why = if reviewer && automation, do: "automation"
+    {reviewer, %{"asked" => reviewer && reviewer.name, "why" => why}, came}
+  end
+
+  @doc "An agent for `\"role:Reviewer\"`, if that role checks the issue where it is, with events."
+  def checker(c, issue, key) do
+    role = checking_role(c, issue)
+
+    if role && AgentRole.key(role) == key, do: pick_checker(role, issue), else: {nil, []}
+  end
+
+  # Never one that had it, and first whoever checked it before.
+  defp pick_checker(role, issue),
+    do: Crew.pick(role, not: Crew.had(issue), first: checked_by(issue))
+
+  @doc "Asks another agent of the role that checks an issue, because that one has time for it."
+  def ask_other(c, issue, member) do
+    c = nobody(c)
+    give_review(c, issue, member, %{"asked" => member.name}, issue.waiting)
+  end
+
+  @doc "The role that checks an issue in the stage where it is, or `nil`."
+  def checking_role(c, issue), do: checks(c, issue, stage(issue))
 
   @doc """
   Someone came into a space, or may do more or less there than before. Gives the work of
@@ -422,7 +538,7 @@ defmodule Agentboard.Issues.Moves do
     able = reviewers(c.space, issue) ++ agents(c, issue)
 
     if not Enum.any?(able, &(&1.id == issue.reviewer_id)) and
-         (issue.reviewer_id != nil or able != []),
+         (issue.reviewer_id != nil or able != [] or checking_role(c, issue) != nil),
        do: elem(ask_again(c, issue), 1),
        else: []
   end
@@ -441,9 +557,10 @@ defmodule Agentboard.Issues.Moves do
 
   # Whoever was asked is gone, or there are no tests any more.
   defp ask_again(c, issue) do
-    {reviewer, body} = ask(c, issue, stage(issue))
+    {reviewer, body, came} = ask(c, issue, stage(issue))
     waiting = if issue.waiting == :tests, do: :review, else: issue.waiting
-    give_review(c, issue, reviewer, body, waiting)
+    {issue, events} = give_review(c, issue, reviewer, body, waiting)
+    {issue, came ++ events}
   end
 
   @doc "Asks a person instead of the agent that was asked, and says why."
@@ -746,7 +863,8 @@ defmodule Agentboard.Issues.Moves do
     c = nobody(c)
 
     with false <- Order.held?(issue),
-         {automation, key, claim, holder, others} <- escalation(c, issue, stage, on) do
+         {automation, key, claim, holder} <- escalation(c, issue, stage, on),
+         {others, came} when others != nil <- others(c, issue, claim, holder, automation) do
       about = %{issue_id: issue.id, claim_id: claim.id, automation: key}
       why = found(issue, on)
 
@@ -755,12 +873,12 @@ defmodule Agentboard.Issues.Moves do
           asking = %{c | actor: holder}
           attrs = [kind: :question, text: automation.text, why: why, to: to, automation: key]
           {:ok, _, event} = Asking.ask(asking, issue, claim, [{:asked_by, nil} | attrs])
-          [event]
+          came ++ [event]
 
         members ->
           title = "#{issue.ref} #{issue.title}"
           attrs = Map.merge(about, %{title: title, why: why, items: [automation.text]})
-          elem(Flow.call(c, members, attrs), 1)
+          came ++ elem(Flow.call(c, members, attrs), 1)
       end
     else
       _ -> []
@@ -780,8 +898,9 @@ defmodule Agentboard.Issues.Moves do
     with [automation | _] <- fitting(c, on, stage, issue, [:ask, :meet]),
          %{claim: claim, member: holder} <- holder(issue),
          false <- escalated?(claim, key),
-         others when others != nil <- others(c, issue, claim, holder, automation) do
-      {automation, key, claim, holder, others}
+         # There has to be someone who can help. A person can, if no agent does.
+         true <- helped_by?(c, issue, claim, holder, automation) do
+      {automation, key, claim, holder}
     else
       _ -> nil
     end
@@ -793,28 +912,44 @@ defmodule Agentboard.Issues.Moves do
     end)
   end
 
-  @most_called 3
+  defp helped_by?(c, issue, claim, holder, automation) do
+    asking = %Question{kind: :question, member_id: holder.id}
 
-  # One member to ask, or several to meet. Where no agent can help, a person does.
+    helping_role(c, automation) != nil or
+      Asking.whom(c, issue, claim, :question, asking) != nil
+  end
+
+  defp helping_role(_c, %{job: ""}), do: nil
+
+  defp helping_role(c, %{job: name}),
+    do: if(Crew.lacks(name, c.space, nil) == nil, do: AgentRole.get(name))
+
+  # One member to ask, or several to meet. Where no agent can help, a person does. Returns
+  # events too, because an agent can be new.
   defp others(c, issue, claim, holder, automation) do
     asking = %Question{kind: :question, member_id: holder.id}
-    person = fn -> Asking.whom(c, issue, claim, :question, asking) end
-    able = if automation.job == "", do: [], else: Asking.agents(c.space, asking, automation.job)
+    person = fn -> {Asking.whom(c, issue, claim, :question, asking), []} end
+    {agent, came} = helper(helping_role(c, automation), holder)
 
     if automation.action == :ask do
-      List.first(able) || person.()
+      if agent, do: {agent, came}, else: person.()
     else
-      members =
-        [holder | Enum.take(able, @most_called)] ++ List.wrap(last_reviewer(c, issue))
-
+      members = [holder | List.wrap(agent)] ++ List.wrap(last_reviewer(c, issue))
       members = Enum.uniq_by(members, & &1.id)
-      if length(speakers(c, members)) >= 2, do: members, else: person.()
+      if length(speakers(c, members)) >= 2, do: {members, came}, else: person.()
     end
   end
 
+  defp helper(nil, _holder), do: {nil, []}
+
+  # The first one there is, and not whoever asks for help.
+  defp helper(role, holder),
+    do: Crew.anyone(role, not: [holder.id], first: Enum.map(Crew.agents(role), & &1.id))
+
   defp speakers(c, members) do
-    can = Enum.map(Repo.all(Policy.members_who(c.space, :post)), & &1.id)
-    for %{kind: :agent, model: model} = m <- members, model != nil, m.id in can, do: m
+    can = Enum.map(Repo.all(Policy.agents_who(c.space, :post)), & &1.id)
+    # One that has just come is among them, because its role is let in.
+    for m <- members, m.id in can, do: m
   end
 
   defp last_reviewer(c, issue) do

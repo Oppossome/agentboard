@@ -205,7 +205,7 @@ defmodule Agentboard.ChatsTest do
     test "tell those who are in the space", %{lead: lead, space: space} do
       [dana, coder] = [person(name: "dana"), agent(name: "coder-1")]
       person(name: "mei")
-      for m <- [dana, coder], do: {:ok, _} = Spaces.bring_in(scope(lead), space.id, m.id)
+      for m <- [dana, coder], do: bring_in(space, m)
 
       text =
         "@Dana, ask @coder-1 or @mei. Not x@dana, @coder, @dana-x, @danas, @nobody, @#{lead.name}"

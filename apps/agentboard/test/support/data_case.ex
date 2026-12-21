@@ -64,11 +64,22 @@ defmodule Agentboard.DataCase do
       Repo.query!("SET LOCAL session_replication_role = replica")
 
       for table <-
-            ~w(artifact_files artifact_versions blobs artifacts meaning_questions meanings gaps entry_uses entries folders notified push_browsers notification_choices push_keys handovers plans issue_after changes run_costs run_steps runs questions meeting_seats meetings runners notices results claims issues epics event_links mentions chat_reads events event_logs chats space_settings join_requests
-                      space_members spaces sessions account_links throttles organisation_settings oban_jobs members),
+            ~w(artifact_files artifact_versions blobs artifacts meaning_questions meanings gaps entry_uses entries folders notified push_browsers notification_choices push_keys handovers plans issue_after changes run_costs run_steps runs questions meeting_seats meetings runners notices results claims issues epics event_links mentions chat_reads events event_logs chats agent_notes space_settings join_requests
+                      space_people space_agent_roles spaces sessions account_links throttles organisation_settings oban_jobs members),
           do: Repo.query!("DELETE FROM #{table}")
 
       Repo.query!("INSERT INTO event_logs (id) VALUES (gen_random_uuid())")
+
+      Repo.query!("""
+      UPDATE agent_roles SET model = NULL, budget = 5000000,
+        most = CASE name WHEN 'Engineer' THEN 3 WHEN 'Reviewer' THEN 2 ELSE 1 END,
+        asks = '{}',
+        allows = CASE name
+          WHEN 'Planner' THEN '{propose,call_meetings,speak_up,delegate}'
+          WHEN 'Reviewer' THEN '{commands,speak_up}'
+          ELSE '{propose,files,commands,call_meetings,speak_up,delegate}' END::text[]
+      """)
+
       {:ok, nil}
     end)
   end

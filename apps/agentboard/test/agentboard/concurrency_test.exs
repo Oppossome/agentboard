@@ -213,7 +213,7 @@ defmodule Agentboard.ConcurrencyTest do
 
     results = together(8, fn _ -> Desk.reserve(scope, 300) end)
     assert Enum.count(results, &match?({:ok, _}, &1)) == 3
-    assert Enum.count(results, &(&1 == {:error, {:no_money, :agent}})) == 5
+    assert Enum.count(results, &(&1 == {:error, {:no_money, :role}})) == 5
   end
 
   test "of many runners at once, one gets the work" do
@@ -226,5 +226,31 @@ defmodule Agentboard.ConcurrencyTest do
       together(6, fn n -> Desk.next(runner: "r#{n}", projects: [space.prefix], sandbox: true) end)
 
     assert [{_, _}] = Enum.reject(runs, &is_nil/1)
+  end
+
+  test "of many runners at once, only as many work as the role allows, in all spaces" do
+    lead = unboxed(fn -> person() end)
+    unboxed(fn -> role("Engineer", model: "a/model", most: 3) end)
+
+    spaces =
+      for _ <- 1..2 do
+        unboxed(fn ->
+          space = space(lead)
+          {:ok, _} = Agentboard.Spaces.let_in_role(scope(lead), space.id, "Engineer")
+          for _ <- 1..4, do: issue(space)
+          space.prefix
+        end)
+      end
+
+    runs = together(8, fn n -> Desk.next(runner: "r#{n}", projects: spaces, sandbox: true) end)
+
+    runs =
+      runs ++
+        for n <- 1..4,
+            do: unboxed(fn -> Desk.next(runner: "s#{n}", projects: spaces, sandbox: true) end)
+
+    members = for {run, _} <- runs, do: run.member_id
+    assert length(members) == 3
+    assert Enum.uniq(members) == members
   end
 end

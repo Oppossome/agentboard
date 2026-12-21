@@ -46,7 +46,7 @@ defmodule AgentboardRunner.PlanTest do
         checklist: ["It adds up"]
       })
 
-    {:ok, _} = Plans.ask(c.sam, issue.id, c.agent.id)
+    {:ok, _} = Plans.ask(c.sam, issue.id, "Engineer")
 
     script([
       fn request ->

@@ -8,6 +8,7 @@ defmodule Agentboard.AccessTest do
 
   alias Agentboard.{
     Accounts,
+    AgentRoles,
     Artifacts,
     Chats,
     Epics,
@@ -15,10 +16,10 @@ defmodule Agentboard.AccessTest do
     Handovers,
     Inbox,
     Issues,
-    Jobs,
     Knowledge,
     Meetings,
     Members,
+    Notes,
     Notifications,
     Permissions,
     Plans,
@@ -107,6 +108,24 @@ defmodule Agentboard.AccessTest do
           text: "Which?",
           options: ["This"]
         }).id
+    end
+  end
+
+  # Something that agents learned there.
+  defp note(space) do
+    case issue(space) do
+      id when id == space.id ->
+        id
+
+      _ ->
+        note = %Notes.Note{
+          role: "Engineer",
+          space_id: space.id,
+          text: "Look",
+          member_id: space.lead_id
+        }
+
+        Repo.insert!(note).id
     end
   end
 
@@ -304,7 +323,7 @@ defmodule Agentboard.AccessTest do
       {Epics, :reopen, 2} => &Epics.reopen(&1, epic(&2)),
       {Plans, :get, 2} => &Plans.get(&1, plan(&2)),
       {Plans, :in_chat, 2} => &Plans.in_chat(&1, chat(&2)),
-      {Plans, :agents, 2} => &Plans.agents(&1, &2.id),
+      {Plans, :roles, 2} => &Plans.roles(&1, &2.id),
       {Plans, :ask, 3} => &Plans.ask(&1, issue(&2), &2.lead_id),
       {Plans, :change, 4} => &Plans.change(&1, plan(&2), 1, {:member, 1, nil}),
       {Plans, :approve, 3} => &Plans.approve(&1, plan(&2), 1),
@@ -340,6 +359,7 @@ defmodule Agentboard.AccessTest do
       {Issues, :drop, 3} => &Issues.drop(&1, issue(&2), "No"),
       {Issues, :write, 3} => &Issues.write(&1, issue(&2), "Hello"),
       {Issues, :workers, 2} => &Issues.workers(&1, &2.id),
+      {Issues, :for_agents, 2} => &Issues.for_agents(&1, &2.id),
       {Meetings, :in_chat, 2} => &Meetings.in_chat(&1, chat(&2)),
       {Meetings, :in_thread, 3} => &Meetings.in_thread(&1, chat(&2), 1),
       {Meetings, :get, 2} => &Meetings.get(&1, meeting(&2)),
@@ -384,6 +404,15 @@ defmodule Agentboard.AccessTest do
         &Spaces.allow_role(&1, &2.id, "member", "change_settings", true),
       {Spaces, :delete_role, 3} => &Spaces.delete_role(&1, &2.id, "maintainer"),
       {Spaces, :leave, 2} => &Spaces.leave(&1, &2.id),
+      {Spaces, :agent_roles, 2} => &Spaces.agent_roles(&1, &2.id),
+      {Spaces, :let_in_role, 3} => &Spaces.let_in_role(&1, &2.id, "Designer"),
+      {Spaces, :limit_role, 4} => &Spaces.limit_role(&1, &2.id, "Designer", 1),
+      {Spaces, :remove_agent_role, 3} => &Spaces.remove_agent_role(&1, &2.id, "Designer"),
+      {Notes, :teach, 4} => &Notes.teach(&1, &2.id, "Engineer", "Look twice"),
+      {Notes, :correct, 4} => &Notes.correct(&1, note(&2), "Look once", 0),
+      {Notes, :restore, 3} => &Notes.restore(&1, note(&2), 0),
+      {Notes, :forget, 2} => &Notes.forget(&1, note(&2)),
+      {Notes, :share, 2} => &Notes.share(&1, note(&2)),
       {Spaces, :hand_over, 3} => &Spaces.hand_over(&1, &2.id, &2.lead_id),
       {Spaces, :change_settings, 3} => &Spaces.change_settings(&1, &2.id, %{access: :open})
     }
@@ -393,12 +422,10 @@ defmodule Agentboard.AccessTest do
   defp in_organisation(member) do
     %{
       {Members, :add_person, 2} => &Members.add_person(&1, %{name: "new"}),
-      {Members, :add_agent, 2} => &Members.add_agent(&1, %{name: "new"}),
       {Members, :allow, 4} => &Members.allow(&1, member.id, "skip_required_review", true),
-      {Members, :change_agent, 3} => &Members.change_agent(&1, member.id, %{dollars: "1"}),
-      {Jobs, :add, 2} => &Jobs.add(&1, %{name: "New"}),
-      {Jobs, :allow, 4} => &Jobs.allow(&1, "Engineer", "files", true),
-      {Jobs, :describe, 3} => &Jobs.describe(&1, "Engineer", "Mine"),
+      {AgentRoles, :add, 2} => &AgentRoles.add(&1, %{name: "New"}),
+      {AgentRoles, :allow, 4} => &AgentRoles.allow(&1, "Engineer", "files", true),
+      {AgentRoles, :change, 3} => &AgentRoles.change(&1, "Engineer", %{about: "Mine"}),
       {Accounts, :make_link, 2} => &Accounts.make_link(&1, member.id),
       {Accounts, :close, 2} => &Accounts.close(&1, member.id),
       {Accounts, :change_password, 3} =>
@@ -412,7 +439,10 @@ defmodule Agentboard.AccessTest do
       {Notifications, :turn_on, 2} => &Notifications.turn_on(&1, %{}),
       {Notifications, :turn_off, 2} => &Notifications.turn_off(&1, "https://push.example.com"),
       {Runs, :subscribe, 1} => &Runs.subscribe/1,
-      {Runs, :follow, 1} => &Runs.follow/1
+      {Runs, :follow, 1} => &Runs.follow/1,
+      # Everyone can look at a role. What an agent remembers is tried in notes_test.exs.
+      {AgentRoles, :get, 2} => &AgentRoles.get(&1, "Engineer"),
+      {Notes, :list, 2} => &Notes.list(&1, "Engineer")
     }
   end
 
@@ -435,7 +465,10 @@ defmodule Agentboard.AccessTest do
       {Questions, :waiting, 1} => &Questions.waiting/1,
       {Chats, :unread, 1} => &Chats.unread/1,
       {Chats, :mentions, 1} => &Chats.mentions/1,
-      {Jobs, :list, 1} => &Jobs.list/1,
+      {AgentRoles, :list, 1} => &AgentRoles.list/1,
+      {AgentRoles, :now, 1} => &(&1 |> AgentRoles.now() |> Map.to_list()),
+      {AgentRoles, :places, 2} => &AgentRoles.places(&1, "Engineer"),
+      {Notes, :spaces, 2} => &Notes.spaces(&1, "Engineer"),
       {Members, :list, 1} => &Members.list/1,
       {Runs, :agents, 1} => &Runs.agents/1,
       {Runs, :log, 2} => &Runs.log(&1, Ecto.UUID.generate()),
@@ -450,6 +483,7 @@ defmodule Agentboard.AccessTest do
     public =
       for module <- [
             Accounts,
+            AgentRoles,
             Artifacts,
             Chats,
             Epics,
@@ -457,10 +491,10 @@ defmodule Agentboard.AccessTest do
             Handovers,
             Inbox,
             Issues,
-            Jobs,
             Knowledge,
             Meetings,
             Members,
+            Notes,
             Notifications,
             Plans,
             Questions,
@@ -531,6 +565,14 @@ defmodule Agentboard.AccessTest do
         name in [
           :let_in,
           :bring_in,
+          :let_in_role,
+          :limit_role,
+          :remove_agent_role,
+          :teach,
+          :correct,
+          :restore,
+          :forget,
+          :share,
           :remove,
           :change_settings,
           :leave,
@@ -620,6 +662,14 @@ defmodule Agentboard.AccessTest do
           :ask_to_join,
           :let_in,
           :bring_in,
+          :let_in_role,
+          :limit_role,
+          :remove_agent_role,
+          :teach,
+          :correct,
+          :restore,
+          :forget,
+          :share,
           :remove,
           :change_settings,
           :leave,
@@ -653,7 +703,7 @@ defmodule Agentboard.AccessTest do
         do: assert({:error, :forbidden} = call.(scope(agent), space))
 
     for {{_, name, _}, call} <- in_organisation(agent),
-        name not in [:subscribe, :follow],
+        name not in [:subscribe, :follow, :get, :list],
         do: assert({:error, :forbidden} = call.(scope(agent)))
   end
 
@@ -663,12 +713,10 @@ defmodule Agentboard.AccessTest do
 
     for key <- [
           {Members, :add_person, 2},
-          {Members, :add_agent, 2},
           {Members, :allow, 4},
-          {Members, :change_agent, 3},
-          {Jobs, :add, 2},
-          {Jobs, :allow, 4},
-          {Jobs, :describe, 3},
+          {AgentRoles, :add, 2},
+          {AgentRoles, :allow, 4},
+          {AgentRoles, :change, 3},
           {Accounts, :make_link, 2},
           {Accounts, :close, 2},
           {Workflows, :require_person, 3}
@@ -709,11 +757,11 @@ defmodule Agentboard.AccessTest do
              able meeting_settle meeting_make_issues)a,
     take_back: ~w(stop)a,
     post: ~w(post post_about similar knowledge_create knowledge_edit move add_folder
-             rename_folder delete_folder close_gap)a,
+             rename_folder delete_folder close_gap teach correct restore forget share)a,
     call_meetings: ~w(meeting_call meeting_able)a,
     review: ~w(decide ask_someone)a,
     arrange_chats: ~w(create change archive bring_back)a,
-    manage_members: ~w(let_in bring_in remove)a,
+    manage_members: ~w(let_in bring_in remove let_in_role limit_role remove_agent_role)a,
     manage_roles: ~w(give_role add_role rename_role allow_role delete_role)a,
     change_workflow: ~w(save use_ready_made)a,
     change_settings: ~w(change_settings)a,
@@ -724,39 +772,43 @@ defmodule Agentboard.AccessTest do
     nobody: ~w(hand_over)a
   }
 
-  test "the database refuses a role for agents with what agents never do" do
-    space = space(person())
-    assert [] = Permissions.agent() -- Permissions.space()
-
-    for p <-
-          ~w(manage_members manage_roles change_workflow change_settings skip_review keep_knowledge
-             manage_artifacts) do
-      assert p not in Enum.map(Permissions.agent(), &to_string/1)
-      role = %Role{space_id: space.id, key: p, name: p, kind: :agent, permissions: ["work", p]}
-
-      assert_raise Ecto.ConstraintError, ~r/agents_never_get_these/, fn ->
-        Repo.insert!(role, mode: :savepoint)
-      end
-    end
-  end
-
-  test "a role allows exactly what its permissions say, for people and agents alike" do
+  test "an agent role never allows what agents never do" do
     never =
       ~w(manage_members manage_roles change_workflow change_settings skip_review keep_knowledge
          manage_artifacts)a
 
-    for kind <- [:person, :agent],
-        permission <- Permissions.space(),
-        kind == :person or permission not in never do
+    can = Permissions.agent() ++ Permissions.agent_role()
+    assert can -- never == can
+    # Not even if it got into the database, which refuses it.
+    Repo.query!("ALTER TABLE agent_roles DROP CONSTRAINT agents_never_get_these")
+    agent = agent()
+    space = space(person(), :open, [agent])
+    role("Engineer", allows: Enum.map(never, &to_string/1), asks: [])
+    assert Agentboard.Policy.permissions(agent, space) == Permissions.agent()
+    for p <- never, do: refute(Repo.exists?(Agentboard.Policy.agents_who(space, p)))
+  end
+
+  test "a role allows exactly what its permissions say, for people and agents alike" do
+    all =
+      for(p <- Permissions.space(), do: {:person, p}) ++
+        for p <- Permissions.agent_role(), do: {:agent, p}
+
+    for {kind, permission} <- all do
       member = if kind == :person, do: person(), else: agent()
       space = space(person(), :open, [member])
       name = to_string(permission)
-      role = %Role{space_id: space.id, key: name, name: name, kind: member.kind}
-      Repo.insert!(%{role | permissions: [name]})
 
-      Repo.update_all(from(sm in "space_members", where: sm.member_id == ^dump(member.id)),
-        set: [role: name]
-      )
+      if kind == :agent do
+        role("Engineer", allows: [name], model: "a/model")
+      else
+        Repo.insert!(%Role{space_id: space.id, key: name, name: name, permissions: [name]})
+
+        Repo.update_all(from(sm in "space_people", where: sm.member_id == ^dump(member.id)),
+          set: [role: name]
+        )
+      end
+
+      has = if kind == :agent, do: [permission | Permissions.agent()], else: [permission]
 
       for {{module, name, _}, call} <- in_space(), name != :leave do
         name =
@@ -779,9 +831,8 @@ defmodule Agentboard.AccessTest do
         name = if module == Meetings, do: :"meeting_#{name}", else: name
         needs = Enum.find_value(@needs, fn {need, names} -> name in names && need end)
 
-        allowed? =
-          needs == permission and
-            (member.kind == :person or permission in Permissions.agent())
+        # Agents don't change what others remember, except through the Desk.
+        allowed? = needs in has and not (module == Notes and kind == :agent)
 
         answer = call.(scope(member), space)
 
@@ -790,7 +841,7 @@ defmodule Agentboard.AccessTest do
             assert {name, permission, answer} == {name, permission, {:error, :forbidden}}
 
           # These ask for more than the permission, such as who has the issue.
-          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_settle meeting_finish meeting_answer meeting_make_issues change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
+          name in ~w(knowledge_edit speak_up close meeting_close meeting_call meeting_settle meeting_finish meeting_answer meeting_make_issues change_plan drop ask approve decline again stop renew release result answer decide ask_someone skip_review give_role remove_agent_role limit_role restore rename_role allow_role delete_role remove archive bring_back join ask_to_join)a ->
             :ok
 
           true ->
@@ -800,12 +851,11 @@ defmodule Agentboard.AccessTest do
     end
   end
 
-  test "a space starts with four roles, and the lead's has every permission" do
+  test "a space starts with three roles, and the lead's has every permission" do
     lead = person()
     {:ok, roles} = Spaces.roles(scope(lead), space(lead).id)
     roles = Map.new(roles, &{&1.key, &1.permissions})
-    assert Map.keys(roles) == ~w(agent lead maintainer member)
-    assert roles["agent"] == [:work, :post, :review, :call_meetings]
+    assert Map.keys(roles) == ~w(lead maintainer member)
     assert roles["lead"] == Permissions.space()
     assert roles["lead"] -- roles["maintainer"] == [:manage_roles]
     assert roles["member"] == ~w(work post review call_meetings arrange_chats)a

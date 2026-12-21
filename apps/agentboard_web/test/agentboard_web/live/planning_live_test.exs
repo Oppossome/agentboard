@@ -181,6 +181,9 @@ defmodule AgentboardWeb.PlanningLiveTest do
     page |> form("#epic-form", epic: %{name: "Paying"}) |> render_submit()
     {:ok, page, _} = live(c.as_sam, ~p"/spaces/#{c.space.id}/epics/#{epic.id}")
     assert has_element?(page, "#epic-form input[value=Paying]")
+    # Only people can lead it.
+    assert has_element?(page, "#epic-form option[value='#{c.sam.id}']")
+    refute has_element?(page, "#epic-form option", "Engineer")
 
     {:ok, view, _} =
       page |> element("#finish-epic") |> render_click() |> follow_redirect(c.as_sam)
@@ -205,7 +208,7 @@ defmodule AgentboardWeb.PlanningLiveTest do
     test "is asked for, changed and approved", c do
       issue = create(c, title: "Large")
       {:ok, view, _} = live(c.as_sam, c.board <> "/1")
-      choose(view, "#ask-for-plan", %{"member" => c.pam.id})
+      choose(view, "#ask-for-plan", %{"member" => "Planner"})
       assert has_element?(view, "#planning", "pam")
       refute has_element?(view, "#ask-for-plan")
       scope = next(c)
@@ -238,7 +241,7 @@ defmodule AgentboardWeb.PlanningLiveTest do
 
     test "goes back with what has to change, or isn't wanted", c do
       issue = create(c, title: "Large")
-      {:ok, _} = Plans.ask(scope(c.sam), issue.id, c.pam.id)
+      {:ok, _} = Plans.ask(scope(c.sam), issue.id, "Planner")
       {:ok, plan} = Desk.propose(next(c), "Three steps", @parts)
       {:ok, view, _} = live(c.as_sam, c.board <> "/1")
       view |> element("#again-#{plan.id}") |> render_click()

@@ -5,7 +5,7 @@ defmodule Agentboard.Spaces.Departure do
   """
   import Ecto.Query
   alias Agentboard.Issues.Moves
-  alias Agentboard.Members.Member
+  alias Agentboard.Members.{Crew, Member}
   alias Agentboard.Repo
   alias Agentboard.Spaces.{Membership, Space}
 
@@ -14,16 +14,16 @@ defmodule Agentboard.Spaces.Departure do
   What they were working on is Ready again. Returns the events of each space.
   """
   def from_everywhere(member, owner) do
-    spaces =
-      Repo.all(
-        from s in Space,
-          join: sm in "space_members",
-          on: sm.space_id == s.id,
-          where: sm.member_id == type(^member.id, :binary_id)
-      )
+    # An agent isn't in `space_members` any more, once its account is closed.
+    ids =
+      if member.kind == :agent,
+        do: Crew.space_ids(member.job),
+        else: select(of_member("space_people", member), [sm], sm.space_id)
+
+    spaces = Repo.all(from s in Space, where: s.id in subquery(ids))
 
     Repo.delete_all(of_member("join_requests", member))
-    Repo.delete_all(of_member("space_members", member))
+    Repo.delete_all(of_member("space_people", member))
 
     Enum.flat_map(spaces, fn space ->
       new_lead = if space.lead_id == member.id, do: replace_lead(space, owner)
@@ -39,7 +39,8 @@ defmodule Agentboard.Spaces.Departure do
     case longest_in(space) || (space.access != :private && owner) do
       # Nobody can open it any more, so no agent may go on in it unseen.
       false ->
-        Repo.delete_all(of_space("space_members", space))
+        Repo.delete_all(of_space("space_people", space))
+        Repo.delete_all(of_space("space_agent_roles", space))
         nil
 
       lead ->

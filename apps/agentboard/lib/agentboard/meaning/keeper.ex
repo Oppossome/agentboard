@@ -10,12 +10,16 @@ defmodule Agentboard.Meaning.Keeper do
   alias Agentboard.Events.Log
   alias Agentboard.Issues.Issue
   alias Agentboard.Knowledge.{Entry, Gap}
+  alias Agentboard.Notes.Note
   alias Agentboard.{Meaning, Relay, Repo}
 
   # A change is often followed by another one.
   @soon 300
   @look 5_000
   @at_once 8
+
+  # What people look for, first.
+  @kinds [Entry, Gap, Note, Issue]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -98,9 +102,8 @@ defmodule Agentboard.Meaning.Keeper do
     end
   end
 
-  # What people look for, first.
   defp missing do
-    Enum.reduce([Entry, Gap, Issue], [], fn schema, found ->
+    Enum.reduce(@kinds, [], fn schema, found ->
       case @at_once - length(found) do
         0 ->
           found
@@ -118,7 +121,7 @@ defmodule Agentboard.Meaning.Keeper do
   end
 
   defp now(id) do
-    Enum.find_value([Entry, Gap, Issue], fn schema ->
+    Enum.find_value(@kinds, fn schema ->
       case read(from r in wanted(schema), where: r.id == ^id) do
         [{_, _, sections}] -> sections
         [] -> nil
@@ -133,7 +136,7 @@ defmodule Agentboard.Meaning.Keeper do
     do: from(e in Entry, where: e.state in ^Entry.shown(), preload: :folder)
 
   defp wanted(Issue), do: from(i in Issue, where: is_nil(i.finished_at))
-  defp wanted(Gap), do: Gap
+  defp wanted(kind) when kind in [Gap, Note], do: kind
 
   defp sections(%Entry{} = e) do
     head =
@@ -143,6 +146,7 @@ defmodule Agentboard.Meaning.Keeper do
   end
 
   defp sections(%Gap{} = g), do: [g.question]
+  defp sections(%Note{} = n), do: Meaning.sections("", n.text)
 
   defp sections(%Issue{} = i) do
     list = Enum.map_join(i.checklist, "\n", & &1["text"])

@@ -2,7 +2,7 @@ defmodule Agentboard.PlanningTest do
   @moduledoc "Epics, priorities, what waits for what, and changing an issue."
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Epics, Events, Issues, Spaces, Workflow, Workflows}
+  alias Agentboard.{Epics, Events, Issues, Workflow, Workflows}
   alias Agentboard.Issues.Issue
 
   setup do
@@ -184,7 +184,7 @@ defmodule Agentboard.PlanningTest do
       [first, second] = [create(c, []), create(c, [])]
       {:ok, _} = Issues.wait_for(c.sam, second.id, first.id, true)
       {:ok, _} = Issues.give(c.sam, second.id, c.agent.id)
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.agent.id)
+      let_go(c.space, c.agent)
       assert %{issue: %{for_id: nil}} = get(c, second)
       finish(c, first)
       assert %{stage: %{type: :wait}} = get(c, second)

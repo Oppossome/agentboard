@@ -182,7 +182,7 @@ defmodule Agentboard.IssuesTest do
       assert [%{id: id}] = Issues.waiting(scope(sam))
       assert id == issue.id
 
-      {:ok, _} = Spaces.bring_in(scope(sam), space.id, agent().id)
+      bring_in(space, agent())
       assert %{issue: %{reviewer_id: nil}} = now(space, issue)
       {:ok, _} = Spaces.join(scope(dana), space.id)
       assert %{issue: %{reviewer_id: reviewer}} = now(space, issue)
@@ -491,7 +491,7 @@ defmodule Agentboard.IssuesTest do
 
     test "only loses its label through a person", %{space: space, sam: sam, dana: dana} do
       agent = agent()
-      {:ok, _} = Spaces.bring_in(scope(sam), space.id, agent.id)
+      bring_in(space, agent)
       issue = issue(space)
       {:ok, _} = Issues.change_kind(scope(agent), issue.id, "security")
 

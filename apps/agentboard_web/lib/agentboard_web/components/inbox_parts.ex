@@ -202,6 +202,14 @@ defmodule AgentboardWeb.InboxParts do
   def notice(%{kind: "free"}),
     do: gettext("It doesn't wait for anything any more, so you have it now")
 
+  def notice(%{kind: "yours", issue: issue}),
+    do: gettext("It's your turn with it in %{space}", space: issue.space.name)
+
+  def notice(%{kind: "no_agents", body: body}) do
+    why = AgentboardWeb.PeopleParts.why_not(body["role"], body["why"])
+    gettext("No agent can take it. %{why}", why: why)
+  end
+
   def notice(%{kind: "dropped", body: body}),
     do:
       gettext("%{name} decided that nobody does it: %{reason}",

@@ -5,9 +5,13 @@ defmodule Agentboard.Issues.Making do
   """
   import Ecto.Query
   alias Agentboard.Issues.{Issue, Moves, Order}
+  alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Policy, Repo}
 
-  @doc "Adds an issue. `member` has it at once, or nobody for `nil`."
+  @doc """
+  Adds an issue. `member` has it at once, or nobody for `nil`. It can be an agent role too, and
+  then one of its agents takes it.
+  """
   def insert(c, issue, attrs, member) do
     with {:ok, issue, events} <- add(c, issue, attrs) do
       {issue, taken} = give(c, issue, member)
@@ -44,8 +48,15 @@ defmodule Agentboard.Issues.Making do
 
   @doc """
   Gives an issue that is Ready to a member. If it waits for others, they get it after that.
+  With an agent role it stays Ready, and an agent takes it when there is a place for one.
   """
   def give(_c, issue, nil), do: {issue, []}
+
+  def give(c, issue, %AgentRole{} = role) do
+    changes = [agent_role: role.name, role_asked_at: DateTime.utc_now(), for_id: nil]
+    issue = issue |> Ecto.Changeset.change(changes) |> Repo.update!()
+    {issue, [Moves.event(c, issue, "issue.for_role", %{"role" => role.name})]}
+  end
 
   def give(%{actor: actor} = c, issue, member) do
     cond do
@@ -98,7 +109,9 @@ defmodule Agentboard.Issues.Making do
         n <- part["after"],
         do: Order.add(issue, Enum.at(issues, n - 1))
 
-    workers = Map.new(Repo.all(Policy.members_who(c.space, :work)), &{&1.id, &1})
+    # An agent can be named too, if another one hands parts of its work over.
+    members = Repo.all(Policy.members_who(c.space, :work))
+    workers = Map.new(members ++ workers(c.space), &{AgentRole.key(&1), &1})
 
     # Only now, because nobody gets one that waits for another. Someone who left since it was
     # proposed doesn't get any.
@@ -106,10 +119,17 @@ defmodule Agentboard.Issues.Making do
       for {issue, part} <- Enum.zip(issues, plan.parts),
           member = workers[part["member"]],
           {_, events} =
-            if(Order.waits?(issue), do: later(c, issue, member), else: give(c, issue, member)),
+            if(Order.waits?(issue) and not is_struct(member, AgentRole),
+              do: later(c, issue, member),
+              else: give(c, issue, member)
+            ),
           event <- events,
           do: event
 
     {issues, events ++ given}
   end
+
+  @doc "Who can be given an issue in a space: the people, the lead first, and the agent roles."
+  def workers(space),
+    do: Repo.all(Policy.people_who(space, :work)) ++ Enum.map(Crew.let_in(space), &elem(&1, 0))
 end

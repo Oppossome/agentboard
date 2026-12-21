@@ -3,6 +3,7 @@ defmodule Agentboard.MeetingsTest do
   use Agentboard.DataCase
   use Oban.Testing, repo: Agentboard.Repo
   import Agentboard.Fixtures
+  alias Agentboard.{Accounts, AgentRoles}
   alias Agentboard.{Chats, Desk, Events, Issues, Meetings, Plans, Questions, Runs, Spaces}
   alias Agentboard.Meetings.TurnTime
   alias Agentboard.Runs.Run
@@ -198,12 +199,12 @@ defmodule Agentboard.MeetingsTest do
 
     test "someone without a seat can be asked in the thread, and answers there", c do
       eve = agent(name: "eve", model: "a/model", job: "Planner")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, eve.id)
+      bring_in(c.space, eve)
       %{meeting: meeting} = between(c)
       assert {:ok, %{told: [%{name: "eve"}]}} = say(c.dana, meeting, "@eve what do you think?")
       {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
-      bob = turn(c, c.bob)
       assert {%{kind: :answer}, scope} = next(c)
+      bob = turn(c, c.bob)
       :ok = Desk.answer(scope, "I like it")
 
       # That isn't a turn, so it changes nothing for the others. They can read it.
@@ -232,20 +233,20 @@ defmodule Agentboard.MeetingsTest do
       assert {:error, :no_other_agent} = Desk.call_meeting(scope, %{attrs | with: ["sam"]})
       assert {:error, {:not_here, "eve"}} = Desk.call_meeting(scope, %{attrs | with: ["eve"]})
       assert {:error, :invalid} = Desk.call_meeting(scope, %{attrs | items: [" "]})
-      {:ok, _} = Spaces.allow_role(c.sam, c.space.id, "agent", "call_meetings", false)
+      {:ok, _} = AgentRoles.allow(c.sam, "Engineer", "call_meetings", false)
       assert {:ok, %{meet: false}} = Desk.tools(scope)
       assert {:error, :forbidden} = Desk.call_meeting(scope, attrs)
     end
 
     test "goes on when someone in it can't speak any more", c do
       eve = agent(name: "eve", model: "a/model", job: "Reviewer")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, eve.id)
+      bring_in(c.space, eve)
       issue(c.space)
       {_, scope} = next(c)
       attrs = %{title: "T", why: "", items: ["Which?"], with: ["bob", "eve"]}
       {:ok, meeting} = Desk.call_meeting(scope, attrs)
       {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
-      {:ok, _} = Spaces.remove(c.sam, c.space.id, c.bob.id)
+      {:ok, _} = Accounts.close(c.sam, c.bob.id)
       {:ok, _} = c |> turn(eve) |> Desk.speak(:agreed, "")
       assert %{meeting: %{state: :ended, items: [%{"result" => "Blue"}]}} = now(c, meeting)
     end
@@ -409,7 +410,7 @@ defmodule Agentboard.MeetingsTest do
     # Bob only reviews, so he can't do it.
     setup c do
       eve = agent(name: "eve", model: "a/model", job: "Planner")
-      {:ok, _} = Spaces.bring_in(c.sam, c.space.id, eve.id)
+      bring_in(c.space, eve)
       %{eve: eve}
     end
 
@@ -431,14 +432,14 @@ defmodule Agentboard.MeetingsTest do
     test "an agent proposes them under the minutes, and a person approves", c do
       meeting = over(c)
       assert %{asked: nil} = now(c, meeting)
-      assert {:ok, %{name: "ada"}} = Meetings.make_issues(c.dana, meeting.id, c.ada.id)
+      assert {:ok, %{name: "Engineer"}} = Meetings.make_issues(c.dana, meeting.id, "Engineer")
       assert %{asked: %{waiting?: true, plan: nil}} = now(c, meeting)
-      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
+      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
 
       scope = answer(c, c.ada)
       assert %{asked: %{waiting?: true}} = now(c, meeting)
       assert {:ok, %{can_propose: true, messages: messages}} = Desk.brief(scope)
-      assert [_, %{text: "Minutes of" <> results}, %{text: "@ada" <> _}] = messages
+      assert [_, %{text: "Minutes of" <> results}, %{text: "@engineer" <> _}] = messages
       assert results =~ "Green"
       :ok = Desk.answer(scope, "Like this?", {"Two steps", [part("First"), part("Second")]})
       # A name in the results tells nobody.
@@ -447,7 +448,7 @@ defmodule Agentboard.MeetingsTest do
       assert %{asked: %{waiting?: false, plan: plan}} = now(c, meeting)
       assert %{state: :open, to: %{name: "dana"}, parts: [_, _]} = plan
       assert {:ok, %{issues: []}} = Issues.board(c.sam, c.space.id)
-      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, c.eve.id)
+      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, "Planner")
 
       # They talk about it, and the new proposal takes its place.
       [chat, top] = [meeting.chat_id, meeting.message_number]
@@ -460,14 +461,14 @@ defmodule Agentboard.MeetingsTest do
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
       assert {:ok, %{issues: [%{title: "Only"}]}} = Issues.board(c.sam, c.space.id)
       assert %{asked: %{plan: %{state: :approved}}} = now(c, meeting)
-      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
+      assert {:error, :asked_already} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
     end
 
     test "those of one meeting don't replace those of another", c do
       [first, second] = [over(c), over(c)]
 
       for meeting <- [first, second] do
-        {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
+        {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
         scope = answer(c, c.ada)
         assert {:ok, %{proposed: nil}} = Desk.brief(scope)
         :ok = Desk.answer(scope, "So?", {"Why", [part(meeting.id)]})
@@ -481,15 +482,15 @@ defmodule Agentboard.MeetingsTest do
 
     test "can be asked for again when nothing came of it or nobody wanted them", c do
       meeting = over(c)
-      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
+      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
       :ok = c |> answer(c.ada) |> Desk.answer("There is nothing to do")
       assert %{asked: %{waiting?: false, plan: nil}} = now(c, meeting)
 
-      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.eve.id)
+      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Planner")
       :ok = c |> answer(c.eve) |> Desk.answer("So?", {"Why", [part("First")]})
       %{asked: %{plan: plan}} = now(c, meeting)
       {:ok, _} = Plans.decline(c.sam, plan.id, plan.version)
-      assert {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
+      assert {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
       assert %{asked: %{agent: %{name: "ada"}, waiting?: true, plan: nil}} = now(c, meeting)
     end
 
@@ -497,7 +498,7 @@ defmodule Agentboard.MeetingsTest do
       %{meeting: meeting, issue: issue} = between(c)
       {:ok, _} = c |> turn(c.ada) |> Desk.speak(:proposed, "Blue")
       {:ok, _} = c |> turn(c.bob) |> Desk.speak(:agreed, "Yes")
-      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.eve.id)
+      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Planner")
       {_, replies} = thread(c.sam, meeting.chat_id, meeting.message_number)
       assert [%{body: %{"text" => minutes}}, wish] = Enum.take(replies, -2)
       assert minutes =~ "**Blue**"
@@ -510,8 +511,10 @@ defmodule Agentboard.MeetingsTest do
       {:ok, _} = Chats.post(c.dana, chat.id, Ecto.UUID.generate(), "Blue or red?")
       {:ok, [%{number: number}], _} = Chats.recent(c.dana, chat.id)
       meeting = over(c, %{"chat" => chat.id, "message" => number})
-      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, c.ada.id)
-      assert {_, [_minutes, %{body: %{"mentions" => ["ada"]}}]} = thread(c.sam, chat.id, number)
+      {:ok, _} = Meetings.make_issues(c.sam, meeting.id, "Engineer")
+
+      assert {_, [_minutes, %{body: %{"mentions" => ["ada", "engineer"]}}]} =
+               thread(c.sam, chat.id, number)
     end
 
     test "can be asked for while the next meeting goes on in the same thread", c do
@@ -520,22 +523,25 @@ defmodule Agentboard.MeetingsTest do
       {:ok, second} = call(c, [c.ada, c.bob], place)
       %{meeting: %{turn: turn}} = now(c, second)
       # Ada has a seat there, and still has to hear of it. It isn't said in the meeting.
-      {:ok, _} = Meetings.make_issues(c.sam, first.id, c.ada.id)
+      {:ok, _} = Meetings.make_issues(c.sam, first.id, "Engineer")
       assert %{meeting: %{turn: ^turn}, asked: nil} = now(c, second)
       assert %{asked: %{waiting?: true}} = now(c, first)
     end
 
     test "need a person who may, an agent that can, and a result", c do
       {:ok, open} = call(c, [c.dana.member])
-      assert {:error, :not_over} = Meetings.make_issues(c.sam, open.id, c.ada.id)
+      assert {:error, :not_over} = Meetings.make_issues(c.sam, open.id, "Engineer")
       {:ok, _} = Meetings.finish(c.sam, open.id)
-      assert {:error, :nothing_settled} = Meetings.make_issues(c.sam, open.id, c.ada.id)
+      assert {:error, :nothing_settled} = Meetings.make_issues(c.sam, open.id, "Engineer")
 
       meeting = over(c)
-      assert {:ok, [%{name: "eve"}, %{name: "ada"}]} = Meetings.writers(c.sam, c.space.id)
-      assert {:error, :forbidden} = Meetings.make_issues(scope(c.ada), meeting.id, c.eve.id)
-      assert {:error, :not_found} = Meetings.make_issues(c.sam, meeting.id, c.dana.member.id)
-      assert {:error, :forbidden} = Meetings.make_issues(scope(person()), meeting.id, c.ada.id)
+
+      assert {:ok, [%{name: "Planner"}, %{name: "Engineer"}]} =
+               Meetings.writers(c.sam, c.space.id)
+
+      assert {:error, :forbidden} = Meetings.make_issues(scope(c.ada), meeting.id, "Planner")
+      assert {:error, :not_found} = Meetings.make_issues(c.sam, meeting.id, "Reviewer")
+      assert {:error, :forbidden} = Meetings.make_issues(scope(person()), meeting.id, "Engineer")
     end
   end
 end

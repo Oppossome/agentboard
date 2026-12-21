@@ -5,7 +5,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
   """
   use AgentboardWeb.BrowserCase
   import Ecto.Query
-  alias Agentboard.{Chats, Spaces}
+  alias Agentboard.Chats
   alias Agentboard.Events.Event
   alias Agentboard.Repo
   alias AgentboardWeb.{BadLine, Browser}
@@ -507,12 +507,12 @@ defmodule AgentboardWeb.ChatBrowserTest do
     Browser.wait(page, "liveSocket.isConnected()")
     # A member of the space who is an agent, and someone who isn't in it at all.
     ada = agent(name: "ada")
-    {:ok, _} = Spaces.bring_in(scope(sam), space.id, ada.id)
+    bring_in(space, ada)
     person(name: "mei")
 
-    # People and agents of this space, each marked. Nobody else.
+    # People and agents of this space, each marked, and the role. Nobody else.
     Browser.type(page, "@")
-    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 2")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 3")
     assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.person')")
     assert Browser.eval(page, "!!document.querySelector('#mentions [role=option] .face.agent')")
 
@@ -562,7 +562,7 @@ defmodule AgentboardWeb.ChatBrowserTest do
     """)
 
     Browser.type(page, "@")
-    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 2")
+    Browser.wait(page, "document.querySelectorAll('#mentions [role=option]').length === 3")
     Browser.enter(page)
     Browser.wait(page, "document.querySelector('#composer textarea').value === '@#{dana.name} '")
     assert said(page) == []

@@ -14,7 +14,7 @@ defmodule Agentboard.Issues.Handing do
   import Ecto.Changeset
   import Ecto.Query
   alias Agentboard.Issues.{Claim, Handover, Issue, Making, Moves}
-  alias Agentboard.Members.{Job, Member}
+  alias Agentboard.Members.{AgentRole, Crew, Member}
   alias Agentboard.{Policy, Repo}
   alias Agentboard.Runs.Share
 
@@ -36,13 +36,8 @@ defmodule Agentboard.Issues.Handing do
   defp underway do
     from [h, i] in unfinished(),
       join: c in Claim,
-      as: :held,
       on: c.issue_id == i.id and is_nil(c.ended_at)
   end
-
-  @doc "The same, where someone else has that part and works on it. What came back to an agent keeps nobody else busy."
-  def underway_by_others(agent),
-    do: from([held: c] in underway(), where: c.member_id != ^agent.id)
 
   def underway?(issue),
     do: Repo.exists?(from i in Issue, where: i.id == ^issue.id and i.id in subquery(underway()))
@@ -50,17 +45,9 @@ defmodule Agentboard.Issues.Handing do
   @doc "Whether parts of it were ever handed over."
   def parts?(issue), do: Repo.exists?(from h in Handover, where: h.parent_id == ^issue.id)
 
-  @doc """
-  Those that an agent can hand parts of an issue to. Not whoever it got the issue from, over
-  any number of steps: it can ask them. And not those that a person has to let first.
-  """
-  def helpers(space, agent, issue) do
-    above = givers(issue)
-
-    for m <- Repo.all(Policy.agents_who(space, :work)),
-        m.id != agent.id and m.id not in above,
-        :work not in Job.asks(m.job),
-        do: m
+  @doc "The roles that an agent can hand parts of an issue to, in the order they were let in."
+  def helpers(space) do
+    for {role, _} <- Crew.let_in(space), Crew.lacks(role, space, :work) == nil, do: role
   end
 
   @doc "How many times the work on an issue was handed on by now."
@@ -121,9 +108,18 @@ defmodule Agentboard.Issues.Handing do
 
   @doc """
   Makes `parts` of an issue and gives them to others, each with its `"budget"`. They are
-  read and checked already, see `Agentboard.Desk.hand_over/2`.
+  read and checked already, see `Agentboard.Desk.hand_over/2`. Each names a role as its
+  `"member"`, and one of its agents gets the part, a new one if nobody is free.
   """
   def hand_over(c, issue, parts) do
+    # The parts have no place on the board yet, so each one that is chosen has to count.
+    {parts, came} =
+      Enum.map_reduce(parts, [], fn part, came ->
+        {member, more} = share_out(c, issue, part, Enum.map(came, &elem(&1, 0)))
+        {%{part | "member" => member.id}, came ++ [{member.id, more}]}
+      end)
+
+    came = Enum.flat_map(came, &elem(&1, 1))
     {made, events} = Making.from_plan(c, %{parts: parts, chat_id: nil}, issue)
 
     for {part, %{"member" => to, "budget" => budget}} <- Enum.zip(made, parts) do
@@ -144,7 +140,29 @@ defmodule Agentboard.Issues.Handing do
       for {part, p} <- Enum.zip(made, parts),
           do: %{"ref" => part.ref, "member" => names[p["member"]], "budget" => p["budget"]}
 
-    {made, [Moves.event(c, issue, "issue.handed_over", %{"parts" => list}) | events]}
+    {made, came ++ [Moves.event(c, issue, "issue.handed_over", %{"parts" => list}) | events]}
+  end
+
+  # Not one that gets another part already, unless all of them do.
+  defp share_out(c, issue, %{"member" => "role:" <> name}, chosen) do
+    role = AgentRole.get(name)
+    Crew.hold(name)
+    not_these = [c.actor.id | givers(issue)]
+
+    Crew.free(role, chosen ++ not_these) ||
+      Crew.pick(role, not: not_these, first: least_chosen(role, not_these, chosen))
+  end
+
+  defp least_chosen(role, not_these, chosen) do
+    times = Enum.frequencies(chosen)
+
+    for(m <- Crew.agents(role), m.id not in not_these, do: m.id)
+    |> Enum.sort_by(&Map.get(times, &1, 0))
+  end
+
+  @doc "Another agent has the issue now, because it got to a stage of another role."
+  def now_with(issue, member) do
+    if handover = open(issue), do: handover |> change(to_id: member.id) |> Repo.update!()
   end
 
   ## How it ends
@@ -228,8 +246,11 @@ defmodule Agentboard.Issues.Handing do
   """
   def stop(c, issue) do
     # The top first. Then nobody is left that a part could go back to.
-    stopped = issue |> branch() |> Enum.map(&stop_one(c, &1.id))
-    {Enum.map(stopped, &elem(&1, 0)), Enum.flat_map(stopped, &elem(&1, 1))}
+    {issues, events} = issue |> branch() |> Enum.map(&stop_one(c, &1.id)) |> Enum.unzip()
+    # Unless someone above it still waits for this. Then others have to go on with it.
+    left? = Enum.all?(issues, &(&1.for_id == nil and Moves.holder(&1) == nil))
+    issues = if left?, do: Enum.map(issues, &Moves.stop_role(c, &1)), else: issues
+    {issues, List.flatten(events)}
   end
 
   defp stop_one(c, id) do

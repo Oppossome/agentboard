@@ -12,8 +12,9 @@ defmodule Agentboard.Issues do
   Nobody checks what they worked on. If nobody else can either, it waits, or someone whose
   role allows it skips the check. That needs a reason and is never shown as an approval.
 
-  Agents take the most urgent issue that is Ready, and leave alone what waits for another
-  one, see `Agentboard.Issues.Order`.
+  Agents take what the stages of the workflow give to their role, the most urgent issue
+  first, and leave alone what waits for another one, see `Agentboard.Issues.Order`. People can
+  take any of it.
   """
   import Ecto.Query
   alias Agentboard.Chats.Chat
@@ -21,9 +22,10 @@ defmodule Agentboard.Issues do
   alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Plan}
   alias Agentboard.Issues.{Question, Result, Words}
   alias Agentboard.Meetings.Meeting
+  alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Meaning, Policy, Repo, Workflow}
   alias Agentboard.Runs.Run
-  alias Agentboard.Spaces.Settings
+  alias Agentboard.Spaces.{Settings, Space}
 
   @finished 30
   @problems 50
@@ -83,17 +85,7 @@ defmodule Agentboard.Issues do
 
   defp sent_back(issues, workflow) do
     work = for %{type: :work, id: id} <- workflow.stages, do: id
-    ids = for i <- issues, i.stage in work, do: i.id
-
-    from(r in Result,
-      where: r.issue_id in ^ids,
-      distinct: r.issue_id,
-      order_by: [r.issue_id, desc: r.inserted_at],
-      select: {r.issue_id, r.passed or r.skipped}
-    )
-    |> Repo.all()
-    |> Enum.reject(&elem(&1, 1))
-    |> MapSet.new(&elem(&1, 0))
+    Moves.sent_back(for i <- issues, i.stage in work, do: i.id)
   end
 
   defp asking(space) do
@@ -185,6 +177,8 @@ defmodule Agentboard.Issues do
          stage: Moves.stage(issue),
          reviewers: Moves.reviewers(space, issue),
          agents: Moves.agents(c, issue),
+         # Whichever agent of this role has time can check it too.
+         checker: if(issue.waiting == :review, do: Moves.checking_role(c, issue)),
          kinds: Moves.kinds(c, issue),
          skipping: skipping(c, issue),
          parent: issue.parent_id && find(from i in Issue, where: i.id == ^issue.parent_id),
@@ -305,8 +299,8 @@ defmodule Agentboard.Issues do
 
   @doc """
   Adds an issue, with a `title`, a `text` and a `kind`. With a `member`, the id of a
-  person or agent who works in the space, they have it at once. Otherwise it's Ready for
-  anyone.
+  person or agent who works in the space, they have it at once. With `"role:Engineer"` it
+  waits for an agent with that role. Otherwise it's for whoever the workflow says.
 
   It can also have a `priority`, an `epic`, a `checklist`, which is a list of texts, and a
   `parent`, the id of an open issue that it's a part of.
@@ -376,6 +370,10 @@ defmodule Agentboard.Issues do
     end
   end
 
+  defp worker_in(space, "role:" <> name) do
+    Enum.find_value(Crew.let_in(space), fn {role, _} -> if role.name == name, do: role end)
+  end
+
   defp worker_in(space, id) do
     with {:ok, id} <- Ecto.UUID.cast(id) do
       Repo.one(from m in Policy.members_who(space, :work), where: m.id == ^id)
@@ -420,8 +418,7 @@ defmodule Agentboard.Issues do
 
   # The first line names it. All of it is in the text when there is more.
   defp insert_from(space, actor, chat_id, number, text) do
-    line = text |> String.split("\n", parts: 2) |> hd() |> String.trim()
-    short = if String.length(line) > 80, do: String.slice(line, 0, 79) <> "…", else: line
+    short = Words.title(text)
 
     attrs = %{
       "title" => short,
@@ -475,15 +472,18 @@ defmodule Agentboard.Issues do
     end)
   end
 
-  @doc "The people and agents who can be given an issue in a space, the lead first."
+  @doc """
+  Who can be given an issue in a space, as `{key, member or agent role}`: the people, the lead
+  first, and then the agent roles. The key is what `give/3` and `create/3` take.
+  """
   def workers(scope, space_id) do
     with {:ok, _, space} <- Policy.space(scope, :read, space_id),
-         do: {:ok, Repo.all(Policy.members_who(space, :work))}
+         do: {:ok, for(w <- Making.workers(space), do: {AgentRole.key(w), w})}
   end
 
   @doc """
-  Gives an issue that is Ready to a person or agent who works in the space. If it waits for
-  another one, they get it after that.
+  Gives an issue that is Ready to someone who works in the space, or to an agent role. If it
+  waits for another one, they get it after that.
   """
   def give(scope, issue_id, member_id) do
     change(scope, :work, issue_id, fn c, issue ->
@@ -519,7 +519,10 @@ defmodule Agentboard.Issues do
     end)
   end
 
-  @doc "Gives an issue back, so that it's Ready again. Whoever has it can, and who may `:take_back`."
+  @doc """
+  Gives an issue back, so that it's Ready again. Whoever has it can, and who may `:take_back`.
+  When a person takes it from an agent, no other one takes it by itself.
+  """
   def release(scope, issue_id) do
     change(scope, :keep_up, issue_id, fn c, issue ->
       others? = :take_back in Policy.permissions(c.actor, c.space)
@@ -528,6 +531,7 @@ defmodule Agentboard.Issues do
         %{member: member} when member.id == c.actor.id or others? ->
           if member.id == c.actor.id, do: Run.finish(c.run_id, :finished)
           {moved, entered} = Moves.release(c, issue)
+          moved = if member.kind == :agent, do: Moves.stop_role(c, moved), else: moved
           body = if member.id == c.actor.id, do: %{}, else: %{"member" => member.name}
           if body != %{}, do: Moves.notify(member.id, issue, "released", %{"by" => c.actor.name})
           {:ok, moved, [Moves.event(c, issue, "issue.released", body) | entered]}
@@ -537,6 +541,34 @@ defmodule Agentboard.Issues do
       end
     end)
   end
+
+  @doc """
+  The issues of a space that are Ready for an agent, as a map from the id to `{role, why}`.
+  `why` says why none of them starts on it now:
+
+    * `:full` - as many as may work do, so it waits for one of them
+    * `:stopped` or `:tried`, see `Agentboard.Members.Crew.off/2`
+    * `:no_money_here` - the space has nothing left for today
+    * what `Agentboard.Members.Crew.lacks/3` answers
+    * `nil` - one starts soon
+  """
+  def for_agents(scope, space_id) do
+    with {:ok, _, space} <- Policy.space(scope, :read, space_id) do
+      waiting = Crew.waiting(from s in Space, where: s.id == ^space.id)
+      names = waiting |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      held_up = Map.new(names, &{&1, Crew.held_up(&1, space)})
+      # What a role lacks says more than that it's full.
+      full = Map.new(names, &{&1, if(held_up[&1] == nil, do: full(&1, space))})
+      tries = Crew.tries(for {_, i} <- waiting, do: i.id)
+
+      {:ok,
+       Map.new(waiting, fn {n, i} ->
+         {i.id, {n, held_up[n] || Crew.off(i, n, tries) || full[n]}}
+       end)}
+    end
+  end
+
+  defp full(name, space), do: if(Crew.full(AgentRole.get(name), space), do: :full)
 
   defp own_claim(c, issue) do
     case Moves.holder(issue) do
@@ -687,12 +719,19 @@ defmodule Agentboard.Issues do
   @doc """
   Lets someone else decide about an issue that waits, or takes that over. Any person in the
   space whose role allows reviews can do that, but nobody decides who worked on it. Where
-  the stage asks for an agent, it can be one of those too.
+  the stage asks for an agent, it can be one of those too, or `"role:Reviewer"` for any agent
+  of the role that the stage names.
   """
   def ask_someone(scope, issue_id, member_id) do
     change(scope, :review, issue_id, fn c, issue ->
       able = Moves.reviewers(c.space, issue) ++ Moves.agents(c, issue)
-      member = Enum.find(able, &(&1.id == member_id))
+
+      {member, came} =
+        if c.actor.kind == :person and issue.waiting == :review,
+          do: Moves.checker(c, issue, member_id),
+          else: {nil, []}
+
+      member = member || Enum.find(able, &(&1.id == member_id))
 
       cond do
         c.actor.kind != :person ->
@@ -710,7 +749,7 @@ defmodule Agentboard.Issues do
         true ->
           body = %{"asked" => member.name}
           {issue, events} = Moves.give_review(c, issue, member, body, issue.waiting)
-          {:ok, Moves.follow_review(issue, c.actor), events}
+          {:ok, Moves.follow_review(issue, c.actor), came ++ events}
       end
     end)
   end

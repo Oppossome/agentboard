@@ -7,8 +7,8 @@ defmodule Agentboard.Issues.Question do
     * `:question` - anything. An agent can be asked too. After a while the first option can
       count, or a person is asked in place of the agent, see `due`
     * `:command` - whether it may run `words`, which aren't on the space's list
-    * `:files` - whether it may change files for this issue, where its job says to ask
-    * `:work` - whether it may take the issue at all, where its job says to ask
+    * `:files` - whether it may change files for this issue, where its agent role says to ask
+    * `:work` - whether it may take the issue at all. Only old ones ask that
 
   For all but the first, `allowed` says what came of it, and only a person can allow it.
   """
