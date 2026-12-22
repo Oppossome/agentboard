@@ -5,10 +5,10 @@ defmodule Agentboard.AgentRoles do
   """
   import Ecto.Query
   alias Agentboard.Events.Log
-  alias Agentboard.Issues.Moves
+  alias Agentboard.Issues.{Claim, Moves}
   alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Permissions, Policy, Repo}
-  alias Agentboard.Runs.Share
+  alias Agentboard.Runs.{Cost, Run}
   alias Agentboard.Spaces.Settings
 
   @doc "All of them, the oldest first. Anyone can see them."
@@ -28,6 +28,8 @@ defmodule Agentboard.AgentRoles do
   How each role does right now, by its name: how many of its agents are `working`, what they
   `spent` today, which `agents` it has that this member knows, and which issues are `waiting`
   for one in a space they can read. The numbers count all spaces, also those they can't see.
+  `states` says of each agent by its id whether it's `:running`, `:waiting` with work that takes
+  no place, such as for an answer or for others, or `:free`.
   """
   def now(scope) do
     Policy.with_actor(scope, %{}, fn actor ->
@@ -37,16 +39,38 @@ defmodule Agentboard.AgentRoles do
         |> Enum.group_by(& &1.job)
 
       waiting = Crew.waiting(Policy.readable_spaces(actor))
+      states = states(agents |> Map.values() |> List.flatten() |> Enum.map(& &1.id))
 
       Map.new(AgentRole.all(), fn role ->
         {role.name,
          %{
            working: Crew.working(role),
-           spent: Share.today(role),
+           spent: Cost.of_role(role),
            agents: Map.get(agents, role.name, []),
+           states: states,
            waiting: for({name, issue} <- waiting, name == role.name, do: issue)
          }}
       end)
+    end)
+  end
+
+  defp states(ids) do
+    running = Repo.all(from r in Run.at_work(), where: r.member_id in ^ids, select: r.member_id)
+
+    holding =
+      Repo.all(
+        from c in Claim,
+          join: i in assoc(c, :issue),
+          where: c.member_id in ^ids and is_nil(c.ended_at) and is_nil(i.finished_at),
+          select: c.member_id
+      )
+
+    Map.new(ids, fn id ->
+      cond do
+        id in running -> {id, :running}
+        id in holding -> {id, :waiting}
+        true -> {id, :free}
+      end
     end)
   end
 

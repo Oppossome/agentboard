@@ -109,7 +109,7 @@ defmodule AgentboardWeb.Auth do
   defp refresh_rail({:agentboard, :runs_changed}, socket) do
     %{current_scope: scope, rail: rail} = socket.assigns
     rail = %{rail | running: Runs.running(scope)}
-    here? = socket.view in [AgentboardWeb.RunningLive, AgentboardWeb.HandoversLive]
+    here? = socket.view == AgentboardWeb.RunningLive
     {if(here?, do: :cont, else: :halt), Phoenix.Component.assign(socket, :rail, rail)}
   end
 

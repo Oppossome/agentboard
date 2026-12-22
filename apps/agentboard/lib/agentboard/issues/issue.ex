@@ -46,8 +46,9 @@ defmodule Agentboard.Issues.Issue do
     field :edits, :integer, default: 0
     # Why nobody will do it. Then it's finished, but wasn't done.
     field :dropped, :string
-    # The agent role that someone wanted for it, instead of the one that its stage names. And
-    # since when: agents who gave it back before that don't count.
+    # The agent role that works on it, instead of the one that its stage names, because an
+    # agent passed it on or took it in another stage. And since when: agents who gave it back
+    # before that don't count.
     field :agent_role, :string
     field :role_asked_at, :utc_datetime_usec
     # When a person took it from an agent. Then no other one takes it by itself.
@@ -62,6 +63,12 @@ defmodule Agentboard.Issues.Issue do
     belongs_to :epic, Agentboard.Issues.Epic
     # The issue that this one is a part of.
     belongs_to :parent, __MODULE__
+    # The agent that passed it to another role, and gets it back when that one hands it in.
+    belongs_to :back_to, Member
+    field :pass_reason, :string
+    # The issue whose plan made this one, and that ended then.
+    belongs_to :split_from, __MODULE__
+    has_many :split_into, __MODULE__, foreign_key: :split_from_id, preload_order: [asc: :number]
     # Who gets it once it doesn't wait for another issue any more.
     belongs_to :for, Member
     has_many :parts, __MODULE__, foreign_key: :parent_id, preload_order: [asc: :number]

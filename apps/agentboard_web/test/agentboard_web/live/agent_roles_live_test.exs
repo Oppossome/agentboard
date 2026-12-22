@@ -37,7 +37,7 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
     {:ok, view, _} = live(c.conn, ~p"/people")
     view |> element("#menu-roles") |> render_click()
     {:ok, view, _} = live(c.conn, ~p"/people/roles")
-    assert has_element?(view, "#role-engineer .chip", "0 of 3 at work")
+    assert has_element?(view, "#role-engineer .at-work", "0 of 3 at work")
     assert has_element?(view, "#role-planner .chip.warn", "No model yet")
 
     view |> element("#new-role") |> render_click()
@@ -45,8 +45,10 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
     assert has_element?(view, "#role-form .error")
     new = %{name: "Tester", about: "Breaks things", model: "a/model", most: 2, dollars: "2.5"}
     view |> form("#role-form", role: new) |> render_submit()
+    # It opens, and the list only shows how it does.
+    assert_patch(view, ~p"/people/roles/tester")
     refute has_element?(view, "#role-form")
-    assert has_element?(view, "#role-tester", "Breaks things")
+    assert has_element?(view, "#role", "Breaks things")
     assert %{most: 2, budget: 2_500_000, model: "a/model"} = saved(c, "Tester")
 
     # One step at a time, and to whole dollars.
@@ -56,8 +58,14 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
     view |> element("#budget-tester-more") |> render_click()
     assert %{budget: 3_000_000} = saved(c, "Tester")
     for _ <- 1..3, do: view |> element("#most-tester-less") |> render_click()
-    assert has_element?(view, "#role-tester .chip.warn", "Paused")
+    assert has_element?(view, "#role .chip.warn", "Paused")
     assert has_element?(view, "#most-tester-less[disabled]")
+
+    {:ok, view, _} = live(c.conn, ~p"/people/roles")
+    assert has_element?(view, "#role-tester", "Breaks things")
+    assert has_element?(view, "#role-tester .chip.warn", "Paused")
+    refute has_element?(view, "#most-tester-more")
+    refute has_element?(view, "#may")
   end
 
   test "the owner changes one on its page", c do
@@ -75,15 +83,15 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
   end
 
   test "the owner says what a role may do", c do
-    {:ok, view, _} = live(c.conn, ~p"/people/roles")
+    {:ok, view, _} = live(c.conn, ~p"/people/roles/engineer?show=may")
     may = &%{"engineer" => %{commands: &1}}
     view |> form("#may-engineer-commands", may: may.("ask")) |> render_change()
     assert %{asks: [:commands]} = saved(c, "Engineer")
     assert has_element?(view, "#may-engineer-commands option[value=ask][selected]")
+    assert has_element?(view, "#may-engineer-commands select.may-ask")
     view |> form("#may-engineer-commands", may: may.("false")) |> render_change()
     refute :commands in saved(c, "Engineer").allows
 
-    {:ok, view, _} = live(c.conn, ~p"/people/roles/engineer?show=may")
     view |> form("#may-engineer-delegate", on: "false") |> render_change()
     refute :delegate in saved(c, "Engineer").allows
   end
@@ -91,7 +99,10 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
   test "others only look, also with a made-up request", c do
     {:ok, view, _} = live(c.as_dana, ~p"/people/roles")
     refute has_element?(view, "#new-role")
-    assert has_element?(view, "#may-engineer-files select[disabled]")
+    {:ok, may, _} = live(c.as_dana, ~p"/people/roles/engineer?show=may")
+    assert has_element?(may, "#may-engineer-files select[disabled]")
+    {:ok, view, _} = live(c.as_dana, ~p"/people/roles/engineer")
+    refute has_element?(view, "#change-role")
     assert has_element?(view, "#most-engineer-more[disabled]")
     before = saved(c, "Engineer")
     render_click(view, "most-engineer", %{"by" => "1"})
@@ -112,6 +123,9 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
     refute next(c)
     assert has_element?(view, "#agent-#{run.member_id}", "engineer-1")
     assert has_element?(view, "#agent-#{run.member_id} .chip.ok", "Running")
+    {:ok, list, _} = live(c.conn, ~p"/people/roles")
+    assert has_element?(list, "#crew-agent-#{run.member_id}.is-running")
+    assert has_element?(list, "#role-engineer .waits", "1 issue waits")
     assert has_element?(view, "#waiting-issues", "Second")
     refute has_element?(view, "#waiting-issues", "First")
 
@@ -127,7 +141,7 @@ defmodule AgentboardWeb.AgentRolesLiveTest do
     :ok = Runs.stop(c.sam, run.id)
     assert has_element?(board, "#card-1 .chip.warn", "Someone took it")
     {:ok, board, _} = live(c.conn, ~p"/spaces/#{c.space.id}/board/1")
-    board |> form("#give", member: "role:Engineer") |> render_change()
+    board |> element("#let-agents") |> render_click()
     refute has_element?(board, "#card-1 .chip.warn")
     assert has_element?(board, "#history", "Wants an agent with the role Engineer")
   end

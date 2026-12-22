@@ -32,13 +32,12 @@ defmodule Agentboard.Desk do
   alias Agentboard.Issues.{
     Asking,
     Change,
-    Handing,
-    Handover,
     Issue,
     Making,
     Moves,
     Notice,
     Order,
+    Passing,
     Plan,
     Planning,
     Question,
@@ -47,7 +46,7 @@ defmodule Agentboard.Desk do
 
   alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.{AgentRole, Crew, Member}
-  alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Share, Step, TakeOver}
+  alias Agentboard.Runs.{Cost, Run, Runner, Secrets, Step, TakeOver}
   alias Agentboard.Spaces.{Settings, Space}
 
   # After so many failures in a row, someone else has to look at it.
@@ -68,8 +67,6 @@ defmodule Agentboard.Desk do
   @most_entries 8
   @most_artifacts 50
   @longest_file 100_000
-  # In millionths of a dollar. Less than a cent is enough for nobody.
-  @least_money 10_000
 
   ## The runner
 
@@ -118,7 +115,7 @@ defmodule Agentboard.Desk do
   defp next_for_agent(opts) do
     # Those without a model or without money do nothing.
     roles =
-      for role <- AgentRole.all(), role.model != nil, Share.today(role) < role.budget, do: role
+      for role <- AgentRole.all(), role.model != nil, Cost.of_role(role) < role.budget, do: role
 
     agents = Enum.flat_map(roles, &Crew.agents/1)
 
@@ -340,7 +337,7 @@ defmodule Agentboard.Desk do
     |> Enum.find_value(fn {chat, number} ->
       space = Repo.get!(Space, chat.space_id)
 
-      if :post in Policy.permissions(agent, space) and Share.afford?(space) do
+      if :post in Policy.permissions(agent, space) and Cost.afford?(space) do
         about = %{kind: :answer, chat_id: chat.id, message_number: number}
         body = %{"chat" => chat.name}
 
@@ -421,7 +418,7 @@ defmodule Agentboard.Desk do
       Enum.find_value(chats, fn {chat, number} ->
         # What was heard already is the usual case, and easy to find out.
         if :speak_up in role.allows and not heard?(role, chat, number) and
-             may_speak_up?(role, chat.space) and Share.afford?(chat.space) do
+             may_speak_up?(role, chat.space) and Cost.afford?(chat.space) do
           agent = someone(role, chat.space)
           about = %{kind: :listen, chat_id: chat.id, message_number: number}
           start(agent, chat.space, about, opts, fn _ -> {:ok, []} end)
@@ -621,7 +618,7 @@ defmodule Agentboard.Desk do
 
   # The issues where agents have to do something, as `{:work, agent, issue}`. Not those that
   # someone checks or decides about, or where the agent waits for an answer, a meeting or
-  # what it handed over.
+  # its sub-issues.
   defp its_turn(agents) do
     ids = Enum.map(agents, & &1.id)
     by_id = Map.new(agents, &{&1.id, &1})
@@ -632,7 +629,7 @@ defmodule Agentboard.Desk do
           join: c in assoc(i, :claim),
           where: c.member_id in ^ids and is_nil(i.waiting),
           where: i.id not in subquery(Order.held()),
-          where: i.id not in subquery(Handing.unfinished()),
+          where: i.id not in subquery(Passing.unfinished()),
           where: i.id not in subquery(Plan.pending_issues()),
           preload: [:space, claim: c]
       )
@@ -660,7 +657,7 @@ defmodule Agentboard.Desk do
   end
 
   defp may_start?(agent, space, permission, about, kind) do
-    permission in Policy.permissions(agent, space) and Share.afford?(space) and
+    permission in Policy.permissions(agent, space) and Cost.afford?(space) and
       rested?(agent, about, kind)
   end
 
@@ -840,7 +837,8 @@ defmodule Agentboard.Desk do
     * `once` - commands that a person allowed for one time, each as a list of words
     * `ask` - what it can ask for: `:files`, `:command` or a `:question`
     * `meet` - whether it can call a meeting about its issue
-    * `delegate` - whether it can hand parts of its issue to others
+    * `delegate` - whether it can pass its issue to another role
+    * `deeper` - whether it can split off sub-issues too, which can't go on for ever
     * `propose` - whether it can propose knowledge
     * `split` - whether it can propose issues
     * `remember` - whether it can add to what its role remembers, and correct that
@@ -877,7 +875,7 @@ defmodule Agentboard.Desk do
         )
 
       meet = run.kind == :work and :call_meetings in may
-      delegate = run.kind == :work and :delegate in may and deep_enough?(run, settings)
+      delegate = run.kind == :work and :delegate in may
 
       {:ok,
        %{
@@ -887,6 +885,7 @@ defmodule Agentboard.Desk do
          ask: ask,
          meet: meet,
          delegate: delegate,
+         deeper: delegate and deep_enough?(run, settings),
          propose: run.kind in [:work, :review, :answer] and :post in may,
          split: run.kind in [:work, :plan, :answer] and :propose in may,
          remember: run.kind in [:work, :review, :plan, :answer],
@@ -895,9 +894,9 @@ defmodule Agentboard.Desk do
     end
   end
 
-  # Work can't be handed on for ever.
+  # Sub-issues can't go on for ever.
   defp deep_enough?(run, settings),
-    do: Handing.depth(Repo.get!(Issue, run.issue_id)) < settings.deep
+    do: Passing.depth(Repo.get!(Issue, run.issue_id)) < settings.deep
 
   # With "ask first" the list of the space has what nobody needs to ask for, also where
   # others can run anything.
@@ -1136,28 +1135,28 @@ defmodule Agentboard.Desk do
     |> Map.merge(if(run.kind == :work, do: handing(run, issue), else: %{}))
   end
 
-  # Who it can hand parts to, how much money there is for that, and what came of the parts
-  # it handed over before.
+  # Whom it can pass the issue to, who passed it on and why, and what came of the sub-issues
+  # that it split off before.
   defp handing(run, issue) do
     space = Repo.get!(Space, run.space_id)
     agent = Repo.get!(Member, run.member_id)
-    given = Repo.all(from h in Handover, where: h.parent_id == ^issue.id, order_by: h.inserted_at)
+
+    parts =
+      Repo.all(
+        from [issue: i] in Moves.query(), where: i.parent_id == ^issue.id, order_by: i.number
+      )
 
     %{
-      helpers: for(role <- Handing.helpers(space), do: %{name: role.name, about: role.about}),
-      dollars: in_dollars(Share.can_give(agent, issue)),
-      from: with(%{from_id: id} <- Handing.open(issue), do: member_name(id)),
-      handed_over: given |> Enum.uniq_by(& &1.issue_id) |> Enum.map(&came_of(&1)),
+      roles: for(role <- Passing.roles(space, agent), do: %{name: role.name, about: role.about}),
+      passed_by:
+        issue.back_to_id && %{name: member_name(issue.back_to_id), why: issue.pass_reason},
+      sub_issues: Enum.map(parts, &came_of/1),
       # What others made is in the project, and not yet in the copy of whoever waited for it.
-      made_by_others: made_by_others?(given)
+      made_by_others: made_by_others?(parts)
     }
   end
 
-  defp in_dollars(millionths), do: Float.floor(millionths / 1_000_000, 2)
-
-  defp came_of(handover) do
-    part = Moves.get!(handover.issue_id)
-
+  defp came_of(part) do
     said =
       Repo.one(
         from e in Event,
@@ -1170,22 +1169,18 @@ defmodule Agentboard.Desk do
       )
 
     short(part)
-    |> Map.merge(%{to: member_name(handover.to_id), last_message: said})
+    |> Map.put(:last_message, said)
     |> Map.merge(if(part.dropped, do: %{nobody_does_it: part.dropped}, else: %{}))
   end
 
-  defp made_by_others?(given) do
-    ids = Enum.map(given, & &1.issue_id)
+  defp made_by_others?(parts) do
+    ids = Enum.map(parts, & &1.id)
     Repo.exists?(from c in Change, where: c.issue_id in ^ids and not is_nil(c.merged))
   end
 
   defp workers(run) do
-    for worker <- Making.workers(Repo.get!(Space, run.space_id)) do
-      case worker do
-        %AgentRole{} = role -> %{name: role.name, kind: :agent_role, about: role.about}
-        person -> %{name: person.name, kind: :person, about: person.job}
-      end
-    end
+    for person <- Making.workers(Repo.get!(Space, run.space_id)),
+        do: %{name: person.name, kind: :person, about: person.job}
   end
 
   defp parts(plan), do: Enum.map(plan.parts, &Map.delete(&1, "member"))
@@ -1209,7 +1204,7 @@ defmodule Agentboard.Desk do
       by: change.member_id |> member_name(),
       earlier: earlier,
       # Then what is handed in isn't all that was done for it.
-      handed_over: Handing.parts?(issue),
+      sub_issues: Passing.parts?(issue),
       # After any earlier version, because what was brought together is still in this one.
       brought_together: Enum.any?(issue.results, &(&1.how == :merge))
     }
@@ -1666,8 +1661,7 @@ defmodule Agentboard.Desk do
   @doc """
   Asks whether there is money for a request that costs at most `highest`, in millionths of a
   dollar, and sets that aside. Returns an id for `spent/2`, or `{:error, :no_money}` and
-  whose it was: `:role`, `:space`, or `:part` if the agent got the work from another one,
-  with some money.
+  whose it was: `:role` or `:space`.
   """
   def reserve(scope, highest) do
     run = run(scope)
@@ -1682,10 +1676,7 @@ defmodule Agentboard.Desk do
         {settings, _} = Settings.newest(space)
 
         cond do
-          not within_share?(run, agent, highest) ->
-            {:error, {:no_money, :part}}
-
-          Share.today(role) + highest > role.budget ->
+          Cost.of_role(role) + highest > role.budget ->
             {:error, {:no_money, :role}}
 
           Cost.today(space_id: space.id) + highest > settings.money * 1_000_000 ->
@@ -1706,14 +1697,6 @@ defmodule Agentboard.Desk do
       end
     end)
   end
-
-  # The other things that an agent does for others are its own expense.
-  defp within_share?(%{kind: :work} = run, agent, highest) do
-    share = Share.governing(agent, Repo.get!(Issue, run.issue_id))
-    share == nil or highest <= Share.left(share)
-  end
-
-  defp within_share?(_, _, _), do: true
 
   @doc "Says what a request really cost."
   def spent(cost_id, cost) when is_integer(cost) and cost >= 0 do
@@ -1776,29 +1759,24 @@ defmodule Agentboard.Desk do
   end
 
   @doc """
-  Hands parts of the issue to other agents. `parts` is like in `read_parts/2`, and each also
-  names an agent role as its `"member"`, and how many `"dollars"` it can cost. An agent of that
-  role gets it at once, and starts when there is a place.
-  The agent keeps the issue and goes on when all of them are finished, so this ends the run.
+  Splits off sub-issues of the issue, for whoever the workflow says. `parts` is like in
+  `read_parts/2`, but nobody is named for them, and each role pays for its own work. The agent
+  keeps the issue and goes on when all of them have ended, so this ends the run.
 
-  No person has to approve that: each part gets the same checks as any other issue, and the
-  money comes out of what the agent has. Returns the parts, or `{:error, text}` that says
-  what's wrong.
+  No person has to approve that: each sub-issue gets the same checks as any other issue.
+  Returns them, or `{:error, text}` that says what's wrong.
   """
-  def hand_over(scope, parts) do
+  def split_off(scope, parts) do
     run = run(scope)
 
-    with {:ok, %{delegate: true}} <- tools(scope),
-         {:ok, read} <- read_parts(scope, parts) do
+    with {:ok, %{deeper: true}} <- tools(scope),
+         {:ok, read} <- read_parts(scope, for(p <- List.wrap(parts), do: unnamed(p))) do
       Log.write(run.space_id, fn ->
-        # Its money can't be set aside twice, also not from another space.
-        Crew.hold(scope.member.job)
-
         with {:ok, agent, space} <- Policy.space(scope, :delegate, run.space_id),
-             {:ok, issue, _} <- held_issue(run),
-             {:ok, read} <- with_money(read, parts, space, agent, issue) do
+             {:ok, issue, _} <- held_issue(run) do
           Run.finish(run.id, :finished)
-          with_events(Handing.hand_over(Moves.context(space, agent), issue, read))
+          {made, events} = Passing.split_off(Moves.context(space, agent), issue, read)
+          {:ok, made, events}
         end
       end)
     else
@@ -1807,42 +1785,49 @@ defmodule Agentboard.Desk do
     end
   end
 
-  defp with_money(read, parts, space, agent, issue) do
-    able = for role <- Handing.helpers(space), do: AgentRole.key(role)
-    most = Share.can_give(agent, issue)
-    read = for {part, raw} <- Enum.zip(read, parts), do: Map.put(part, "budget", millionths(raw))
-    wrong = Enum.find_index(read, &(&1["member"] not in able))
-    poor = Enum.find_index(read, &(&1["budget"] < @least_money))
+  defp unnamed(%{} = part), do: Map.delete(part, "member")
+  defp unnamed(part), do: part
 
-    cond do
-      wrong ->
-        {:error, "Issue #{wrong + 1}: member has to be one of helpers."}
+  @doc """
+  Passes the issue to an agent of another role, and says why. That one works on it in the
+  same stage, and the issue comes back to this agent when it's handed in. That ends the run.
+  Returns `{:error, text}` that says what's wrong.
+  """
+  def pass_to(scope, name, why) do
+    run = run(scope)
 
-      poor ->
-        {:error, "Issue #{poor + 1}: dollars has to be a number, and at least 0.01."}
-
-      read |> Enum.map(& &1["budget"]) |> Enum.sum() > most ->
-        {:error, "You can hand over at most $#{in_dollars(most)} in all."}
-
-      true ->
-        {:ok, read}
+    with {:ok, %{delegate: true}} <- tools(scope),
+         {:ok, why} <- tidy(why, @most_text) do
+      Log.write(run.space_id, fn ->
+        with {:ok, agent, space} <- Policy.space(scope, :delegate, run.space_id),
+             {:ok, issue, _} <- held_issue(run),
+             {:ok, role} <- role_to_pass(space, agent, issue, name) do
+          Run.finish(run.id, :finished)
+          {issue, events} = Passing.pass(Moves.context(space, agent), issue, role, why)
+          {:ok, issue, events}
+        end
+      end)
+    else
+      {:ok, _} -> {:error, :forbidden}
+      {:error, :invalid} -> {:error, "Say why, in at most #{@most_text} characters."}
+      error -> error
     end
   end
 
-  defp millionths(%{"dollars" => dollars}) when is_number(dollars) and dollars < 1_000_000,
-    do: round(dollars * 1_000_000)
+  defp role_to_pass(space, agent, issue, name) do
+    roles = Passing.roles(space, agent)
 
-  defp millionths(_), do: 0
+    cond do
+      issue.back_to_id != nil ->
+        {:error, "This issue was passed to you. Hand it in, and it goes back."}
 
-  @doc """
-  The money that another agent gave with this part is used up, so that agent decides what
-  happens now. That ends the run. The changes stay.
-  """
-  def used_up(scope) do
-    give_back(
-      scope,
-      "The money that I got for this is used up. What I changed is still in the copy."
-    )
+      role = Enum.find(roles, &AgentRole.called?(&1, to_string(name))) ->
+        {:ok, Crew.hold(role.name)}
+
+      true ->
+        names = Enum.map_join(roles, ", ", & &1.name)
+        {:error, "role has to be one of: #{if names == "", do: "nobody", else: names}."}
+    end
   end
 
   @doc "Says that something on the checklist of the issue is done, by its text."
@@ -1916,7 +1901,8 @@ defmodule Agentboard.Desk do
     * `words` - the command
     * `who` - the name of who should answer: a person, an agent or an agent role. Only for a
       question.
-      Otherwise the agent that handed the work over, or the person who knows best
+      Otherwise the agent that passed the issue on, or that has what it's a sub-issue of, or
+      the person who knows best
 
   Returns `{:ok, question}`, or `{:error, reason}` if that can't be asked.
   """
@@ -1955,7 +1941,9 @@ defmodule Agentboard.Desk do
   end
 
   # Only a person can allow something.
-  defp who(_, space, issue, %{kind: :question}), do: {:ok, Handing.giver(space, issue), []}
+  defp who(agent, space, issue, %{kind: :question}),
+    do: {:ok, Passing.above(space, issue, [agent.id]), []}
+
   defp who(_, _, _, _), do: {:ok, nil, []}
 
   # Someone by name, or whoever has time of an agent role. Never the one who asks.

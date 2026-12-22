@@ -4,7 +4,7 @@ defmodule AgentboardWeb.ConfirmBrowserTest do
   Only a browser shows that: it adds things to a click that the other tests don't.
   """
   use AgentboardWeb.BrowserCase
-  alias Agentboard.{Desk, Handovers, Issues, Runs, Workflows}
+  alias Agentboard.{Desk, Issues, Runs, Workflows}
   alias AgentboardWeb.Browser
 
   setup %{browser: browser, server: port} do
@@ -33,17 +33,6 @@ defmodule AgentboardWeb.ConfirmBrowserTest do
     click(c, "#confirm-stop .danger")
     Browser.wait(c.page, "document.querySelector('.flash')?.innerText.includes('It stopped')")
     assert Runs.running(c.sam) == 0
-  end
-
-  test "a branch is stopped", c do
-    part = %{"title" => "Cart", "member" => "Engineer", "dollars" => 1}
-    {:ok, [_]} = Desk.hand_over(c.run, [part])
-    Browser.visit(c.page, "#{c.url}/people/work")
-    click(c, "#work-#{c.whole.id}")
-    click(c, "#stop-branch")
-    click(c, "#confirm-stop-branch .danger")
-    Browser.wait(c.page, "document.querySelector('#no-work')")
-    assert Handovers.tree(c.sam) == []
   end
 
   test "a ready-made workflow is used", c do

@@ -10,7 +10,7 @@ defmodule Agentboard.Plans do
   import Ecto.Query
   alias Agentboard.Events.{Event, Log}
   alias Agentboard.Issues.{Issue, Making, Moves, Plan, Planning, Words}
-  alias Agentboard.Members.{AgentRole, Crew}
+  alias Agentboard.Members.Crew
   alias Agentboard.{Chats, Policy, Repo}
 
   @longest 2_000
@@ -128,7 +128,7 @@ defmodule Agentboard.Plans do
     do: {:ok, Plan.without(parts, n)}
 
   defp changed(c, parts, {:member, n, member_id}) when n in 1..length(parts)//1 do
-    if member_id == nil or Enum.any?(Making.workers(c.space), &(AgentRole.key(&1) == member_id)),
+    if member_id == nil or Enum.any?(Making.workers(c.space), &(&1.id == member_id)),
       do: {:ok, List.update_at(parts, n - 1, &Map.put(&1, "member", member_id))},
       else: {:error, :not_found}
   end

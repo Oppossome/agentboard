@@ -6,7 +6,7 @@ defmodule AgentboardWeb.PeopleParts do
 
   attr :current, :atom,
     required: true,
-    doc: "`:everyone`, `:people`, `:agents`, `:work`, `:roles` or nothing"
+    doc: "`:everyone`, `:people`, `:agents`, `:roles` or nothing"
 
   def people_menu(assigns) do
     ~H"""
@@ -25,9 +25,6 @@ defmodule AgentboardWeb.PeopleParts do
       {gettext("Agents")}
     </.nav>
     <h4>{gettext("Agents at work")}</h4>
-    <.nav id="menu-work" navigate={~p"/people/work"} current={@current == :work}>
-      {gettext("Who works for whom")}
-    </.nav>
     <.nav id="menu-roles" navigate={~p"/people/roles"} current={@current == :roles}>
       {gettext("Agent roles")}
     </.nav>
@@ -132,60 +129,54 @@ defmodule AgentboardWeb.PeopleParts do
 
   def why_not(role, "stopped"),
     do:
-      gettext("Someone took it from %{role}, so it waits until you give it to someone",
+      gettext(
+        "Someone took it from %{role}, so it waits until someone takes it or lets agents take it again",
         role: role
       )
 
   def why_not(role, "tried"),
-    do: gettext("Too many agents gave it back as %{role}. Give it to someone", role: role)
+    do:
+      gettext(
+        "Too many agents gave it back as %{role}. Someone takes it, or lets agents try again",
+        role: role
+      )
 
-  attr :roles, :list, required: true
+  attr :role, :map, required: true
   attr :change?, :boolean, required: true
 
-  @doc "What each role may do, in every space. The rules of a space can allow less."
-  def may_table(assigns) do
+  @doc "What a role may do, in every space. The rules of a space can allow less."
+  def may_list(assigns) do
     assigns = assign(assigns, :permissions, Permissions.agent_role())
 
     ~H"""
-    <div class="scroll">
-      <table id="may" class="grid">
-        <thead>
-          <tr>
-            <th>{gettext("What they may do")}</th>
-            <th :for={r <- @roles}>{r.name}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr :for={p <- @permissions}>
-            <td>{permission(p)}</td>
-            <td :for={r <- @roles}>
-              <.pick
-                :if={p in Permissions.ask()}
-                id={"may-#{r.slug}-#{p}"}
-                event="allow"
-                name={"may[#{r.slug}][#{p}]"}
-                saved={how(r, p)}
-                options={[
-                  {gettext("On its own"), "true"},
-                  {gettext("Ask first"), "ask"},
-                  {gettext("No"), "false"}
-                ]}
-                label={"#{r.name}: #{permission(p)}"}
-                disabled={!@change?}
-              />
-              <.switch
-                :if={p not in Permissions.ask()}
-                id={"may-#{r.slug}-#{p}"}
-                event="allow"
-                about={{"role[#{r.slug}]", p}}
-                on={p in r.allows}
-                label={"#{r.name}: #{permission(p)}"}
-                disabled={!@change?}
-              />
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div id="may">
+      <div :for={p <- @permissions} class="line">
+        <b>{permission(p)}</b>
+        <.pick
+          :if={p in Permissions.ask()}
+          id={"may-#{@role.slug}-#{p}"}
+          class={"may-#{how(@role, p)}"}
+          event="allow"
+          name={"may[#{@role.slug}][#{p}]"}
+          saved={how(@role, p)}
+          options={[
+            {gettext("On its own"), "true"},
+            {gettext("Ask first"), "ask"},
+            {gettext("No"), "false"}
+          ]}
+          label={"#{@role.name}: #{permission(p)}"}
+          disabled={!@change?}
+        />
+        <.switch
+          :if={p not in Permissions.ask()}
+          id={"may-#{@role.slug}-#{p}"}
+          event="allow"
+          about={{"role[#{@role.slug}]", p}}
+          on={p in @role.allows}
+          label={"#{@role.name}: #{permission(p)}"}
+          disabled={!@change?}
+        />
+      </div>
     </div>
     """
   end

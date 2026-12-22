@@ -11,7 +11,7 @@ defmodule Agentboard.Issues.Asking do
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Issues.{AnswerTime, Handing, Issue, Moves, Question}
+  alias Agentboard.Issues.{AnswerTime, Issue, Moves, Passing, Question}
   alias Agentboard.Meetings.{Flow, Meeting}
   alias Agentboard.Members.Member
   alias Agentboard.{Policy, Repo, Workflow}
@@ -240,12 +240,14 @@ defmodule Agentboard.Issues.Asking do
   end
 
   @doc """
-  The agent that was asked can't answer, and says why. If it handed over what this is about,
-  and got its own work from another agent, that one is asked. Otherwise a person is.
+  The agent that was asked can't answer, and says why. An agent above the issue is asked
+  then, see `Agentboard.Issues.Passing.above/3`. Otherwise a person is.
   """
   def to_above(c, issue, question, agent, reason) do
-    case issue && question.kind == :question && Handing.above(c.space, issue, agent) do
-      %{id: id} = member when id != question.member_id -> give(c, issue, question, member, reason)
+    above = issue && Passing.above(c.space, issue, [question.member_id, agent.id], agent.id)
+
+    case question.kind == :question && above do
+      %{} = member -> give(c, issue, question, member, reason)
       _ -> to_person(c, issue, question, reason)
     end
   end

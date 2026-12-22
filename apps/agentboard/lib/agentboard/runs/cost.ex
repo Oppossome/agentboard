@@ -5,7 +5,9 @@ defmodule Agentboard.Runs.Cost do
   """
   use Agentboard.Schema
   import Ecto.Query
+  alias Agentboard.Members.Member
   alias Agentboard.Repo
+  alias Agentboard.Spaces.Settings
 
   schema "run_costs" do
     field :highest, :integer
@@ -19,6 +21,18 @@ defmodule Agentboard.Runs.Cost do
   @doc "What was spent today, which starts at midnight UTC. `by` names a member or a space."
   def today(by) do
     total(from c in __MODULE__, where: ^by, where: c.at >= ^midnight())
+  end
+
+  @doc "What the agents of a role spent today together. They share one budget."
+  def of_role(%{name: name}) do
+    ids = from m in Member, where: m.kind == :agent and m.job == ^name, select: m.id
+    total(from c in __MODULE__, where: c.member_id in subquery(ids) and c.at >= ^midnight())
+  end
+
+  @doc "Whether a space has money left for today."
+  def afford?(space) do
+    {settings, _} = Settings.newest(space)
+    today(space_id: space.id) < settings.money * 1_000_000
   end
 
   @doc "When today started, in UTC."

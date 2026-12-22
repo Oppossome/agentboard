@@ -44,7 +44,6 @@ defmodule AgentboardWeb.Router do
       live "/people/new", PeopleLive, :new
       live "/people/roles", AgentRolesLive, :list
       live "/people/roles/:role", AgentRolesLive, :role
-      live "/people/work", HandoversLive
       live "/running", RunningLive
       live "/running/:agent", RunningLive
       live "/spaces", SpacesLive, :list

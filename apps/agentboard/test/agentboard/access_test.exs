@@ -13,7 +13,6 @@ defmodule Agentboard.AccessTest do
     Chats,
     Epics,
     Events,
-    Handovers,
     Inbox,
     Issues,
     Knowledge,
@@ -336,8 +335,7 @@ defmodule Agentboard.AccessTest do
       {Events, :recent, 3} => &Events.recent(&1, &2.id, by: :person),
       {Events, :about, 3} => &Events.about(&1, &2.id, issue(&2)),
       {Events, :about, 4} => &Events.about(&1, &2.id, issue(&2), before: 9),
-      {Handovers, :of_issue, 2} => &Handovers.of_issue(&1, issue(&2)),
-      {Handovers, :stop, 2} => &Handovers.stop(&1, issue(&2)),
+      {Issues, :back_to, 2} => &Issues.back_to(&1, issue(&2)),
       {Issues, :board, 2} => &Issues.board(&1, &2.id),
       {Issues, :get, 3} => &(issue(&2) && Issues.get(&1, &2.id, 1)),
       {Issues, :create, 3} => &Issues.create(&1, &2.id, %{title: "New", kind: "chore"}),
@@ -345,6 +343,7 @@ defmodule Agentboard.AccessTest do
       {Issues, :from_messages, 2} => &Issues.from_messages(&1, chat(&2)),
       {Issues, :claim, 2} => &Issues.claim(&1, issue(&2)),
       {Issues, :give, 3} => &Issues.give(&1, issue(&2), &2.lead_id),
+      {Issues, :let_agents, 2} => &Issues.let_agents(&1, issue(&2)),
       {Issues, :renew, 2} => &Issues.renew(&1, issue(&2)),
       {Issues, :release, 2} => &Issues.release(&1, issue(&2)),
       {Issues, :result, 4} => &Issues.result(&1, issue(&2), 1, :passed),
@@ -448,8 +447,6 @@ defmodule Agentboard.AccessTest do
 
   defp lists do
     %{
-      {Handovers, :tree, 1} => &Handovers.tree/1,
-      {Handovers, :free, 1} => &Handovers.free/1,
       {Inbox, :read, 1} =>
         &(Inbox.read(&1)
           |> Tuple.to_list()
@@ -488,7 +485,6 @@ defmodule Agentboard.AccessTest do
             Chats,
             Epics,
             Events,
-            Handovers,
             Inbox,
             Issues,
             Knowledge,
@@ -598,6 +594,7 @@ defmodule Agentboard.AccessTest do
           :create_from_message,
           :claim,
           :give,
+          :let_agents,
           :stop,
           :renew,
           :release,
@@ -752,7 +749,7 @@ defmodule Agentboard.AccessTest do
   # What each function needs, for someone who is in the space. Those that aren't here are
   # for everyone in it.
   @needs %{
-    work: ~w(create_issue create_from_message claim give renew change_kind write answer
+    work: ~w(create_issue create_from_message claim give let_agents renew change_kind write answer
              edit tick wait_for drop finish reopen change_plan ask approve decline again
              able meeting_settle meeting_make_issues)a,
     take_back: ~w(stop)a,

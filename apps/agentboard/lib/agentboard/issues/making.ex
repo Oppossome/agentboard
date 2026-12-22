@@ -2,16 +2,15 @@ defmodule Agentboard.Issues.Making do
   @moduledoc """
   Puts new issues on the board. Like `Agentboard.Issues.Moves` it doesn't ask policy,
   expects to run inside `Agentboard.Events.Log`, and returns events.
+
+  Nobody chooses an agent role for an issue. A person can have it, or else it's for whoever
+  the workflow says.
   """
   import Ecto.Query
   alias Agentboard.Issues.{Issue, Moves, Order}
-  alias Agentboard.Members.{AgentRole, Crew}
   alias Agentboard.{Policy, Repo}
 
-  @doc """
-  Adds an issue. `member` has it at once, or nobody for `nil`. It can be an agent role too, and
-  then one of its agents takes it.
-  """
+  @doc "Adds an issue. `member` has it at once, or nobody for `nil`."
   def insert(c, issue, attrs, member) do
     with {:ok, issue, events} <- add(c, issue, attrs) do
       {issue, taken} = give(c, issue, member)
@@ -46,17 +45,8 @@ defmodule Agentboard.Issues.Making do
     end
   end
 
-  @doc """
-  Gives an issue that is Ready to a member. If it waits for others, they get it after that.
-  With an agent role it stays Ready, and an agent takes it when there is a place for one.
-  """
+  @doc "Gives an issue that is Ready to a member. If it waits for others, they get it after that."
   def give(_c, issue, nil), do: {issue, []}
-
-  def give(c, issue, %AgentRole{} = role) do
-    changes = [agent_role: role.name, role_asked_at: DateTime.utc_now(), for_id: nil]
-    issue = issue |> Ecto.Changeset.change(changes) |> Repo.update!()
-    {issue, [Moves.event(c, issue, "issue.for_role", %{"role" => role.name})]}
-  end
 
   def give(%{actor: actor} = c, issue, member) do
     cond do
@@ -70,7 +60,6 @@ defmodule Agentboard.Issues.Making do
 
       true ->
         {issue, entered} = Moves.take(c, issue, member)
-        # Nobody did it, if a part goes back to the agent that handed it over.
         if actor.id, do: Moves.notify(member.id, issue, "given", %{"by" => actor.name})
         {issue, [Moves.event(c, issue, "issue.given", %{"member" => member.name}) | entered]}
     end
@@ -82,54 +71,76 @@ defmodule Agentboard.Issues.Making do
   end
 
   @doc """
-  Makes the issues of a plan that was approved, as parts of `parent` unless that's `nil`.
-  Returns them in the same order, with the events.
+  Makes the issues of a plan that was approved. With an issue in `origin`, they take its
+  place: they are in its epic, and come after what it came after. What came after it comes
+  after all of them. Ending the issue itself is up to the caller. Returns them in the same
+  order, with the events.
   """
-  def from_plan(c, plan, parent) do
-    # They wait for what the whole waited for.
-    before = if parent, do: Enum.filter(Order.first(parent), &is_nil(&1.finished_at)), else: []
+  def from_plan(c, plan, origin) do
+    # What it waited for, they wait for too.
+    before = if origin, do: Enum.filter(Order.first(origin), &is_nil(&1.finished_at)), else: []
 
-    {issues, events} =
-      Enum.map_reduce(plan.parts, [], fn part, events ->
-        issue = %Issue{
-          parent_id: parent && parent.id,
-          epic_id: parent && parent.epic_id,
-          chat_id: plan.chat_id,
-          checklist: for(t <- part["checklist"], do: %{"text" => t, "done" => false})
-        }
+    base = %Issue{
+      split_from_id: origin && origin.id,
+      epic_id: origin && origin.epic_id,
+      chat_id: plan.chat_id
+    }
 
-        attrs = Map.update!(part, "kind", &Order.kind_of_part(parent, &1))
-        # It was checked when it was proposed.
-        {:ok, issue, more} = add(c, issue, attrs)
-        for other <- before, do: Order.add(issue, other)
-        {issue, events ++ more}
-      end)
+    {issues, events} = make(c, base, origin, plan.parts)
+    for issue <- issues, other <- before, do: Order.add(issue, other)
 
-    for {issue, part} <- Enum.zip(issues, plan.parts),
-        n <- part["after"],
-        do: Order.add(issue, Enum.at(issues, n - 1))
+    if origin do
+      for other <- Order.later(origin) do
+        Order.remove(other, origin)
+        for issue <- issues, do: Order.add(other, issue)
+      end
+    end
 
-    # An agent can be named too, if another one hands parts of its work over.
-    members = Repo.all(Policy.members_who(c.space, :work))
-    workers = Map.new(members ++ workers(c.space), &{AgentRole.key(&1), &1})
+    # Someone who left since it was proposed doesn't get any.
+    people = Map.new(Repo.all(Policy.people_who(c.space, :work)), &{&1.id, &1})
 
-    # Only now, because nobody gets one that waits for another. Someone who left since it was
-    # proposed doesn't get any.
+    # Only now, because nobody gets one that waits for another.
     given =
       for {issue, part} <- Enum.zip(issues, plan.parts),
-          member = workers[part["member"]],
+          member = people[part["member"]],
           {_, events} =
-            if(Order.waits?(issue) and not is_struct(member, AgentRole),
-              do: later(c, issue, member),
-              else: give(c, issue, member)
-            ),
+            if(Order.waits?(issue), do: later(c, issue, member), else: give(c, issue, member)),
           event <- events,
           do: event
 
     {issues, events ++ given}
   end
 
-  @doc "Who can be given an issue in a space: the people, the lead first, and the agent roles."
-  def workers(space),
-    do: Repo.all(Policy.people_who(space, :work)) ++ Enum.map(Crew.let_in(space), &elem(&1, 0))
+  @doc """
+  Makes sub-issues of `parent` for whoever the workflow says. They are read and checked
+  already. Returns them in the same order, with the events.
+  """
+  def parts(c, parent, parts) do
+    make(c, %Issue{parent_id: parent.id, epic_id: parent.epic_id}, parent, parts)
+  end
+
+  # Security or data work stays that, so each of them gets the same checks.
+  defp make(c, base, like, parts) do
+    {issues, events} =
+      Enum.map_reduce(parts, [], fn part, events ->
+        issue = %{
+          base
+          | checklist: for(t <- part["checklist"], do: %{"text" => t, "done" => false})
+        }
+
+        attrs = Map.update!(part, "kind", &Order.kind_of_part(like, &1))
+        # It was checked when it was proposed.
+        {:ok, issue, more} = add(c, issue, attrs)
+        {issue, events ++ more}
+      end)
+
+    for {issue, part} <- Enum.zip(issues, parts),
+        n <- part["after"],
+        do: Order.add(issue, Enum.at(issues, n - 1))
+
+    {issues, events}
+  end
+
+  @doc "Who can be given an issue in a space: the people, the lead first."
+  def workers(space), do: Repo.all(Policy.people_who(space, :work))
 end

@@ -23,7 +23,6 @@ defmodule Agentboard do
       Epics,
       Events,
       Events.Event,
-      Handovers,
       Inbox,
       Install,
       Issues,

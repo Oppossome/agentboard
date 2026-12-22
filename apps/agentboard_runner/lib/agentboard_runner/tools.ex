@@ -52,7 +52,8 @@ defmodule AgentboardRunner.Tools do
       list? = match?(%{issue: %{checklist: [_ | _]}}, c.brief)
       # There's something to compare with, if work was handed in.
       may = Map.merge(may, %{kind: c.kind, checklist?: list?, compare?: c.base != nil})
-      may = %{may | delegate: may.delegate and c.brief.helpers != []}
+      # Passing on needs another role to pass to.
+      may = %{may | delegate: may.delegate and c.brief.roles != []}
       nothing = %{files: :none, commands: :none, once: [], ask: may.ask -- [:files, :command]}
       {:ok, if(c.copy, do: may, else: Map.merge(may, nothing))}
     end
@@ -114,7 +115,7 @@ defmodule AgentboardRunner.Tools do
       },
       member:
         text.(
-          "Who should do it: the name of an agent role or a person, one of workers. Leave it out if it doesn't matter"
+          "Who should do it: the name of a person, one of workers. Leave it out for whoever the workflow says"
         )
     }
 
@@ -129,28 +130,10 @@ defmodule AgentboardRunner.Tools do
     }
   end
 
-  # The same, for other agents.
+  # The same, for sub-issues. Nobody is named for them.
   defp type("parts") do
     list = type("issues")
-
-    more = %{
-      member: %{
-        type: "string",
-        description: "The name of the agent role that does it. One of helpers"
-      },
-      dollars: %{
-        type: "number",
-        description: "What it can spend on this, from your own money. What's left comes back"
-      }
-    }
-
-    items = %{
-      list.items
-      | properties: Map.merge(list.items.properties, more),
-        required: ["title", "text", "member", "dollars"]
-    }
-
-    %{list | items: items}
+    %{list | items: %{list.items | properties: Map.delete(list.items.properties, :member)}}
   end
 
   defp type("files") do
@@ -259,12 +242,18 @@ defmodule AgentboardRunner.Tools do
          {"why", "string", "Why like this, short and plain"},
          {"issues", "issues", "From 2 to 20"}
        ], []},
-      {"hand_over",
-       "Hands parts of this issue to other agents, which start as soon as one of their role is free. You keep the issue. Your work stops here and goes on when all parts are finished, with what they made in your copy.",
+      {"split_off",
+       "Splits off sub-issues of this issue, which others do at the same time, when they don't change the same files. Whoever the workflow says takes them, and each role pays for its own work. You keep the issue. Your work stops here and goes on when all of them have ended, with what they made in your copy.",
        [
          {"why", "string", "Why like this, and what is left for you, short and plain"},
          {"issues", "parts",
           "One or more. Each gets its own checks. They start from the main branch and don't see your copy or this issue, so write down all they need"}
+       ], []},
+      {"pass_to",
+       "Passes this issue to an agent of another role, for what that role does better, such as a design. It works on the issue in your copy, and when it hands it in, the issue comes back to you. Your work stops here and goes on then.",
+       [
+         {"role", "string", "One of roles"},
+         {"why", "string", "What it should do, and what you need back"}
        ], []},
       {"hand_in",
        "Hands the issue in when it's finished and tested. All changes become one commit. Your work on it ends with this.",
@@ -282,7 +271,7 @@ defmodule AgentboardRunner.Tools do
        ],
        [
          {"who", "string",
-          "The name of a person or an agent role in workers who knows this best, or of one agent. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, whoever gave you this work is asked"}
+          "The name of a person or an agent role in workers who knows this best, or of one agent. Ask an agent about the code or about what it worked on. It sees the project and what was handed in, but not your copy, so put what it needs in why. Ask a person what they want. Without a name, the agent that passed this issue to you or that waits for it is asked, or else a person"}
        ]},
       {"call_meeting",
        "Calls a meeting with other agents about this issue, when one answer isn't enough: there is more than one good way, or you disagree with what was found. Agents speak one after the other until all want the same. Your work stops here and goes on with the results.",
@@ -370,7 +359,8 @@ defmodule AgentboardRunner.Tools do
   defp allowed?("show_changes", may), do: may.compare? and may.files == :read
   defp allowed?("call_meeting", may), do: may.meet
   defp allowed?(name, may) when is_map_key(@only, name), do: @only[name] == may.kind
-  defp allowed?("hand_over", may), do: may.delegate
+  defp allowed?("split_off", may), do: may.deeper
+  defp allowed?("pass_to", may), do: may.delegate
   defp allowed?("tick", may), do: may.kind == :work and may.checklist?
   defp allowed?("propose_split", may), do: may.split and may.kind in [:work, :plan]
   defp allowed?(name, may), do: @asks[name] in may.ask
@@ -741,11 +731,22 @@ defmodule AgentboardRunner.Tools do
     end
   end
 
-  defp do_call("hand_over", %{"why" => why, "issues" => parts}, c, _) do
-    case Desk.hand_over(c.scope, parts) do
+  defp do_call("split_off", %{"why" => why, "issues" => parts}, c, _) do
+    case Desk.split_off(c.scope, parts) do
       {:ok, made} ->
         titles = Enum.map_join(made, "\n", &"- #{&1.ref}: #{&1.title}")
-        Desk.step(c.scope, :did, "Handed over #{length(made)} parts", why <> "\n\n" <> titles)
+        Desk.step(c.scope, :did, "Split off #{length(made)} sub-issues", why <> "\n\n" <> titles)
+        :end
+
+      other ->
+        refused(c, other)
+    end
+  end
+
+  defp do_call("pass_to", %{"role" => role, "why" => why}, c, _) do
+    case Desk.pass_to(c.scope, role, why) do
+      {:ok, _} ->
+        Desk.step(c.scope, :did, "Passed it to #{role}", why)
         :end
 
       other ->

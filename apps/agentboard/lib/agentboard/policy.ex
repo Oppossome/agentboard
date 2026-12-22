@@ -137,8 +137,7 @@ defmodule Agentboard.Policy do
     ruled_out = [
       files: not settings.files,
       commands: not settings.files or settings.commands == :none,
-      speak_up: settings.speak == 0,
-      delegate: settings.deep == 0
+      speak_up: settings.speak == 0
     ]
 
     Permissions.agent() ++

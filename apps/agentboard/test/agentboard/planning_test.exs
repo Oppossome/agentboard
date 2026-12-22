@@ -192,7 +192,7 @@ defmodule Agentboard.PlanningTest do
   end
 
   describe "parts" do
-    test "the whole is done with the last of them", c do
+    test "the whole waits for them, and isn't done by them", c do
       no_review(c)
       whole = create(c, [])
       parts = [create(c, parent: whole.id), create(c, parent: whole.id)]
@@ -201,28 +201,10 @@ defmodule Agentboard.PlanningTest do
       assert counts == %{whole.id => {0, 2}}
 
       finish(c, hd(parts))
-      refute get(c, whole).issue.finished_at
+      assert get(c, whole).waits?
       finish(c, List.last(parts))
-      assert get(c, whole).issue.finished_at
-      assert "issue.parts_done" in kinds(c)
-    end
-
-    test "not while something on its checklist is open", c do
-      no_review(c)
-      whole = create(c, checklist: ["Try all of it"])
-      finish(c, create(c, parent: whole.id))
+      # They are never all of the work, so someone goes on with it.
       assert %{waits?: false, issue: %{finished_at: nil}} = get(c, whole)
-      {:ok, _} = Issues.tick(c.kim, whole.id, "Try all of it", true)
-      assert get(c, whole).issue.finished_at
-    end
-
-    test "also up over several levels", c do
-      no_review(c)
-      top = create(c, [])
-      middle = create(c, parent: top.id)
-      finish(c, create(c, parent: middle.id))
-      assert get(c, middle).issue.finished_at
-      assert get(c, top).issue.finished_at
     end
 
     test "parts of security work are that too, and get the same checks", c do

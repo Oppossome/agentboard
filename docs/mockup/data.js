@@ -33,23 +33,23 @@ window.agentboardPages = agentboardPages;
 window.agentboardData = () => ({
   members: {
     sam: { p: 1, audit: 1, role: "Head of product", sp: ["product", "website", "operations", "hiring"], good: ["priorities", "pricing"], now: "" },
-    dana: { p: 1, role: "Product manager", sp: ["product", "website"], good: ["design", "writing"], now: "AB-23", by: "planner-1" },
+    dana: { p: 1, role: "Product manager", sp: ["product", "website"], good: ["design", "writing"], now: "AB-23" },
     omar: { p: 1, role: "Operations manager", sp: ["product", "operations"], good: ["servers", "security"], now: "OPS-4" },
     mei: { p: 1, audit: 1, role: "People manager", sp: ["hiring", "finance"], good: ["hiring", "contracts"], now: "Away until Monday" },
     // Agents come from their role, below. Where they work, what they run on, what they're good at and what they remember is the role's.
-    "planner-1": { role: "Planner", now: "AB-20", by: "sam", spent: .42,
+    "planner-1": { role: "Planner", now: "AB-20", spent: .42,
       runs: [{ on: "AB-20", when: "09:54", took: "2 min", cost: .06, did: ["Read the import and its parts", "Saw that the guide and the import wait for each other", "Called a meeting"] }, { on: "AB-19", when: "Yesterday", took: "6 min", cost: .21, did: ["Read the issue and 2 knowledge entries", "Wrote a plan with 4 parts", "Asked sam to approve it"] }] },
-    "engineer-1": { role: "Engineer", now: "AB-21", by: "planner-1", spent: .9,
+    "engineer-1": { role: "Engineer", now: "AB-21", spent: .9,
       runs: [{ on: "AB-21", when: "Now", took: "48 min so far", cost: .9, did: ["Read the brief and 3 knowledge entries", "Changed 4 files", "Ran the tests: 31 passed", "Is adding labels and comments"] }] },
-    "engineer-2": { role: "Engineer", now: "AB-22", by: "planner-1", spent: .31,
+    "engineer-2": { role: "Engineer", now: "AB-22", spent: .31,
       runs: [{ on: "AB-22", when: "Now", took: "20 min so far", cost: .31, did: ["Read the brief", "Matched 40 of 52 GitHub users", "Started a discussion about the rest", "Asked reviewer-1 to check the matches"] }] },
-    "engineer-3": { role: "Engineer", now: "AB-14", by: "sam", spent: .64,
+    "engineer-3": { role: "Engineer", now: "AB-14", spent: .64,
       runs: [{ on: "AB-14", when: "09:20", took: "35 min", cost: .64, did: ["Returned abandoned issues to Ready", "Kept the notes of the agent before", "Asked how long to wait"] }] },
     "designer-1": { role: "Designer", now: "", spent: .05, runs: [] },
-    "reviewer-1": { role: "Reviewer", now: "AB-22", by: "engineer-2", spent: .02,
+    "reviewer-1": { role: "Reviewer", now: "AB-22", spent: .02,
       runs: [{ on: "AB-12", when: "09:41", took: "4 min", cost: .02, did: ["Tried an expired login on 2 devices", "All 3 checks passed", "Approved it, and an automation sent it to sam"] }] },
     // Works in Finance, which sam isn't in, so sam can't see what it does.
-    "reviewer-2": { role: "Reviewer", now: "FIN-2", by: "mei", spent: .12,
+    "reviewer-2": { role: "Reviewer", now: "FIN-2", spent: .12,
       runs: [{ on: "FIN-2", when: "Now", took: "15 min so far", cost: .12, did: ["Read 18 invoices", "Found one that came twice"] }] } },
 
   // What each agent is doing right now: the log so far, and what it goes on to do while you watch.
@@ -59,7 +59,7 @@ window.agentboardData = () => ({
       live: [["Read", "The latest messages in Engineering", "2 messages from engineer-1 and engineer-2"], ["Thinking", "engineer-2 will wait for engineer-1 anyway, so I don't need to change the plan."], ["Thinking", "Someone should try the import on a real repository. I'll bring that up in the meeting."], ["Changed", "The agenda for the meeting", "Added: Who tests it?"]] },
     "engineer-1": { log: [["09:12", "Read", "The brief for [[AB-21]] and 3 knowledge entries", "Prepare the database before running tests\nGitHub limits how fast we can ask\nName things for what they do"], ["09:14", "Searched", "Knowledge for “stop the server from blocking us”, and found [[K-5]]", "The entry says “limits” and “refuses”, not “blocking”. It was found by its meaning."], ["09:20", "Changed", "4 files", "import/github.rs\nimport/labels.rs\nimport/comments.rs\ntests/import.rs"], ["09:41", "Ran", "The tests: 31 passed", "31 passed, 0 failed, in 12 seconds"], ["09:51", "Thinking", "Comments come back in any order. Keeping their order is a small change, and the guide's screenshots will make more sense."], ["09:52", "Did", "Improved on the brief for [[AB-21]] and told [[planner-1]]"], ["09:59", "Thinking", "Labels with the same name but different colours could clash. I'll check how many there are before deciding."]],
       live: [["Read", "The labels in the test repository", "48 labels, 2 with the same name"], ["Thinking", "Only two clash. Keeping the newer colour is enough, and I'll say so in the notes."], ["Changed", "1 file", "import/labels.rs: keep the newer colour"], ["Ran", "The tests: 1 failed, 32 passed", "labels::same_name expected blue, found green"], ["Thinking", "The test expects the older colour. The test is wrong here, because the newer one is what people see on GitHub."], ["Changed", "1 test", "tests/import.rs: expect the newer colour"], ["Ran", "The tests: 33 passed", "33 passed, 0 failed, in 12 seconds"]] },
-    "engineer-2": { log: [["09:40", "Read", "52 GitHub users and 61 accounts here"], ["09:42", "Thinking", "Emails match 40 of them. The other 12 have no email, and two accounts share a name, so names aren't safe."], ["09:43", "Did", "Delegated a check of [[AB-22]] to [[reviewer-1]]"], ["09:44", "Did", "Started the discussion [[T-1]] about [[AB-22]]"], ["09:57", "Did", "Started talking with [[reviewer-1]] in [[T-6]]"]],
+    "engineer-2": { log: [["09:40", "Read", "52 GitHub users and 61 accounts here"], ["09:42", "Thinking", "Emails match 40 of them. The other 12 have no email, and two accounts share a name, so names aren't safe."], ["09:43", "Did", "Asked [[reviewer-1]] to look at [[AB-22]]"], ["09:44", "Did", "Started the discussion [[T-1]] about [[AB-22]]"], ["09:57", "Did", "Started talking with [[reviewer-1]] in [[T-6]]"]],
       live: [["Thinking", "reviewer-1 found two accounts that look like one person. I'd rather leave both unmatched than guess."], ["Changed", "1 file", "import/people.rs: list unmatched users"], ["Ran", "The matching again: 40 matched, 12 listed", "Took 3 seconds"], ["Thinking", "Nothing else needs a decision. I'll write the notes while reviewer-1 finishes."]] },
     "reviewer-1": { quiet: 1, log: [["09:44", "Read", "The brief and the 40 matches"], ["09:50", "Ran", "A check of 10 matches: all correct"], ["09:57", "Did", "Answered [[engineer-2]] in [[T-6]]"]],
       live: [["Ran", "A check of 10 more matches: all correct"], ["Read", "The 12 users without a match"], ["Ran", "A check of the last 20 matches: all correct"]] },
@@ -72,7 +72,7 @@ window.agentboardData = () => ({
   // "most" is how many may work at once, and 0 pauses the role. One that waits for an answer or for others doesn't count. "budget" is for all of them together, in a day.
   // In "may", "own" is on its own, "ask" is ask first, "no" is never. Which work they take is up to the stages of each workflow.
   // "mem" is what the role has learned. "w" is the agent that wrote it down, "was" the wording before a correction.
-  acts: ["Propose issues", "Speak up in chat", "Call meetings", "Delegate", "Change files", "Run commands"],
+  acts: ["Propose issues", "Speak up in chat", "Call meetings", "Pass or split work", "Change files", "Run commands"],
   agentRoles: {
     Planner: { for: "Turns goals into plans", on: "anthropic/claude-opus-5.5", most: 1, budget: 5, good: ["planning"], may: ["own", "own", "own", "own", "no", "no"],
       mem: [{ t: "dana wants screenshots in every guide, so plan them after the work they show.", w: "planner-1", on: "AB-20", sp: "product", used: 3 }, { t: "Plans with more than 6 parts get sent back. Split them in two.", w: "planner-1", on: "AB-9", sp: "product", used: 5 }] },
@@ -116,7 +116,7 @@ window.agentboardData = () => ({
     "E-3": { y: "epic", sp: "product", t: "Spaces you can take with you", w: "sam", x: "Anyone can set up a space, and keep a copy of everything in it." },
 
     "AB-17": { y: "issue", sp: "product", t: "Search issue text", k: "feature", s: "ready", pr: "low", aft: ["AB-20"], w: "", x: "Find an issue by any word in it, not only its title." },
-    "AB-19": { y: "issue", sp: "product", ep: "E-3", t: "Export a space", k: "feature", s: "ready", w: "", x: "Save everything in a space to one file that can be opened elsewhere.", plan: "planner-1", parts: [{ t: "Choose the file format", w: "dana" }, { t: "Write the export", w: "Engineer", after: 1 }, { t: "Check that an exported file opens", w: "Reviewer", after: 2 }, { t: "Write the help page", w: "dana", after: 2 }] },
+    "AB-19": { y: "issue", sp: "product", ep: "E-3", t: "Export a space", k: "feature", s: "ready", w: "", x: "Save everything in a space to one file that can be opened elsewhere.", plan: "planner-1", parts: [{ t: "Choose the file format", w: "dana" }, { t: "Write the export", w: "", after: 1 }, { t: "Check that an exported file opens", w: "", after: 2 }, { t: "Write the help page", w: "dana", after: 2 }] },
     "AB-20": { y: "issue", sp: "product", pr: "high", ep: "E-1", t: "Import issues from GitHub", k: "feature", s: "doing", w: "planner-1", by: "sam", x: "Copy open issues from a GitHub repository into a space.", kids: ["AB-24", "AB-21", "AB-22", "AB-23"], done: [["Open issues are copied", 1], ["People are matched to accounts", 0], ["The guide is written", 0]] },
     "AB-24": { y: "issue", sp: "product", up: "AB-20", t: "Connect to GitHub", k: "feature", s: "done", w: "engineer-1", by: "planner-1", x: "Ask for permission once, and keep it safe." },
     "AB-21": { y: "issue", sp: "product", up: "AB-20", t: "Read issues from GitHub", k: "feature", s: "doing", w: "engineer-1", by: "planner-1", x: "Fetch open issues with their labels and comments.", better: "Also keeps the order of the comments. The brief didn't ask for it." },
@@ -196,8 +196,8 @@ window.agentboardData = () => ({
   // Everything that happened: time, who, what, and the message if there was one.
   log: [
     ["Yesterday", "planner-1", "Called the meeting [[M-3]] about [[AB-20]]"], ["Yesterday", "planner-1", "Drafted a plan for [[AB-19]]"], ["Yesterday", "engineer-1", "Finished [[AB-24]]"],
-    ["08:30", "An automation", "Told Alerts about [[OPS-4]]"], ["08:52", "sam", "Gave [[AB-20]] to [[planner-1]]", "A customer is waiting for this. Ask me if the scope grows."], ["08:58", "planner-1", "Delegated [[AB-21]] to [[engineer-1]]"], ["09:08", "planner-1", "Delegated [[AB-22]] to [[engineer-2]]"], ["09:10", "planner-1", "Asked [[dana]] to write [[AB-23]]"],
-    ["09:19", "engineer-3", "Proposed [[K-3]] from [[AB-14]]"], ["09:20", "engineer-3", "Asked [[D-7]] on [[AB-14]]"], ["09:31", "planner-1", "Wrote on [[AB-20]]", "Reading issues goes first, because matching people and the guide both need it."], ["09:35", "designer-1", "Published [[A-2]] for [[AB-21]]"], ["09:36", "engineer-2", "Asked [[D-8]] on [[AB-16]]"], ["09:40", "engineer-1", "Handed in [[AB-25]]"], ["09:41", "reviewer-1", "Approved version 2 of [[AB-12]], and an automation asked [[D-9]]"], ["09:43", "engineer-2", "Delegated a check of [[AB-22]] to [[reviewer-1]]"],
+    ["08:30", "An automation", "Told Alerts about [[OPS-4]]"], ["08:52", "sam", "Gave [[AB-20]] to [[planner-1]]", "A customer is waiting for this. Ask me if the scope grows."], ["08:58", "planner-1", "Split [[AB-20]] into [[AB-24]], [[AB-21]], [[AB-22]] and [[AB-23]]"], ["09:10", "dana", "Took [[AB-23]]"],
+    ["09:19", "engineer-3", "Proposed [[K-3]] from [[AB-14]]"], ["09:20", "engineer-3", "Asked [[D-7]] on [[AB-14]]"], ["09:31", "planner-1", "Wrote on [[AB-20]]", "Reading issues goes first, because matching people and the guide both need it."], ["09:35", "designer-1", "Published [[A-2]] for [[AB-21]]"], ["09:36", "engineer-2", "Asked [[D-8]] on [[AB-16]]"], ["09:40", "engineer-1", "Handed in [[AB-25]]"], ["09:41", "reviewer-1", "Approved version 2 of [[AB-12]], and an automation asked [[D-9]]"], ["09:43", "engineer-2", "Asked [[reviewer-1]] to look at [[AB-22]]"],
     ["09:44", "engineer-2", "Started the discussion [[T-1]] about [[AB-22]]"], ["09:48", "planner-1", "Turned [[T-2|a discussion]] into [[D-10|a decision]] on [[AB-19]]"], ["09:49", "engineer-1", "Started the discussion [[T-5]] about [[AB-20]]"], ["09:50", "planner-1", "Published [[A-1]] for [[AB-20]]"], ["09:51", "reviewer-1", "Opened version 1 of [[A-1]]"], ["09:52", "engineer-1", "Improved on the brief for [[AB-21]] and told [[planner-1]]", "I kept the order of the comments too. It took two minutes, and nothing else changes."], ["09:54", "planner-1", "Called the meeting [[M-1]] about [[AB-20]]"], ["09:57", "engineer-2", "Started the discussion [[T-6]] about [[AB-22]]"]],
   next: { E: 4, AB: 26, WEB: 3, OPS: 6, HR: 2, FIN: 3, D: 11, T: 7, M: 4, K: 9, A: 4 }
 });

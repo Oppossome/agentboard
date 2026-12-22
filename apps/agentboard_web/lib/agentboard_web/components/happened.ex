@@ -89,6 +89,7 @@ defmodule AgentboardWeb.Happened do
             ],
        do: reason
 
+  defp said(%{kind: "issue.passed_on", body: %{"why" => why}}), do: why
   defp said(%{kind: "artifact.edited", body: %{"note" => note}}) when note != "", do: note
 
   defp said(%{kind: "knowledge." <> _, body: %{"question" => question}}), do: question
@@ -190,6 +191,22 @@ defmodule AgentboardWeb.Happened do
       "issue.given" ->
         given_text(ref, body)
 
+      "issue.split" ->
+        gettext("Split %{ref} into %{list}", ref: ref, list: Enum.join(body["issues"], ", "))
+
+      "issue.split_off" ->
+        gettext("Split off sub-issues of %{ref}: %{list}",
+          ref: ref,
+          list: Enum.join(body["issues"], ", ")
+        )
+
+      "issue.passed_on" ->
+        gettext("Passed %{ref} to an agent with the role %{role}", ref: ref, role: body["role"])
+
+      "issue.passed_back" ->
+        gettext("%{ref} went back to %{name}, who passed it on", ref: ref, name: body["member"])
+
+      # Before milestone 14, from here to issue.for_role.
       "issue.handed_over" ->
         handed_over_text(ref, body["parts"])
 
@@ -685,6 +702,9 @@ defmodule AgentboardWeb.Happened do
   defp entered_text(ref, %{"dropped" => true}),
     do: gettext("%{ref} is finished, without being done", ref: ref)
 
+  defp entered_text(ref, %{"split" => true}),
+    do: gettext("%{ref} is finished, because a plan took its place", ref: ref)
+
   defp entered_text(ref, %{"type" => "done"}), do: gettext("%{ref} is done", ref: ref)
 
   defp entered_text(ref, %{"type" => "check", "asked" => name} = body) when name != nil do
@@ -752,8 +772,8 @@ defmodule AgentboardWeb.Happened do
 
   defp change_text(%{"field" => "deep", "new" => new}) do
     ngettext(
-      "Agents can hand work over here, but not on from there",
-      "Work can be handed on %{count} times here",
+      "Sub-issues can't have sub-issues of their own here",
+      "Sub-issues can go %{count} levels deep here",
       String.to_integer(new)
     )
   end

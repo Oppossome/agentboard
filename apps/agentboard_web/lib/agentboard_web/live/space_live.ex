@@ -574,17 +574,14 @@ defmodule AgentboardWeb.SpaceLive do
             </div>
           </section>
           <section>
-            <h4>{gettext("Delegating")}</h4>
+            <h4>{gettext("Sub-issues")}</h4>
             <div class="line">
               <div>
-                <b>{gettext("How far work can be handed down")}</b>
+                <b>{gettext("How deep they can go")}</b>
                 <span class="d">
                   {if @settings.deep == 0,
-                    do: gettext("Agents do all of their work themselves"),
-                    else:
-                      gettext(
-                        "An agent can hand parts of its work to others, with some of its own money"
-                      )}
+                    do: gettext("Agents don't split off sub-issues here"),
+                    else: gettext("An agent can split off sub-issues of its issue, and wait for them")}
                 </span>
               </div>
               <.amount

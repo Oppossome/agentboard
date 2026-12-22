@@ -12,7 +12,7 @@ defmodule Agentboard.Runs do
   alias Agentboard.Members.{Crew, Member}
   alias Agentboard.{Issues, Policy, Repo, Scope}
   alias Agentboard.Issues.Moves
-  alias Agentboard.Runs.{Cost, Run, Runner, Share, Step, TakeOver}
+  alias Agentboard.Runs.{Cost, Run, Runner, Step, TakeOver}
 
   @page 200
 
@@ -45,7 +45,6 @@ defmodule Agentboard.Runs do
     * `run` - the newest run that they can see, with its issue, space and chat
     * `step` - the newest line of that run
     * `spent` - what it cost today, in the spaces they can read
-    * `handed` - what it handed over today there, which comes out of the same money
   """
   def agents(scope) do
     Policy.with_actor(scope, fn actor ->
@@ -70,8 +69,7 @@ defmodule Agentboard.Runs do
           hidden?: running? and (run == nil or run.state != :running),
           run: run,
           step: run && steps[run.id],
-          spent: Map.get(spent, m.id, 0),
-          handed: Share.handed_today(m, Policy.readable_spaces(actor))
+          spent: Map.get(spent, m.id, 0)
         }
       end)
       |> Enum.sort_by(&(not &1.running?))

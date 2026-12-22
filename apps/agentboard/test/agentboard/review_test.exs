@@ -217,7 +217,7 @@ defmodule Agentboard.ReviewTest do
 
     test "is another one of the role, if that built it too", c do
       role("Reviewer", allows: ["files"])
-      {:ok, _} = Issues.give(c.sam, issue(c.space).id, "role:Reviewer")
+      {:ok, _} = Issues.give(c.sam, issue(c.space).id, c.rex.id)
       build(c.space, "a")
       # Nobody is there yet who could, so one comes.
       assert %{issue: %{claim: %{member: %{name: "rex"}}, reviewer: %{name: "reviewer-1"}}} =

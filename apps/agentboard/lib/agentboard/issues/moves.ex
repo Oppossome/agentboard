@@ -21,10 +21,10 @@ defmodule Agentboard.Issues.Moves do
     Change,
     Claim,
     Expiry,
-    Handing,
     Issue,
     Notice,
     Order,
+    Passing,
     Planning,
     Question
   }
@@ -244,10 +244,19 @@ defmodule Agentboard.Issues.Moves do
   defp pass_to(c, issue, stage, claim, {member, came}) do
     end_claim(issue)
     insert_claim(issue, member, claim.by_id)
-    # The money for it goes with it.
-    if member.kind == :agent, do: Handing.now_with(issue, member)
     if member.kind == :person, do: notify(member.id, issue, "yours", %{"stage" => stage.name})
     came ++ [event(nobody(c), issue, "issue.passed_to", %{"member" => member.name})]
+  end
+
+  @doc """
+  Gives an issue that someone has to another member, who goes on with it in the same stage.
+  Returns events.
+  """
+  def hand_to(c, issue, member) do
+    %{claim: claim} = holder(issue)
+    passed = pass_to(c, issue, stage(issue), claim, {member, []})
+    renew(Repo.one!(open_claim(issue)))
+    passed
   end
 
   @doc "Issues that someone wanted a role for, which isn't let in any more."
@@ -266,8 +275,16 @@ defmodule Agentboard.Issues.Moves do
     claim
   end
 
-  @doc "Puts an issue back in Ready. What was written and found stays with it."
-  def release(c, issue), do: enter(c, issue, hd(c.flow.stages))
+  @doc """
+  Puts an issue back in Ready. What was written and found stays with it. If an agent passed it
+  to another role, it goes back to that agent instead.
+  """
+  def release(c, issue) do
+    case Passing.back_to(c.space, issue) do
+      nil -> enter(c, issue, hd(c.flow.stages))
+      member -> Passing.give_back(c, issue, member)
+    end
+  end
 
   @doc """
   Keeps other agents from taking an issue by themselves, that a person took from one. If someone
@@ -294,7 +311,7 @@ defmodule Agentboard.Issues.Moves do
 
     with %{waiting: nil, finished_at: nil} <- issue,
          %{claim: claim} <- holder(issue),
-         false <- Order.held?(issue) or Handing.underway?(issue),
+         false <- Order.held?(issue) or Passing.open_parts?(issue),
          do: renew(claim)
   end
 
@@ -309,6 +326,8 @@ defmodule Agentboard.Issues.Moves do
   @doc "Puts an issue in a stage, and starts what that stage does."
   def enter(c, issue, stage, automation \\ nil) do
     came_from = stage(issue).type
+    # Whoever passed it on doesn't get it back any more.
+    issue = Passing.forget(issue)
     # What was about the stage it was in is over.
     Run.stop_checks(issue)
     Asking.withdraw(issue)
@@ -350,7 +369,8 @@ defmodule Agentboard.Issues.Moves do
         :done ->
           end_claim(issue)
           done = %{finished_at: DateTime.utc_now(), dropped: c[:dropped]}
-          {Map.merge(changes, done), if(c[:dropped], do: %{"dropped" => true}, else: %{}), []}
+          ended = for key <- [:dropped, :split], c[key], into: %{}, do: {"#{key}", true}
+          {Map.merge(changes, done), ended, []}
       end
 
     issue = issue |> change(changes) |> Repo.update!()
@@ -361,19 +381,13 @@ defmodule Agentboard.Issues.Moves do
       Map.merge(body, %{"stage" => stage.id, "name" => stage.name, "type" => "#{stage.type}"})
 
     # Others may have waited for it. What is true of this issue isn't of them.
-    plain = Map.drop(c, [:dropped, :handed_in])
+    plain = Map.drop(c, [:dropped, :split, :handed_in])
     entered = event(c, issue, "stage.entered", body)
 
     {issue, next} =
       case stage.type do
         :done ->
-          Handing.over(issue)
           {issue, Flow.over(plain, issue) ++ Order.after_done(plain, issue)}
-
-        :wait ->
-          told = escalate(plain, issue, stage, :enter)
-          {issue, events} = Handing.back(plain, issue)
-          {issue, told ++ events}
 
         _ ->
           {issue, escalate(plain, issue, stage, :enter)}
@@ -526,9 +540,8 @@ defmodule Agentboard.Issues.Moves do
     released ++ asked ++ settle_others(c)
   end
 
-  # What was handed over first, because the plans forget who should get something later.
   defp settle_others(c),
-    do: Handing.settle(c) ++ Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
+    do: Asking.settle(c) ++ Planning.settle(c) ++ Flow.settle(c)
 
   # There are no tests to wait for any more.
   defp settle_check(%{settings: %{tests: ""}} = c, %{waiting: :tests} = issue),
@@ -599,6 +612,15 @@ defmodule Agentboard.Issues.Moves do
   count for it. With files, `change` has the fields of `Agentboard.Issues.Change`.
   """
   def hand_in(c, issue, change \\ nil) do
+    # What another role did for an agent goes back to it, and the issue stays where it is. What
+    # was changed is in the copy of the issue, for that agent to go on with.
+    case Passing.back_to(c.space, issue) do
+      nil -> hand_in_now(c, Passing.forget(issue), change)
+      member -> Passing.give_back(c, issue, member)
+    end
+  end
+
+  defp hand_in_now(c, issue, change) do
     stage = stage(issue)
     issue = issue |> change(version: issue.version + 1) |> Repo.update!()
 

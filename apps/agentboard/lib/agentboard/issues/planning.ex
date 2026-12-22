@@ -139,19 +139,25 @@ defmodule Agentboard.Issues.Planning do
     [event(c, plan, "plan.proposed", %{"count" => length(plan.parts), "asked" => to.name})]
   end
 
-  @doc "Makes the issues. Whoever had the issue doesn't have it any more."
+  @doc """
+  Makes the issues. A plan for an issue replaces it: the issue ends as split, and nothing of
+  it goes into the project. Whoever had it doesn't have it any more.
+  """
   def approved(c, plan) do
     {:ok, plan} = change_open(plan, %{state: :approved, answered_by_id: c.actor.id})
-    parent = Asking.issue(plan)
+    origin = Asking.issue(plan)
     event = event(c, plan, "plan.approved", %{"count" => length(plan.parts)})
+    {made, events} = Making.from_plan(c, plan, origin)
+    {plan, [event | events ++ split(c, origin, made)]}
+  end
 
-    {parent, released} =
-      if parent && Moves.holder(parent),
-        do: Moves.release(Map.put(c, :split, true), parent),
-        else: {parent, []}
+  defp split(_c, nil, _made), do: []
 
-    {_, made} = Making.from_plan(c, plan, parent)
-    {plan, [event | released ++ made]}
+  defp split(c, origin, made) do
+    body = %{"issues" => Enum.map(made, & &1.ref)}
+    split = Moves.event(c, origin, "issue.split", body)
+    {_, ended} = Moves.enter(Map.put(c, :split, true), origin, List.last(c.flow.stages))
+    [split | ended]
   end
 
   @doc "Nobody wants it. An agent that has the issue goes on with that, and knows why."

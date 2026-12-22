@@ -125,7 +125,7 @@ defmodule Agentboard.AgentRolesTest do
       refute next(c.space)
       assert why(c, issue) == :tried
       # Whoever wants it again only says so.
-      {:ok, _} = Issues.give(c.sam, issue.id, "role:Engineer")
+      {:ok, _} = Issues.let_agents(c.sam, issue.id)
       assert who(next(c.space)) == "engineer-4"
     end
 
@@ -142,7 +142,7 @@ defmodule Agentboard.AgentRolesTest do
       assert {%{issue_id: id}, _} = next(c.space)
       assert id == other.id
 
-      {:ok, _} = Issues.give(c.sam, issue.id, "role:Engineer")
+      {:ok, _} = Issues.let_agents(c.sam, issue.id)
       assert {%{issue_id: id}, _} = next(c.space)
       assert id == issue.id
     end
@@ -201,7 +201,6 @@ defmodule Agentboard.AgentRolesTest do
 
     test "that lets a role go gets back what its agents had", c do
       wanted = issue(c.space)
-      {:ok, _} = Issues.give(c.sam, wanted.id, "role:Engineer")
       {run, scope} = next(c.space)
       {:ok, _} = Spaces.remove_agent_role(c.sam, c.space.id, "Engineer")
       refute Desk.alive?(scope)
@@ -210,7 +209,6 @@ defmodule Agentboard.AgentRolesTest do
       assert {:ok, %{stage: %{type: :wait}, issue: %{agent_role: nil}}} =
                Issues.get(c.sam, c.space.id, wanted.number)
 
-      assert {:error, :not_found} = Issues.give(c.sam, wanted.id, "role:Engineer")
       assert {:error, :not_found} = Spaces.limit_role(c.sam, c.space.id, "Engineer", 1)
     end
 
@@ -277,24 +275,22 @@ defmodule Agentboard.AgentRolesTest do
         Issues.get(c.sam, c.space.id, one.number)
     end
 
-    test "can be wanted for a role that the stage doesn't name", c do
+    test "is never chosen for an issue by a person", c do
       role("Designer", model: "a/model")
       {:ok, _} = Spaces.let_in_role(c.sam, c.space.id, "Designer")
 
-      {:ok, _} =
-        Issues.create(c.sam, c.space.id, %{title: "Logo", kind: "chore", member: "role:Designer"})
-
-      assert who(next(c.space)) == "designer-1"
-
       assert {:error, _} =
                Issues.create(c.sam, c.space.id, %{
-                 title: "x",
+                 title: "Logo",
                  kind: "chore",
-                 member: "role:Nobody"
+                 member: "role:Designer"
                })
 
+      issue = issue(c.space)
+      assert {:error, :not_found} = Issues.give(c.sam, issue.id, "role:Designer")
       assert {:ok, workers} = Issues.workers(c.sam, c.space.id)
-      assert ["role:Engineer", "role:Designer"] = Enum.map(tl(workers), &elem(&1, 0))
+      assert Enum.all?(workers, fn {_, who} -> who.kind == :person end)
+      assert who(next(c.space)) == "engineer-1"
     end
   end
 

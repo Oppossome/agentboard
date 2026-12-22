@@ -113,18 +113,16 @@ defmodule AgentboardWeb.PlanningLiveTest do
       refute has_element?(view, "#waits")
     end
 
-    test "gets parts, and is done with them", c do
-      create(c, title: "Whole", priority: "high")
-      {:ok, view, _} = live(c.as_sam, c.board <> "/1")
-      view |> element("#add-part") |> render_click()
-      assert has_element?(view, "#issue-form option[selected][value=high]")
-      view |> form("#issue-form", issue: %{title: "Part"}) |> render_submit()
+    test "shows its sub-issues, and waits for them", c do
+      whole = create(c, title: "Whole", priority: "high")
+      create(c, title: "Part", parent: whole.id)
+      {:ok, view, _} = live(c.as_sam, c.board <> "/2")
       assert has_element?(view, "#part-of", "Whole")
       assert has_element?(view, "#card-2", "Part of")
 
       {:ok, whole, _} = live(c.as_dana, c.board <> "/1")
       assert has_element?(whole, "#parts #other-2", "Part")
-      assert has_element?(whole, "#waits", "in its parts")
+      assert has_element?(whole, "#waits", "its sub-issues")
 
       view |> element("#dropping") |> render_click()
       view |> form("#drop-form", drop: %{reason: "Not needed"}) |> render_submit()
@@ -139,7 +137,7 @@ defmodule AgentboardWeb.PlanningLiveTest do
       {:ok, view, _} = live(log_in(build_conn(), person()), c.board <> "/1")
       assert has_element?(view, "#tick-1 input[disabled]")
 
-      for id <- ~w(editing priority in-epic add-part after dropping ask-for-plan),
+      for id <- ~w(editing priority in-epic after dropping ask-for-plan),
           do: refute(has_element?(view, "##{id}"))
 
       render_change(view, "priority", %{"priority" => "low"})
@@ -231,7 +229,9 @@ defmodule AgentboardWeb.PlanningLiveTest do
       dana |> element("#approve-#{plan.id}") |> render_click()
 
       refute has_element?(view, "#plan-#{plan.id}")
-      assert has_element?(view, "#parts #other-2", "dana")
+      assert has_element?(view, "#split-into #other-2", "dana")
+      assert has_element?(view, "#history", "Split #{issue.ref} into")
+      assert has_element?(view, "#history", "because a plan took its place")
       assert has_element?(view, "#stage-build #card-2")
       assert has_element?(view, "#card-3", "Waits for")
       refute has_element?(view, "#card-4")

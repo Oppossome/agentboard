@@ -272,7 +272,7 @@ defmodule AgentboardRunner.RoundTest do
     end
   end
 
-  describe "an agent that hands parts over" do
+  describe "an agent that splits off sub-issues" do
     setup c do
       use_workflow(c, "No review")
       [bob, cyd] = for n <- ~w(bob cyd), do: agent(name: n, model: "a/model")
@@ -282,43 +282,32 @@ defmodule AgentboardRunner.RoundTest do
       %{bob: bob, cyd: cyd}
     end
 
-    defp part(title, member, dollars \\ 1),
-      do: %{title: title, text: "All about it", member: member, dollars: dollars}
-
-    defp hand_over(parts), do: {"hand_over", %{why: "Two at a time", issues: parts}}
+    defp sub(title), do: %{title: title, text: "All about it"}
+    defp split_off(parts), do: {"split_off", %{why: "Two at a time", issues: parts}}
     defp content(request), do: List.last(request["messages"])["content"]
 
     # The order of the two that work at the same time doesn't matter.
     defp steps(c, count), do: 1..count |> Enum.map(fn _ -> step(c) end) |> Enum.frequencies()
 
     test "goes on with what they made, also next to its own changes", c do
-      script([])
-      FakeModel.cost(%{completion: 0.000009})
-
       script([
         fn request ->
-          assert "hand_over" in Enum.map(request["tools"], & &1["function"]["name"])
-          assert content(request) =~ ~s("name": "Engineer")
-          assert content(request) =~ "each step needs up to $0.01"
+          assert "split_off" in Enum.map(request["tools"], & &1["function"]["name"])
 
           uses([
             write("own", "mine\n"),
             write("cart", "a guess\n"),
-            hand_over([part("A", "sam")])
+            split_off([sub("Cart"), sub("Pay")])
           ])
-        end,
-        fn request ->
-          assert [_, _, "Issue 1: member has to be one of helpers."] = results(request)
-          uses(hand_over([part("Cart", "Engineer"), part("Pay", "Engineer")]))
         end
       ])
 
       assert step(c) == {:work, c.ada.id}
       assert %{claim: %{member: %{name: "ada"}}} = now(c, 1)
 
-      # Neither of them sees what ada has.
+      # Neither of them sees what ada has, only what it's a sub-issue of.
       does = fn request ->
-        assert content(request) =~ "ada handed this to you"
+        assert content(request) =~ ~s("title": "Shop")
         name = if content(request) =~ ~s("title": "Cart"), do: "cart", else: "pay"
         uses([{"list_files", %{}}, write(name, name <> "\n"), hand_in()])
       end
@@ -329,8 +318,8 @@ defmodule AgentboardRunner.RoundTest do
 
       script([
         fn request ->
-          assert content(request) =~ "Others did parts of it for you"
-          assert content(request) =~ ~s("to": "bob")
+          assert content(request) =~ "Others did sub-issues of it for you"
+          assert content(request) =~ ~s("sub_issues")
           uses([{"run", %{command: "cat own pay; git status --short"}}, hand_in()])
         end,
         fn request ->
@@ -351,7 +340,7 @@ defmodule AgentboardRunner.RoundTest do
 
     test "can be finished without a change of its own, and that is checked", c do
       use_workflow(c, "Build and review")
-      script([uses(hand_over([part("Cart", "Engineer")]))])
+      script([uses(split_off([sub("Cart")]))])
       assert step(c) == {:work, c.ada.id}
 
       script([
@@ -359,7 +348,7 @@ defmodule AgentboardRunner.RoundTest do
         uses({"approve", %{summary: "Good"}}),
         uses([{"run", %{command: "cat cart"}}, hand_in()]),
         fn request ->
-          assert content(request) =~ "Others did parts of it"
+          assert content(request) =~ "Others did sub-issues of it"
           assert content(request) =~ "Shop"
           uses([{"show_changes", %{}}, {"read_file", %{path: "cart"}}])
         end,
@@ -376,26 +365,55 @@ defmodule AgentboardRunner.RoundTest do
       assert git(c, ~w(rev-list --count main)) == "2"
     end
 
-    test "gets a part back when its money is used up", c do
-      script([uses(hand_over([part("Cart", "Engineer", 0.01)]))])
-      assert step(c) == {:work, c.ada.id}
-      FakeModel.cost(%{request: 0.02})
-      assert step(c) == {:work, c.bob.id}
-      assert FakeModel.asked() |> length() == 1
-      assert %{claim: %{member: %{name: "ada"}}} = now(c, 2)
-      script([uses(hand_in())])
-      assert step(c) == {:work, c.ada.id}
-      assert content(List.last(FakeModel.asked())) =~ "The money that I got for this is used up"
-    end
-
     test "gets nothing new into its copy if nothing is new", c do
-      script([uses(hand_over([part("Look", "Engineer")])), uses(hand_in())])
+      script([uses(split_off([sub("Look")])), uses(hand_in())])
       assert step(c) == {:work, c.ada.id}
-      assert step(c) == {:work, c.bob.id}
+      assert {:work, _} = step(c)
       # Without a commit a person checks it, and here nobody has to.
       script([uses([write("own", "x"), hand_in()])])
       assert step(c) == {:work, c.ada.id}
       assert [%{files: [%{"path" => "own"}]}] = now(c, 1).changes
+    end
+  end
+
+  describe "an agent that passes its issue on" do
+    test "gets it back with what the other one did in the same copy", c do
+      use_workflow(c, "No review")
+      dee = agent(name: "dee", model: "a/model", job: "Designer")
+      {:ok, _} = bring_in(c.space, dee)
+
+      {:ok, _} =
+        Issues.create(c.sam, c.space.id, %{title: "Shop", kind: "feature", member: c.ada.id})
+
+      script([
+        fn request ->
+          assert content(request) =~ ~s("name": "Designer")
+          uses([write("own", "mine\n"), {"pass_to", %{role: "Designer", why: "Draw a logo"}}])
+        end,
+        fn request ->
+          assert content(request) =~ "ada passed this to you"
+          assert content(request) =~ "Draw a logo"
+          uses([{"run", %{command: "cat own"}}, write("logo", "logo\n"), hand_in()])
+        end,
+        fn request ->
+          assert content(request) =~ "This is your issue"
+          uses({"run", %{command: "cat logo own"}})
+        end,
+        fn request ->
+          # The same copy, with what both did.
+          assert ["logo\nmine\n" <> _] = results(request)
+          uses(hand_in())
+        end
+      ])
+
+      assert step(c) == {:work, c.ada.id}
+      assert %{claim: %{member: %{name: "dee"}}} = now(c, 1)
+      assert step(c) == {:work, dee.id}
+      assert %{claim: %{member: %{name: "ada"}}, changes: []} = now(c, 1)
+      assert step(c) == {:work, c.ada.id}
+      assert step(c) == {:merge, nil}
+      assert git(c, ~w(show main:logo)) == "logo"
+      assert git(c, ~w(show main:own)) == "mine"
     end
   end
 

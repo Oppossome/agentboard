@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.AgentRolesBrowserTest do
   @moduledoc "Whether the buttons and choices of agent roles work in a real browser."
   use AgentboardWeb.BrowserCase
-  alias Agentboard.{AgentRoles, Notes, Spaces}
+  alias Agentboard.{AgentRoles, Desk, Notes, Runs, Spaces}
   alias AgentboardWeb.Browser
 
   setup %{browser: browser, server: port} do
@@ -34,10 +34,11 @@ defmodule AgentboardWeb.AgentRolesBrowserTest do
   end
 
   test "the owner sets the limits and what a role may do", c do
-    go(c.page, c.port, "/people/roles")
+    go(c.page, c.port, "/people/roles/engineer")
     click(c, "#most-engineer-less")
     shows(c, "#most-engineer", "2")
     click(c, "#budget-engineer-more")
+    click(c, "#show-may")
     choose(c, "#may-engineer-commands select", "ask")
     shows(c, ".flash", "Saved for every agent")
     assert {:ok, %{most: 2, asks: [:commands]}} = AgentRoles.get(c.sam, "Engineer")
@@ -74,10 +75,13 @@ defmodule AgentboardWeb.AgentRolesBrowserTest do
     shows(c, "#crew-engineer", "Building")
   end
 
-  test "an issue is given to a role from the board", c do
+  test "a person lets agents take an issue again from the board", c do
     issue = issue(c.space)
+    :ok = Desk.seen("r", [c.space.prefix], true)
+    {run, _} = Desk.next(runner: "r", projects: [c.space.prefix], sandbox: true)
+    :ok = Runs.stop(c.sam, run.id)
     go(c.page, c.port, "/spaces/#{c.space.id}/board/#{issue.number}")
-    choose(c, "#give select", "role:Engineer")
+    click(c, "#let-agents")
     shows(c, "#history", "Wants an agent with the role Engineer")
   end
 end

@@ -18,7 +18,6 @@ defmodule AgentboardWeb.BoardLive do
     Chats,
     Epics,
     Events,
-    Handovers,
     Issues,
     Plans,
     Questions,
@@ -118,7 +117,7 @@ defmodule AgentboardWeb.BoardLive do
         for_agents: for_agents,
         epics: epics,
         board: board,
-        names: names(members, workers),
+        names: names(members),
         stages: Map.new(board.workflow.stages, &{&1.id, &1.name})
       )
     else
@@ -126,11 +125,8 @@ defmodule AgentboardWeb.BoardLive do
     end
   end
 
-  # Members by their id, and agent roles by what stands for one of its agents.
-  defp names(members, workers) do
-    roles = for {"role:" <> _ = key, who} <- workers, do: {key, QuestionParts.name(who)}
-    Map.new(roles ++ Enum.map(members, &{&1.id, &1.name}))
-  end
+  # Members by their id.
+  defp names(members), do: Map.new(members, &{&1.id, &1.name})
 
   defp open(%{redirected: redirected} = socket, _) when redirected != nil, do: socket
 
@@ -166,7 +162,6 @@ defmodule AgentboardWeb.BoardLive do
         socket
         |> assign(page_title: "#{open.issue.ref} #{open.issue.title}", open: open)
         |> assign(asking: QuestionParts.with_able(assigns.current_scope, open.issue.questions))
-        |> assign(handed: handed(assigns.current_scope, open.issue))
         |> assign(came_with(assigns.current_scope, open.issue))
         |> load_history()
 
@@ -184,14 +179,6 @@ defmodule AgentboardWeb.BoardLive do
       %{knowledge: knowledge, artifacts: artifacts}
     else
       {:error, _} -> %{knowledge: %{fits: [], learned: []}, artifacts: []}
-    end
-  end
-
-  defp handed(scope, issue) do
-    case Handovers.of_issue(scope, issue.id) do
-      {:ok, handed} -> handed
-      # They lost access just now, and the page is about to say so.
-      {:error, _} -> %{handover: nil, back_to: nil, parts?: false, waits?: false}
     end
   end
 
@@ -268,12 +255,10 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("give", %{"member" => ""}, socket), do: {:noreply, socket}
 
-  def handle_event("give", %{"member" => "role:" <> name = key}, socket) do
-    act(
-      socket,
-      &Issues.give(&1, &2.id, key),
-      &gettext("%{ref} is for an agent with the role %{role} now", ref: &1.ref, role: name)
-    )
+  def handle_event("let-agents", _, socket) do
+    act(socket, &Issues.let_agents(&1, &2.id), fn issue ->
+      gettext("Agents can take %{ref} again", ref: issue.ref)
+    end)
   end
 
   def handle_event("give", %{"member" => member_id}, socket) do
@@ -418,7 +403,7 @@ defmodule AgentboardWeb.BoardLive do
 
   def handle_event("release", _, socket) do
     act(socket, &Issues.release(&1, &2.id), fn issue ->
-      case socket.assigns.handed.back_to do
+      case socket.assigns.open.back_to do
         nil -> gettext("%{ref} is Ready again", ref: issue.ref)
         agent -> gettext("%{name} has %{ref} now", name: agent.name, ref: issue.ref)
       end
@@ -893,7 +878,6 @@ defmodule AgentboardWeb.BoardLive do
       stage: stage,
       kinds: assigns.open.kinds,
       asking: assigns.asking,
-      handed: assigns.handed,
       knowledge: assigns.knowledge,
       artifacts: assigns.artifacts,
       answer: assigns.answer,
@@ -967,7 +951,6 @@ defmodule AgentboardWeb.BoardLive do
   attr :skipping?, :boolean, required: true
   attr :others, :list, required: true
   attr :workers, :list, required: true, doc: "who else can have it, as options"
-  attr :handed, :map, required: true, doc: "what `Agentboard.Handovers.of_issue/2` returned"
   attr :knowledge, :map, required: true
   attr :artifacts, :list, required: true
   attr :ready, :atom, required: true, doc: "whether agents can work here"
@@ -1039,13 +1022,18 @@ defmodule AgentboardWeb.BoardLive do
       {gettext("Part of")}
       <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.parent.number}"}>{@open.parent.ref} {@open.parent.title}</.link>
     </p>
-    <p :if={@handed.handover} id="handed-over" class="m">
-      {gettext("%{from} handed it to %{to}. Spent: %{used}",
-        from: @handed.handover.from.name,
-        to: @handed.handover.to.name,
-        used: used(@handed.handover.used, @handed.handover.budget)
+    <p :if={@open.split_from} id="split-from" class="m">
+      {gettext("Made by the plan for")}
+      <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.split_from.number}"}>{@open.split_from.ref} {@open.split_from.title}</.link>
+    </p>
+    <p :if={@issue.back_to} id="passed-on" class="m">
+      {gettext("%{name} passed it to an agent with the role %{role}: %{why}",
+        name: @issue.back_to.name,
+        role: @issue.agent_role,
+        why: @issue.pass_reason
       )}
-      <.link class="link" navigate={~p"/people/work?open=#{@issue.id}"}>{gettext("Who works for whom")}</.link>
+      {if @open.back_to,
+        do: gettext("When it's handed in, it goes back to %{name}.", name: @open.back_to.name)}
     </p>
     <.link :if={@agent} id="agent-now" class="nowbox" navigate={~p"/running/#{@agent.id}"}>
       <b :if={@running?}>
@@ -1060,8 +1048,8 @@ defmodule AgentboardWeb.BoardLive do
           else: gettext("%{name} isn't working on it right now", name: @agent.name)}
       </b>
       <span :if={!@running?} class="d">
-        {if @handed.waits? && !@issue.waiting,
-          do: gettext("It handed over parts, and goes on when all of them are finished."),
+        {if @open.parts != [] && @open.waits? && !@issue.waiting,
+          do: gettext("It split off sub-issues, and goes on when all of them have ended."),
           else: idle(@agent, @ready, @run, @crews)}
       </span>
     </.link>
@@ -1182,9 +1170,14 @@ defmodule AgentboardWeb.BoardLive do
     </div>
 
     <p :if={waits_why(@open, @stage)} id="waits" class="box">{waits_why(@open, @stage)}</p>
-    <p :if={@for_agents && !waits_why(@open, @stage)} id="for-agents" class="box">
-      {starts(@for_agents, @ready)}
-    </p>
+    <div :if={@for_agents && !waits_why(@open, @stage)} id="for-agents" class="box">
+      <p>{starts(@for_agents, @ready)}</p>
+      <div :if={off?(@for_agents) && :work in @space.may} class="acts">
+        <.button id="let-agents" class="btn small" phx-click="let-agents">{gettext(
+          "Let agents take it again"
+        )}</.button>
+      </div>
+    </div>
     <div :if={@stage.type == :wait && :work in @space.may} class="acts">
       <.button id="claim" class="btn small primary" phx-click="claim">{gettext("Take it")}</.button>
       <.pick
@@ -1220,8 +1213,8 @@ defmodule AgentboardWeb.BoardLive do
       }
       class="acts"
     >
-      <.button id="release" class="btn small" phx-click="release">{if @handed.back_to,
-        do: gettext("Give it back to %{name}", name: @handed.back_to.name),
+      <.button id="release" class="btn small" phx-click="release">{if @open.back_to,
+        do: gettext("Give it back to %{name}", name: @open.back_to.name),
         else: gettext("Make it Ready again")}</.button>
     </div>
 
@@ -1278,21 +1271,8 @@ defmodule AgentboardWeb.BoardLive do
     </div>
     <.ask_form :if={@may? && @askable} form={@ask} able={@askable} />
 
-    <.parts
-      parts={@open.parts}
-      issue={@issue}
-      space={@space}
-      types={@stages}
-      may?={@may?}
-      handed?={@handed.parts?}
-    />
-    <div :if={@may?} class="acts">
-      <.button
-        id="add-part"
-        class="btn small"
-        patch={~p"/spaces/#{@space.id}/board/new?parent=#{@issue.number}"}
-      >{gettext("Add a part")}</.button>
-    </div>
+    <.split issues={@open.split_into} space={@space} types={@stages} />
+    <.parts parts={@open.parts} issue={@issue} space={@space} types={@stages} />
     <.comes_after
       issue={@issue}
       first={@open.first}
@@ -1331,7 +1311,7 @@ defmodule AgentboardWeb.BoardLive do
         )
 
       parts != [] ->
-        gettext("The work is in its parts. Agents leave it alone until those are done.")
+        gettext("It waits for its sub-issues. Agents go on with the rest when those have ended.")
 
       true ->
         nil
@@ -1349,6 +1329,9 @@ defmodule AgentboardWeb.BoardLive do
 
   defp starts({_, nil}, ready), do: not_ready(ready)
   defp starts({role, why}, _), do: why_not(role, why)
+
+  # Agents leave it alone until someone lets them take it again.
+  defp off?({_, why}), do: why in [:stopped, :tried]
 
   defp newest_run(%{runs: runs}, fits?), do: runs |> Enum.reverse() |> Enum.find(fits?)
 

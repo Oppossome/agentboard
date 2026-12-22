@@ -292,7 +292,7 @@ defmodule AgentboardRunner.Worker do
 
       loop(%{c | copy: copy}, [
         %{role: "system", content: who(c.brief) <> "\n\n" <> working()},
-        %{role: "user", content: task(c.brief, may) <> a_step(c, may)}
+        %{role: "user", content: task(c.brief, may)}
       ])
     else
       {:error, text} when is_binary(text) -> Desk.give_up(c.scope, :failed, text)
@@ -303,25 +303,12 @@ defmodule AgentboardRunner.Worker do
   defp copy(_, %{files: :none, commands: :none}, _, _), do: {:ok, nil}
   defp copy(c, _, prefix, issue), do: Project.copy(c.home, prefix, issue.id)
 
-  # Its work was good, and then others finished something. Or they did parts of it.
+  # Its work was good, and then others finished something. Or they did sub-issues of it.
   defp catch_up(%{brief: brief} = c, copy, prefix, issue) do
     if copy && (brief.not_merged or brief.made_by_others),
       do: Project.catch_up(c.box, c.home, prefix, issue.id, brief.agent),
       else: :ok
   end
-
-  # Money is set aside before each request, so too little is enough for nothing.
-  defp a_step(c, %{delegate: true}) do
-    most = min(@long, c.about.context) * c.about.prompt + c.about.request
-    most = most + min(@longest_answer, c.about.longest) * c.about.completion
-
-    if c.brief.helpers == [] or most == 0,
-      do: "",
-      else:
-        " If you hand over parts: with your model, each step needs up to $#{Float.ceil(most, 2)} to be free, and then costs much less. So a part needs more than that."
-  end
-
-  defp a_step(_, _), do: ""
 
   ## A review
 
@@ -452,11 +439,6 @@ defmodule AgentboardRunner.Worker do
           again(c, messages, tools, try, error)
       end
     else
-      {:error, {:no_money, :part}} ->
-        # Whoever gave it the work and the money decides what happens now.
-        with {:error, _} <- Desk.used_up(c.scope),
-             do: Desk.give_up(c.scope, :failed, "The money for this part is used up.")
-
       {:error, {:no_money, :role}} ->
         Desk.give_up(c.scope, :paused, "Its role spent what it may spend in a day.")
 
@@ -633,15 +615,15 @@ defmodule AgentboardRunner.Worker do
 
   defp planning do
     """
-    You are asked to split an issue into parts that others do, people and agents. Your tools work on a copy of the project, which you only read. What you change there is thrown away.
+    You are asked to split an issue into smaller issues that others do, people and agents. If a person approves, they take the place of the issue. Your tools work on a copy of the project, which you only read. What you change there is thrown away.
 
     - First look at the project, and at an AGENTS.md or README if there is one. Find out what there is already, and what the work touches.
     - Each part is one piece that can be done, tested and checked by itself, and the project still works after it. Not so small that nobody can check it, and not so large that nobody wants to.
-    - Whoever does a part sees only that part and the title of the whole. Write down what they need, and what has to be true at the end.
+    - Whoever does one sees only that issue, and not the one it came from. Write down what they need, and what has to be true at the end.
     - In knowledge is what the team wrote down about the same before. Use it, and look up more with search_knowledge.
     - Use after only where a part needs what another one makes. The rest goes on side by side, so let parts that change the same files come after each other.
     - In notes is what agents of your role learned before. If one is wrong, correct it with correct_note.
-    - In workers are people and agent roles. Name a role if the part clearly needs it, and a person only if it has to be them.
+    - In workers are the people who work here. Name one only if it has to be them. Otherwise the workflow says who does it.
     - Say in why what you left out, and what you aren't sure about.
     - A person looks at the plan and can send it back. Finish with propose_split.\
     """
@@ -658,7 +640,8 @@ defmodule AgentboardRunner.Worker do
     - Commands can use the network. Don't look for a way around any other limit.
     - If there is a checklist, tick what you really checked.
     - If it's too much to be checked in one piece, and you have propose_split, use it before you change anything.
-    - If you have hand_over, agents of the roles in helpers can do parts for you at the same time, when the parts don't change the same files. Small work is faster alone. Do it before you change what they need, because they don't see your copy. In dollars is what you can give at most. Keep some for yourself: you have to bring it all together, test it and hand it in.
+    - If you have split_off, others can do sub-issues for you at the same time, when they don't change the same files. Small work is faster alone. Do it before you change what they need, because they don't see your copy.
+    - If you have pass_to, an agent of one of the roles in roles can do what it does better, such as a design, in your copy. The issue comes back to you after that. If you only need to know something, ask instead.
     - In knowledge is what the team wrote down about the same before. Before you work out how something is done here, look it up with search_knowledge. It can be old, so trust what you see in the project more.
     - In notes is what agents of your role learned from earlier work. Use it, and if one turns out to be wrong or out of date, correct it with correct_note.
     - If you found out something that would have saved you time here, and an agent of your role will need it again, use remember. How to do the work, not what this issue is about. Most issues teach nothing new.
@@ -697,9 +680,9 @@ defmodule AgentboardRunner.Worker do
         else: ""
 
     parts =
-      if brief.handed_over,
+      if brief.sub_issues,
         do:
-          " Others did parts of it. Each part was checked as an issue of its own and is in the project already, so show_changes only has what came on top, and that can be nothing. Check that the whole does what this issue asks.",
+          " Others did sub-issues of it. Each part was checked as an issue of its own and is in the project already, so show_changes only has what came on top, and that can be nothing. Check that the whole does what this issue asks.",
         else: ""
 
     quoted(Map.take(brief, [:by, :commit, :earlier, :notes | @issue])) <>
@@ -718,15 +701,15 @@ defmodule AgentboardRunner.Worker do
 
   defp task(brief, may) do
     parts =
-      if brief.handed_over != [],
+      if brief.sub_issues != [],
         do:
-          " Others did parts of it for you, see in handed_over. What they made is in the project, and in your copy now. If both of you changed the same lines, Git left its marks there, and `git status` shows where. Bring everything together, do what's left, and check that the whole works. Do a part yourself if nobody did it and it's still needed.",
+          " Others did sub-issues of it for you, see in sub_issues. What they made is in the project, and in your copy now. If both of you changed the same lines, Git left its marks there, and `git status` shows where. Bring everything together, do what's left, and check that the whole works. Do what one was for yourself if nobody did it and it's still needed.",
         else: ""
 
     from =
-      if brief.from,
+      if brief.passed_by,
         do:
-          " #{brief.from} handed this to you, as a part of its own work, with some money for it.",
+          " #{brief.passed_by.name} passed this to you, see in passed_by why. Do that part, and hand it in. Then it goes back to #{brief.passed_by.name}, which does the rest.",
         else: ""
 
     again =
@@ -750,8 +733,8 @@ defmodule AgentboardRunner.Worker do
           ""
       end
 
-    told = [:problems, :workers, :plan, :from, :handed_over, :notes | @issue]
-    told = if may.delegate, do: [:helpers, :dollars | told], else: told
+    told = [:problems, :workers, :plan, :passed_by, :sub_issues, :notes | @issue]
+    told = if may.delegate, do: [:roles | told], else: told
 
     quoted(Map.take(brief, told)) <>
       "\n\nThis is your issue.#{from}#{again}#{parts} Start now."

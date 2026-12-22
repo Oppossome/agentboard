@@ -84,7 +84,6 @@ defmodule AgentboardWeb.RunningLiveTest do
   test "the issue says what the agent does, and later what it changed", %{conn: conn} = c do
     path = ~p"/spaces/#{c.space.id}/board/1"
     {:ok, view, _} = conn |> log_in(c.sam) |> live(path)
-    view |> form("#give", member: "role:Engineer") |> render_change()
     assert has_element?(view, "#for-agents", "Agents can't work now")
 
     {_, scope} = start(c)

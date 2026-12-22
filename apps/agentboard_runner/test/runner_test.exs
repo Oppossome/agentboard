@@ -184,7 +184,7 @@ defmodule AgentboardRunner.RunnerTest do
           assert ["You aren't allowed" <> _, "You aren't allowed" <> _] = results(request)
 
           assert @shares ++
-                   ~w(write_message propose_split hand_over hand_in give_back ask call_meeting) ==
+                   ~w(write_message propose_split split_off hand_in give_back ask call_meeting) ==
                    names.(request)
 
           uses({"give_back", %{reason: "I can't do anything"}})

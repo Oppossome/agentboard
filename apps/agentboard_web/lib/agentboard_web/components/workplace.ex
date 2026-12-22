@@ -97,6 +97,7 @@ defmodule AgentboardWeb.Workplace do
   attr :saved, :any, required: true
   attr :options, :list, required: true
   attr :label, :string, required: true
+  attr :class, :any, default: nil
   attr :disabled, :boolean, default: false
 
   def pick(assigns) do
@@ -105,7 +106,7 @@ defmodule AgentboardWeb.Workplace do
       <select
         id={"#{@id}-choice"}
         name={@name}
-        class="sel"
+        class={["sel", @class]}
         aria-label={@label}
         disabled={@disabled}
         phx-hook=".Saved"
@@ -258,7 +259,10 @@ defmodule AgentboardWeb.Workplace do
   def permission(:call_meetings), do: gettext("Call meetings")
   def permission(:propose), do: gettext("Propose issues, for a person to approve")
   def permission(:speak_up), do: gettext("Speak up in chats without being asked")
-  def permission(:delegate), do: gettext("Hand parts of its work to other agents")
+
+  def permission(:delegate),
+    do: gettext("Pass its issue to another role, or split off sub-issues")
+
   def permission(:arrange_chats), do: gettext("Start, rename and archive chats")
   def permission(:take_back), do: gettext("Take an issue back from someone")
   def permission(:manage_members), do: gettext("Bring people in and remove them")

@@ -2,7 +2,7 @@ defmodule Agentboard.PlansTest do
   @moduledoc "What agents propose, who decides about it, and the order of work."
   use Agentboard.DataCase
   import Agentboard.Fixtures
-  alias Agentboard.{Chats, Desk, Issues, Plans, Runs, Spaces, Workflow, Workflows}
+  alias Agentboard.{Chats, Desk, Events, Issues, Plans, Runs, Spaces, Workflow, Workflows}
   alias Agentboard.Runs.Run
 
   setup do
@@ -31,6 +31,11 @@ defmodule Agentboard.PlansTest do
   defp get(c, issue) do
     {:ok, found} = Issues.get(c.sam, c.space.id, issue.number)
     found
+  end
+
+  defp kinds(c, issue) do
+    {:ok, events} = Events.about(c.sam, c.space.id, issue.id)
+    Enum.map(events, & &1.kind)
   end
 
   defp create(c, attrs) do
@@ -71,7 +76,7 @@ defmodule Agentboard.PlansTest do
       assert {:ok, %{files: :read, ask: []}} = Desk.tools(scope)
       assert {:ok, brief} = Desk.brief(scope)
       assert %{priority: :high, checklist: [%{"text" => "It's all there"}]} = brief.issue
-      assert Enum.map(brief.workers, & &1.name) == ~w(sam kim Engineer Planner)
+      assert Enum.map(brief.workers, & &1.name) == ~w(sam kim)
 
       parts =
         parts([%{"title" => "Third", "member" => "kim", "checklist" => ["a"], "kind" => "data"}])
@@ -88,8 +93,13 @@ defmodule Agentboard.PlansTest do
       # Anyone who works there can decide.
       assert {:ok, %{state: :approved}} = Plans.approve(c.kim, plan.id, plan.version)
 
-      assert %{parts: [first, second, third], waits?: true, plan: %{state: :approved}} =
+      # They take its place, and it ends.
+      assert %{split_into: [first, second, third], parts: [], plan: %{state: :approved}} =
                get(c, issue)
+
+      assert %{finished_at: %DateTime{}, dropped: nil} = get(c, issue).issue
+      assert first.split_from_id == issue.id
+      assert %{split_from: %{ref: ^ref}} = get(c, first)
 
       assert %{title: "First"} = first
       assert %{first: [%{title: "First"}], waits?: true} = get(c, second)
@@ -186,9 +196,14 @@ defmodule Agentboard.PlansTest do
       assert [%{"title" => "First"}, %{"title" => "Third", "after" => [1]}] = new.parts
       assert {:error, :moved} = Plans.approve(c.kim, plan.id, plan.version)
 
-      assert {:ok, new} = Plans.change(c.sam, plan.id, new.version, {:member, 2, "role:Engineer"})
+      # Only people are named, and never an agent role.
+      assert {:error, :not_found} =
+               Plans.change(c.sam, plan.id, new.version, {:member, 2, "role:Engineer"})
+
+      kim = c.kim.member.id
+      assert {:ok, new} = Plans.change(c.sam, plan.id, new.version, {:member, 2, kim})
       {:ok, _} = Plans.approve(c.sam, plan.id, new.version)
-      assert %{parts: [_, %{agent_role: "Engineer"}]} = get(c, issue)
+      assert %{split_into: [_, %{for_id: ^kim, agent_role: nil}]} = get(c, issue)
 
       assert {:error, :moved} = Plans.change(c.sam, plan.id, new.version, {:remove, 1})
     end
@@ -227,16 +242,19 @@ defmodule Agentboard.PlansTest do
       {issue, plan} = planned(c, [%{"title" => "a", "member" => "kim"}, %{"title" => "b"}])
       {:ok, _} = Spaces.remove(c.sam, c.space.id, c.kim.member.id)
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
-      assert %{parts: [%{claim: nil, for_id: nil}, _]} = get(c, issue)
+      assert %{split_into: [%{claim: nil, for_id: nil}, _]} = get(c, issue)
     end
 
-    test "parts also wait for what the whole waited for", c do
+    test "its issues wait for what it waited for, and what waited for it waits for them", c do
       {issue, plan} = planned(c)
       before = create(c, title: "Before")
+      later = create(c, title: "Later")
       {:ok, _} = Issues.wait_for(c.sam, issue.id, before.id, true)
+      {:ok, _} = Issues.wait_for(c.sam, later.id, issue.id, true)
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
-      %{parts: [first, _]} = get(c, issue)
+      %{split_into: [first, _]} = get(c, issue)
       assert %{waits?: true, first: [%{title: "Before"}]} = get(c, first)
+      assert %{waits?: true, first: [%{title: "First"}, %{title: "Second"}]} = get(c, later)
     end
   end
 
@@ -255,7 +273,11 @@ defmodule Agentboard.PlansTest do
       assert %{issue: %{claim: %{until: nil}}} = get(c, c.issue)
 
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
-      assert %{issue: %{claim: nil}, parts: [first, _]} = get(c, c.issue)
+
+      assert %{issue: %{claim: nil, finished_at: %DateTime{}}, split_into: [first, _]} =
+               get(c, c.issue)
+
+      assert "issue.split" in kinds(c, c.issue)
       assert {%{issue_id: id}, _} = next(c)
       assert id == first.id
     end
@@ -268,12 +290,8 @@ defmodule Agentboard.PlansTest do
       assert {:ok, %{plan: %{state: :declined, they_said: "It's small"}}} = Desk.brief(scope)
     end
 
-    test "gets what is left of it after the parts", c do
-      {:ok, _} = Issues.edit(c.sam, c.issue.id, 0, %{checklist: ["Try it all"]})
-      # The new words started it again.
-      refute Desk.alive?(c.scope)
-      {_, scope} = next(c)
-      {:ok, plan} = Desk.propose(scope, "Too much", parts())
+    test "has nothing left of it after the plan, because the plan took its place", c do
+      {:ok, plan} = Desk.propose(c.scope, "Too much", parts())
       {:ok, _} = Plans.approve(c.sam, plan.id, plan.version)
 
       for _ <- 1..2 do
@@ -281,11 +299,7 @@ defmodule Agentboard.PlansTest do
         {:ok, _} = Desk.hand_in(scope, nil)
       end
 
-      assert {%{issue_id: id}, scope} = next(c)
-      assert id == c.issue.id
-      assert {:ok, _} = Desk.tick(scope, "Try it all")
-      assert Desk.alive?(scope)
-      {:ok, _} = Desk.hand_in(scope, nil)
+      refute next(c)
       assert get(c, c.issue).issue.finished_at
     end
   end

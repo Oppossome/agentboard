@@ -3,15 +3,14 @@ defmodule Agentboard.Issues.Order do
   Which issues wait for others. Like `Agentboard.Issues.Moves` it doesn't ask policy,
   expects to run inside `Agentboard.Events.Log`, and returns events.
 
-  An issue waits for those that come first, for its own parts, while a plan for it isn't
-  decided, and while a meeting talks about it. Agents leave it alone then. Someone who should do it gets it once it's free.
-
-  With parts, it's done when the last of them is. If something on its checklist is still
-  open, it's Ready instead, for someone to do what's missing.
+  An issue waits for those that come first, for its own sub-issues, while a plan for it isn't
+  decided, and while a meeting talks about it. Agents leave it alone then. Someone who should
+  do it gets it once it's free. Sub-issues are never all of the work: whoever has the issue
+  goes on with it after them.
   """
   import Ecto.Changeset
   import Ecto.Query
-  alias Agentboard.Issues.{Handing, Issue, Moves, Plan, Question}
+  alias Agentboard.Issues.{Issue, Moves, Passing, Plan, Question}
   alias Agentboard.Meetings.Meeting
   alias Agentboard.{Policy, Repo, Workflow}
 
@@ -131,10 +130,7 @@ defmodule Agentboard.Issues.Order do
       Enum.flat_map(later(issue), &go_on(c, &1))
   end
 
-  @doc """
-  Something about an issue changed that it may have waited for. It's finished if all of it
-  was done in parts, or goes to whoever should do it.
-  """
+  @doc "Something about an issue changed that it may have waited for. It goes to whoever should do it."
   def go_on(c, %{id: id}) do
     # Read again, because something before this may have moved it.
     issue = Moves.get!(id)
@@ -143,41 +139,15 @@ defmodule Agentboard.Issues.Order do
       issue.finished_at -> []
       Moves.holder(issue) -> goes_on(issue)
       waits?(issue) -> []
-      done_in_parts?(issue) -> finish(c, issue)
       issue.for_id -> start(c, issue)
       true -> []
     end
   end
 
-  # Whoever waited for parts that they handed over can go on, unless others still have some.
+  # Whoever waited for its sub-issues can go on, unless some are still open.
   defp goes_on(issue) do
-    if Handing.parts?(issue), do: Moves.go_on(issue)
+    if Passing.parts?(issue), do: Moves.go_on(issue)
     []
-  end
-
-  defp done_in_parts?(issue) do
-    parts =
-      Repo.all(
-        from i in Issue,
-          where: i.parent_id == ^issue.id and is_nil(i.dropped),
-          select: i.kind
-      )
-
-    # Something that was handed in for the issue itself has to pass its own checks. And what
-    # an agent hands over isn't all that there is to do, or nobody has said so.
-    parts != [] and issue.version == 0 and Enum.all?(issue.checklist, & &1["done"]) and
-      not Handing.parts?(issue) and
-      (issue.kind not in strict() or Enum.all?(parts, &(&1 in strict())))
-  end
-
-  # Work that a person may have to see was seen in its parts, if they were that kind too.
-  defp strict, do: Enum.map(Workflow.strict_kinds(), &String.to_existing_atom/1)
-
-  # Each part went through its own checks, and there's nothing else to look at.
-  defp finish(c, issue) do
-    c = Moves.nobody(c)
-    {_, events} = Moves.enter(c, issue, List.last(c.flow.stages))
-    [Moves.event(c, issue, "issue.parts_done") | events]
   end
 
   defp start(c, issue) do

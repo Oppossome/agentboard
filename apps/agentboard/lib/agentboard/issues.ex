@@ -19,7 +19,7 @@ defmodule Agentboard.Issues do
   import Ecto.Query
   alias Agentboard.Chats.Chat
   alias Agentboard.Events.{Event, Log}
-  alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Plan}
+  alias Agentboard.Issues.{Epic, Issue, Making, Moves, Notice, Order, Passing, Plan}
   alias Agentboard.Issues.{Question, Result, Words}
   alias Agentboard.Meetings.Meeting
   alias Agentboard.Members.{AgentRole, Crew}
@@ -162,6 +162,7 @@ defmodule Agentboard.Issues do
           :runs,
           :epic,
           :for,
+          :back_to,
           claim: :member,
           changes: :member,
           results: :member,
@@ -183,6 +184,12 @@ defmodule Agentboard.Issues do
          skipping: skipping(c, issue),
          parent: issue.parent_id && find(from i in Issue, where: i.id == ^issue.parent_id),
          parts: parts_of(issue),
+         # What a plan made of it, or what it was made of.
+         split_into: split_into(issue),
+         split_from:
+           issue.split_from_id && find(from i in Issue, where: i.id == ^issue.split_from_id),
+         # The agent that passed it to another role, and gets it back, if it still can.
+         back_to: Passing.back_to(space, issue),
          first: Order.first(issue),
          later: Order.later(issue),
          waits?: Order.waits?(issue),
@@ -199,6 +206,22 @@ defmodule Agentboard.Issues do
       from [issue: i] in Moves.query(), where: i.parent_id == ^issue.id, order_by: i.number
     )
     |> Repo.preload([:for, claim: :member])
+  end
+
+  defp split_into(issue),
+    do:
+      Repo.all(
+        from [issue: i] in Moves.query(), where: i.split_from_id == ^issue.id, order_by: i.number
+      )
+      |> Repo.preload([:for, claim: :member])
+
+  @doc """
+  The agent that gets an issue back when whoever has it now stops, because it passed the
+  issue on. `{:ok, nil}` if there is none.
+  """
+  def back_to(scope, issue_id) do
+    with {:ok, _, space, issue} <- Policy.record(scope, :read, Issue, issue_id),
+         do: {:ok, Passing.back_to(space, issue)}
   end
 
   defp newest_plan(issue) do
@@ -298,9 +321,9 @@ defmodule Agentboard.Issues do
   ## Making issues
 
   @doc """
-  Adds an issue, with a `title`, a `text` and a `kind`. With a `member`, the id of a
-  person or agent who works in the space, they have it at once. With `"role:Engineer"` it
-  waits for an agent with that role. Otherwise it's for whoever the workflow says.
+  Adds an issue, with a `title`, a `text` and a `kind`. With a `member`, the id of someone who
+  works in the space, they have it at once. Otherwise it's for whoever the workflow says.
+  Nobody chooses an agent role for it.
 
   It can also have a `priority`, an `epic`, a `checklist`, which is a list of texts, and a
   `parent`, the id of an open issue that it's a part of.
@@ -368,10 +391,6 @@ defmodule Agentboard.Issues do
       nil -> refuse(:member, "isn't in this space")
       member -> {:ok, member}
     end
-  end
-
-  defp worker_in(space, "role:" <> name) do
-    Enum.find_value(Crew.let_in(space), fn {role, _} -> if role.name == name, do: role end)
   end
 
   defp worker_in(space, id) do
@@ -473,17 +492,17 @@ defmodule Agentboard.Issues do
   end
 
   @doc """
-  Who can be given an issue in a space, as `{key, member or agent role}`: the people, the lead
-  first, and then the agent roles. The key is what `give/3` and `create/3` take.
+  Who can be given an issue in a space, as `{id, person}`: the people, the lead first. The id
+  is what `give/3` and `create/3` take. Nobody chooses an agent for an issue.
   """
   def workers(scope, space_id) do
     with {:ok, _, space} <- Policy.space(scope, :read, space_id),
-         do: {:ok, for(w <- Making.workers(space), do: {AgentRole.key(w), w})}
+         do: {:ok, for(w <- Making.workers(space), do: {w.id, w})}
   end
 
   @doc """
-  Gives an issue that is Ready to someone who works in the space, or to an agent role. If it
-  waits for another one, they get it after that.
+  Gives an issue that is Ready to someone who works in the space, but never to an agent role.
+  If it waits for another one, they get it after that.
   """
   def give(scope, issue_id, member_id) do
     change(scope, :work, issue_id, fn c, issue ->
@@ -504,6 +523,28 @@ defmodule Agentboard.Issues do
   end
 
   defp with_events({issue, events}), do: {:ok, issue, events}
+
+  @doc """
+  Lets agents take an issue that is Ready by themselves again, after a person took it from one
+  or too many of them gave it back, see `Agentboard.Members.Crew.off/3`. Agents of the role
+  that it's for take it then.
+  """
+  def let_agents(scope, issue_id) do
+    change(scope, :work, issue_id, fn c, issue ->
+      case {Moves.stage(issue).type, Crew.wanted(issue, c.flow)} do
+        {:wait, name} when name != nil ->
+          now = DateTime.utc_now()
+          issue = issue |> Ecto.Changeset.change(role_asked_at: now) |> Repo.update!()
+          {:ok, issue, Moves.event(c, issue, "issue.for_role", %{"role" => name})}
+
+        {:wait, nil} ->
+          {:error, :not_found}
+
+        _ ->
+          {:error, :invalid}
+      end
+    end)
+  end
 
   @doc "Says that someone is still working on what they have, so the time starts again."
   def renew(scope, issue_id) do

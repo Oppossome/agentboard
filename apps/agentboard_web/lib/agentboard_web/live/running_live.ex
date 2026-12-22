@@ -7,7 +7,7 @@ defmodule AgentboardWeb.RunningLive do
   """
   use AgentboardWeb, :live_view
   import AgentboardWeb.RunParts
-  alias Agentboard.{Handovers, Runs}
+  alias Agentboard.{Issues, Runs}
 
   @filters %{"thinking" => :thinking, "actions" => :actions}
   @again 10_000
@@ -75,7 +75,7 @@ defmodule AgentboardWeb.RunningLive do
 
     back_to =
       with %{id: id} <- issue,
-           {:ok, %{back_to: back_to}} <- Handovers.of_issue(assigns.current_scope, id) do
+           {:ok, back_to} <- Issues.back_to(assigns.current_scope, id) do
         back_to
       else
         _ -> nil
@@ -207,11 +207,6 @@ defmodule AgentboardWeb.RunningLive do
               <span :if={@open.run && !@open.hidden?} class="d"><.about run={@open.run} /></span>
               <span class="d">
                 {@open.member.job}, {gettext("%{spent} spent today", spent: dollars(@open.spent))}
-              </span>
-              <span :if={@open.handed > 0} id="handed" class="d">
-                {gettext("%{amount} more went to agents that work for it",
-                  amount: dollars(@open.handed)
-                )}
               </span>
             </div>
             <nav class="seg" aria-label={gettext("Show")}>

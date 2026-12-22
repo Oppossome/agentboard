@@ -2,7 +2,7 @@ defmodule Agentboard.Issues.Plan do
   @moduledoc """
   Issues that an agent proposes. Nothing is on the board until a person approves it.
 
-  It's about an issue, and then they are its parts. Or it's about a chat, where someone
+  It's about an issue, and then they take its place. Or it's about a chat, where someone
   talked about what to do. It is:
 
     * `:asked` - a person asked the agent for it, also when `reason` says what to change
@@ -12,14 +12,13 @@ defmodule Agentboard.Issues.Plan do
     * `:withdrawn` - the issue moved, or the agent proposed another one
 
   Each of `parts` is a map with `"title"`, `"text"`, `"kind"`, `"priority"`, `"checklist"`, a
-  list of texts, `"after"`, the numbers of earlier parts that come first, and `"member"`,
-  who should do it as `Agentboard.Members.AgentRole.key/1` says it: the id of a person or an agent,
-  `"role:Engineer"` for any agent with that role, or `nil`.
+  list of texts, `"after"`, the numbers of earlier parts that come first, and `"member"`, the
+  id of the person who should do it, or `nil` for whoever the workflow says.
   """
   use Agentboard.Schema
   import Ecto.Query
   alias Agentboard.Issues.{Issue, Words}
-  alias Agentboard.Members.{AgentRole, Member}
+  alias Agentboard.Members.Member
   alias Agentboard.Workflow
 
   @type t :: %__MODULE__{}
@@ -60,8 +59,7 @@ defmodule Agentboard.Issues.Plan do
   def pending?(plan), do: plan != nil and plan.state in @pending
 
   @doc """
-  Reads the parts that an agent wrote, with the names of `workers` who could do them, members
-  and agent roles.
+  Reads the parts that an agent wrote, with the people in `workers` who could do them.
   Returns `{:ok, parts}`, or `{:error, text}` that says what's wrong, for the agent.
   """
   def read(parts, workers) when is_list(parts) and parts != [] do
@@ -156,11 +154,9 @@ defmodule Agentboard.Issues.Plan do
   defp member(name, workers) do
     case Enum.find(workers, &called?(&1, name)) do
       nil -> {:error, "nobody who works here is called #{inspect(name)}"}
-      worker -> {:ok, AgentRole.key(worker)}
+      worker -> {:ok, worker.id}
     end
   end
-
-  defp called?(%AgentRole{} = role, name) when is_binary(name), do: AgentRole.called?(role, name)
 
   defp called?(worker, name), do: worker.name == name
 

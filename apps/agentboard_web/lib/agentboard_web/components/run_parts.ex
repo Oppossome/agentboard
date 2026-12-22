@@ -41,7 +41,7 @@ defmodule AgentboardWeb.RunParts do
 
   @doc """
   What happens to the work on an issue when it's stopped. `back_to` is the agent that gets it
-  back because it had handed it over, see `Agentboard.Handovers.of_issue/2`.
+  back because it passed the issue on, see `Agentboard.Issues.back_to/2`.
   """
   def after_stop(ref, nil) do
     gettext(
@@ -52,7 +52,7 @@ defmodule AgentboardWeb.RunParts do
 
   def after_stop(ref, back_to) do
     gettext(
-      "%{ref} goes back to %{name}, who handed it over, with its notes and all changes.",
+      "%{ref} goes back to %{name}, who passed it on, with its notes and all changes.",
       ref: ref,
       name: back_to.name
     )

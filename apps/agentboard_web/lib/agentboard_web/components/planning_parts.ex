@@ -82,33 +82,43 @@ defmodule AgentboardWeb.PlanningParts do
   attr :parts, :list, required: true
   attr :types, :map, required: true, doc: "the name of each stage, by its id"
   attr :issue, :map, required: true
-  attr :may?, :boolean, required: true
-  attr :handed?, :boolean, required: true, doc: "whether an agent handed some of them over"
 
+  @doc "The sub-issues that an agent split off. They are never all of the work."
   def parts(assigns) do
     ~H"""
     <section :if={@parts != []} id="parts">
-      <h4>{gettext("Parts")}</h4>
+      <h4>{gettext("Sub-issues")}</h4>
       <.other :for={p <- @parts} issue={p} space={@space} types={@types}>
         <.maybe_who member={holder(p) || p.for} />
       </.other>
       <p :if={!@issue.finished_at} class="m">
-        {cond do
-          @handed? and holder(@issue) != nil ->
-            gettext("When all of them are finished, %{name} goes on with the rest.",
+        {if holder(@issue),
+          do:
+            gettext("When all of them have ended, %{name} goes on with the rest.",
               name: holder(@issue).name
-            )
-
-          @handed? ->
-            gettext("When all of them are finished it's Ready, because they aren't all of it.")
-
-          Enum.all?(@issue.checklist, & &1["done"]) ->
-            gettext("It's done with the last of them.")
-
-          true ->
-            gettext("After the last of them it's Ready, because of what is open on its checklist.")
-        end}
+            ),
+          else:
+            gettext("When all of them have ended, it's Ready again, because they aren't all of it.")}
       </p>
+    </section>
+    """
+  end
+
+  attr :space, :map, required: true
+  attr :issues, :list, required: true
+  attr :types, :map, required: true, doc: "the name of each stage, by its id"
+
+  @doc "What an approved plan made of an issue, which ended then."
+  def split(assigns) do
+    ~H"""
+    <section :if={@issues != []} id="split-into">
+      <h4>{gettext("Split up")}</h4>
+      <p class="m">
+        {gettext("Its work is in these issues now, which come after each other as the plan said.")}
+      </p>
+      <.other :for={i <- @issues} issue={i} space={@space} types={@types}>
+        <.maybe_who member={holder(i) || i.for} />
+      </.other>
     </section>
     """
   end

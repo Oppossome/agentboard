@@ -107,7 +107,16 @@ defmodule AgentboardWeb.AgentRolesLive do
     case result do
       {:ok, role} ->
         message = gettext("Saved the role %{role}", role: role.name)
-        {:noreply, socket |> assign(:form, nil) |> put_flash(:info, message) |> load()}
+        socket = socket |> assign(:form, nil) |> put_flash(:info, message)
+
+        # A new one opens, to let it into a space and see what it may do.
+        if assigns.role,
+          do: {:noreply, load(socket)},
+          else:
+            {:noreply,
+             socket
+             |> assign(:roles, AgentRoles.list(assigns.current_scope))
+             |> push_patch(to: ~p"/people/roles/#{role.slug}")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         form = to_form(params, as: :role, errors: changeset.errors, action: :insert)
@@ -267,7 +276,7 @@ defmodule AgentboardWeb.AgentRolesLive do
         </div>
       </.form>
 
-      <.all :if={!@role} roles={@roles} now={@now} change?={@current_scope.member.owner} />
+      <.all :if={!@role} roles={@roles} now={@now} />
       <div :if={@role} id="role">
         <p>
           <%= if @role.about == "" do %>
@@ -310,8 +319,20 @@ defmodule AgentboardWeb.AgentRolesLive do
           sure={@sure}
         />
         <div :if={@tab == "may"}>
-          <.may_table roles={[@role]} change?={@current_scope.member.owner} />
-          <.limits />
+          <p class="m">
+            {gettext(
+              "It's the same in every space, and a space can also rule out files and commands. “Ask first” means a person says yes before an agent changes files, or runs a command that isn't on the space's list. Which issues it takes is up to the workflow."
+            )}
+          </p>
+          <.may_list role={@role} change?={@current_scope.member.owner} />
+          <div class="box">
+            <b>{gettext("No role allows these")}</b>
+            <p>
+              {gettext(
+                "An agent can't review its own work, let anyone into a space, skip a review, or change a role, a rule, a workflow or a budget."
+              )}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -326,54 +347,78 @@ defmodule AgentboardWeb.AgentRolesLive do
 
   attr :roles, :list, required: true
   attr :now, :map, required: true
-  attr :change?, :boolean, required: true
 
+  # A row for each role, to see how it does. Its limits and what it may do are on its own page.
   defp all(assigns) do
     ~H"""
-    <p class="m">
+    <p class="intro">
       {gettext(
-        "The owner sets up a role, and its agents come by themselves when there's work for it. A free one goes first. If nobody is free, another one comes, up to the limit."
+        "Agents come by themselves when there's work for their role. Open a role to change its limits and what it may do."
       )}
     </p>
     <div id="crews" class="crews">
       <section :for={r <- @roles} id={"role-#{r.slug}"} class="crew">
-        <div class="ctop">
+        <div class="cwho">
           <.link class="link" patch={~p"/people/roles/#{r.slug}"}>{r.name}</.link>
-          <.places role={r} working={@now[r.name].working} />
+          <span class="d">{r.about}</span>
         </div>
-        <span class="d">{r.about}</span>
-        <.limit role={r} now={@now[r.name]} change?={@change?} />
-        <div class="chips">
-          <.who :for={m <- @now[r.name].agents} member={m} />
-          <span :if={@now[r.name].agents == []} class="m">
-            {gettext("No agents yet. The first comes with the first work.")}
+        <div class="cpart">
+          <div class="chead">
+            <%= if r.most > 0 and r.model != nil do %>
+              <.pips most={r.most} working={@now[r.name].working} />
+              <span class="at-work">
+                {gettext("%{n} of %{most} at work", n: @now[r.name].working, most: r.most)}
+              </span>
+            <% else %>
+              <.places role={r} working={@now[r.name].working} />
+            <% end %>
+            <span :if={@now[r.name].waiting != []} class="chip warn waits">
+              {ngettext("1 issue waits", "%{count} issues wait", length(@now[r.name].waiting))}
+            </span>
+          </div>
+          <div class="ags">
+            <span
+              :for={m <- @now[r.name].agents}
+              id={"crew-agent-#{m.id}"}
+              class={["ag", "is-#{@now[r.name].states[m.id]}"]}
+              title={state_name(@now[r.name].states[m.id])}
+            >
+              <.who member={m} />
+            </span>
+            <span :if={@now[r.name].agents == []} class="m">{gettext("No agents yet")}</span>
+          </div>
+        </div>
+        <div class="cpart">
+          <span class={if @now[r.name].spent >= r.budget, do: "warn1", else: "m"}>
+            {gettext("%{used} today", used: used(@now[r.name].spent, r.budget))}
+          </span>
+          <span class="bar">
+            <i style={"width:#{min(100, div(@now[r.name].spent * 100, max(r.budget, 1)))}%"}></i>
           </span>
         </div>
-        <span :if={@now[r.name].waiting != []} class="chip warn waits">
-          {ngettext("1 issue waits", "%{count} issues wait", length(@now[r.name].waiting))}
-        </span>
       </section>
     </div>
-    <.may_table roles={@roles} change?={@change?} />
-    <.limits />
+    <p class="key">
+      <span class="ag is-running">{gettext("Working")}</span>
+      <span class="ag is-waiting">{gettext("Waiting, takes no place")}</span>
+      <span class="ag is-free">{gettext("Free")}</span>
+    </p>
     """
   end
 
-  defp limits(assigns) do
+  defp state_name(:running), do: gettext("Working")
+  defp state_name(:waiting), do: gettext("Waiting, takes no place")
+  defp state_name(_), do: gettext("Free")
+
+  attr :most, :integer, required: true
+  attr :working, :integer, required: true
+
+  # A box for each place, filled for each agent at work.
+  defp pips(assigns) do
     ~H"""
-    <p class="m under">
-      {gettext(
-        "It's the same in every space, and a space can also rule out files and commands. “Ask first” means a person says yes before an agent changes files, or runs a command that isn't on the space's list. Which issues it takes is up to the workflow."
-      )}
-    </p>
-    <div class="box">
-      <b>{gettext("No role allows these")}</b>
-      <p>
-        {gettext(
-          "An agent can't review its own work, let anyone into a space, skip a review, or change a role, a rule, a workflow or a budget."
-        )}
-      </p>
-    </div>
+    <span class="pips" aria-hidden="true">
+      <i :for={n <- 1..max(@most, @working)} class={n <= @working && "on"}></i>
+    </span>
     """
   end
 

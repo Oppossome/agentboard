@@ -399,35 +399,36 @@ legend { padding: 0; font-weight: 600; }
   .step > div { grid-column: 1 / -1; }
 }
 
-/* Who works for whom: lines join each member to the ones they gave work to. */
-.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
-.tree { width: max-content; margin-bottom: 24px; }
-.tree li { position: relative; display: flex; align-items: center; padding: 5px 0; }
-.tree ul { position: relative; margin-left: 22px; }
-.tree ul::before { content: ""; position: absolute; left: -22px; top: 50%; width: 11px; border-top: 2px solid var(--line-2); }
-.tree ul > li { padding-left: 11px; }
-.tree ul > li::before { content: ""; position: absolute; left: -11px; top: 50%; width: 22px; border-top: 2px solid var(--line-2); }
-.tree ul > li::after { content: ""; position: absolute; left: -11px; width: 11px; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
-.tree ul > li:first-child::after { top: 50%; }
-.tree ul > li:last-child::after { bottom: 50%; }
-.tree ul > li:only-child::after { display: none; }
 /* Agent roles */
-.crews { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 14px 0 4px; }
-.crew { min-width: 0; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; }
-.ctop { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
-.ctop .link { font-weight: 700; overflow-wrap: anywhere; }
-.crew .line .d, .crew .bar { margin-bottom: 0; }
-.crew .chips { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; }
-.crew .waits { margin-top: 8px; }
+.crews { container: crews / inline-size; margin: 14px 0 10px; border: 1px solid var(--line-2); border-radius: 12px; }
+.crew { display: grid; grid-template-columns: minmax(160px, 1.1fr) minmax(0, 1.6fr) minmax(150px, 1fr); align-items: center; gap: 8px 28px; padding: 12px 16px; }
+.crew + .crew { border-top: 1px solid var(--line); }
+.cwho { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.cwho .link { font-weight: 700; overflow-wrap: anywhere; }
+.cpart { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cpart > .bar { margin: 0; }
+.chead { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; font-size: 13px; }
+.crew .chip { margin: 0; }
+.pips { display: inline-flex; gap: 3px; }
+.pips i { width: 10px; height: 10px; border: 1.5px solid var(--line-2); border-radius: 3px; }
+.pips i.on { border-color: var(--accent); background: var(--accent); }
+.ags, .key { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.key { margin: 0; color: var(--muted); font-size: 12px; }
+.ag { display: inline-flex; align-items: center; gap: 6px; }
+.ag::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
+.key .ag::after { order: -1; }
+.ag.is-running::after { background: var(--accent); }
+.ag.is-waiting::after { background: #e0a526; }
+@container crews (max-width: 640px) { .crew { grid-template-columns: minmax(0, 1fr); } }
+.warn1 { color: var(--warn); font-weight: 600; }
+.sel.may-true { background: var(--tint); color: var(--agent); }
+.sel.may-ask { background: var(--warn-bg); color: var(--warn); }
+.sel.may-false { color: var(--muted); }
+.sel.may-true, .sel.may-ask { border-color: transparent; font-weight: 600; }
 #role > .seg { margin-bottom: 12px; }
 .note { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .note p { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note .acts { margin-top: 8px; }
-
-.node { display: block; width: 190px; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: inherit; text-align: left; text-decoration: none; }
-a.node:hover { background: var(--soft); }
-.node[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.node .d { overflow-wrap: anywhere; }
 
 /* Threads beside the chat */
 .thread-panel, .thread-body {

@@ -12,10 +12,10 @@ defmodule Agentboard.Members.Crew do
   to others. Otherwise all of them could wait for a part that nobody may start on.
   """
   import Ecto.Query
-  alias Agentboard.Issues.{Claim, Handing, Issue, Moves, Order, Plan}
+  alias Agentboard.Issues.{Claim, Issue, Moves, Order, Passing, Plan}
   alias Agentboard.Members.{AgentRole, Member}
   alias Agentboard.{Repo, Workflow}
-  alias Agentboard.Runs.{Run, Runner, Share}
+  alias Agentboard.Runs.{Cost, Run, Runner}
   alias Agentboard.Spaces.Settings
 
   # After so many agents of a role gave an issue back, somebody has to look at it.
@@ -83,7 +83,7 @@ defmodule Agentboard.Members.Crew do
       role.most == 0 -> :paused
       most == 0 -> :paused_here
       type == :work and not files?(role, space) -> :no_files
-      Share.today(role) >= role.budget -> :no_money
+      Cost.of_role(role) >= role.budget -> :no_money
       true -> nil
     end
   end
@@ -93,7 +93,7 @@ defmodule Agentboard.Members.Crew do
   left for today.
   """
   def held_up(name, space),
-    do: lacks(name, space, :work) || if(not Share.afford?(space), do: :no_money_here)
+    do: lacks(name, space, :work) || if(not Cost.afford?(space), do: :no_money_here)
 
   defp files?(role, space),
     do: :files in role.allows and elem(Settings.newest(space), 0).files
@@ -309,7 +309,7 @@ defmodule Agentboard.Members.Crew do
           where: c.member_id in ^ids and is_nil(c.ended_at) and is_nil(i.finished_at),
           select:
             {c.member_id, s.prefix, i.waiting,
-             i.id in subquery(Order.held()) or i.id in subquery(Handing.unfinished()) or
+             i.id in subquery(Order.held()) or i.id in subquery(Passing.unfinished()) or
                i.id in subquery(Plan.pending_issues())}
       )
 
