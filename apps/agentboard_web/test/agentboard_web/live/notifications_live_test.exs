@@ -9,13 +9,14 @@ defmodule AgentboardWeb.NotificationsLiveTest do
     {:ok, view, _html} = conn |> log_in(sam) |> live(~p"/")
 
     {:ok, view, _html} =
-      view |> element("#menu-notifications") |> render_click() |> follow(conn, sam)
+      view
+      |> element("#menu-notifications")
+      |> render_click()
+      |> follow_redirect(log_in(conn, sam))
 
     {said, _} = PushService.browser()
     %{view: view, sam: scope(sam), said: said}
   end
-
-  defp follow(result, conn, member), do: follow_redirect(result, log_in(conn, member))
 
   defp ready(c, more \\ %{}),
     do:

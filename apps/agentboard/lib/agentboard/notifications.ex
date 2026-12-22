@@ -93,7 +93,8 @@ defmodule Agentboard.Notifications do
     with {:ok, _} <- Policy.organisation(scope, :be_notified) do
       Log.write(nil, fn ->
         with {:ok, actor} <- Policy.organisation(scope, :be_notified),
-             {:ok, new} <- save(actor, attrs) do
+             {:ok, new} <-
+               actor |> choices() |> Choices.changeset(attrs) |> Repo.insert_or_update() do
           # What waited for the end of the quiet hours may not have to any more.
           Look.at_member(actor.id)
           {:ok, new, {actor.id, "notifications.changed", %{}}}
@@ -101,7 +102,4 @@ defmodule Agentboard.Notifications do
       end)
     end
   end
-
-  defp save(actor, attrs),
-    do: actor |> choices() |> Choices.changeset(attrs) |> Repo.insert_or_update()
 end

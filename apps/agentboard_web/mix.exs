@@ -57,6 +57,8 @@ defmodule AgentboardWeb.MixProject do
       # The model for searching by meaning. Exla needs Clang, see shell.nix.
       {:bumblebee, "~> 0.8"},
       {:exla, "~> 1.1"},
+      # Chat messages from markdown. Its binary comes prebuilt.
+      {:mdex, "~> 0.15.3"},
       {:boundary, "~> 0.12.1", runtime: false}
     ]
   end

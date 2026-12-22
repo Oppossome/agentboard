@@ -166,12 +166,6 @@ defmodule AgentboardWeb.KnowledgeLive do
   end
 
   # What someone types is kept here, so that news from others doesn't replace it.
-  def handle_event("typing", %{"entry" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :entry))}
-
-  def handle_event("typing", %{"folder" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :folder))}
-
   def handle_event("doing", %{"what" => what}, %{assigns: assigns} = socket) do
     {doing, form} =
       case what do

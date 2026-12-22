@@ -37,7 +37,7 @@ defmodule AgentboardWeb.Router do
   scope "/", AgentboardWeb do
     pipe_through [:browser, :require_member]
 
-    live_session :member, on_mount: {AgentboardWeb.Auth, :member} do
+    live_session :member, on_mount: [{AgentboardWeb.Auth, :member}, AgentboardWeb.Typing] do
       live "/", InboxLive
       live "/notifications", NotificationsLive
       live "/people", PeopleLive, :list

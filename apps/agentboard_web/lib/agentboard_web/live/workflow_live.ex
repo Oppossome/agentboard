@@ -91,12 +91,6 @@ defmodule AgentboardWeb.WorkflowLive do
   def handle_event("typing", %{"stage" => params}, socket),
     do: {:noreply, assign(socket, :stage_form, params)}
 
-  def handle_event("typing", %{"new_stage" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :new_stage))}
-
-  def handle_event("typing", %{"automation" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :automation))}
-
   def handle_event("save-stage", %{"stage" => params}, %{assigns: assigns} = socket) do
     changes = %{name: String.trim(params["name"]), text: String.trim(params["text"] || "")}
     save(socket, Workflow.change_stage(assigns.flow, assigns.stage.id, changes))

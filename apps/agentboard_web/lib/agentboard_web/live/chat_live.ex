@@ -442,12 +442,6 @@ defmodule AgentboardWeb.ChatLive do
     {:noreply, load_made(socket)}
   end
 
-  def handle_event("typing", %{"ask" => params}, socket),
-    do: {:noreply, assign(socket, :ask, to_form(params, as: :ask))}
-
-  def handle_event("typing", %{"answer" => params}, socket),
-    do: {:noreply, assign(socket, :answer, to_form(params, as: :answer))}
-
   def handle_event("typing", %{"settle" => params}, socket),
     do: {:noreply, MeetingParts.typing(socket, params)}
 

@@ -941,7 +941,8 @@ defmodule Agentboard.Issues do
           {:unchanged, issue}
 
         not wait? ->
-          goes_before(c, issue, other, body)
+          Order.remove(issue, other)
+          {:ok, issue, [Moves.event(c, issue, "issue.not_after", body) | Order.go_on(c, issue)]}
 
         other.finished_at ->
           {:error, :finished}
@@ -954,11 +955,6 @@ defmodule Agentboard.Issues do
           {:ok, issue, Moves.event(c, issue, "issue.after", body)}
       end
     end)
-  end
-
-  defp goes_before(c, issue, other, body) do
-    Order.remove(issue, other)
-    {:ok, issue, [Moves.event(c, issue, "issue.not_after", body) | Order.go_on(c, issue)]}
   end
 
   @doc """

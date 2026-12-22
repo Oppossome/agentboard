@@ -120,10 +120,9 @@ defmodule Agentboard.Desk do
     agents = Enum.flat_map(roles, &Crew.agents/1)
 
     # What others wait for, then the work, and then what nobody asked for.
-    Enum.find_value(
-      called_upon(agents),
-      &(reply(&1, opts) || give_advice(&1, opts) || take_turn(&1, opts))
-    ) ||
+    Enum.find_value(called_upon(agents), fn agent ->
+      reply(agent, opts) || Enum.find_value(asked([agent]), &go_on(&1, opts))
+    end) ||
       if(opts[:sandbox], do: work_of(roles, agents, opts)) || overhear(roles, opts)
   end
 
@@ -156,7 +155,7 @@ defmodule Agentboard.Desk do
     |> in_order()
     |> Enum.find_value(fn
       {:take, name, issue} -> take(free[name], issue, opts)
-      {kind, agent, about} -> go_on(kind, agent, about, opts)
+      found -> go_on(found, opts)
     end)
   end
 
@@ -199,14 +198,11 @@ defmodule Agentboard.Desk do
     |> Enum.sort_by(fn {{kind, _, _}, issue} ->
       urgent = Enum.find_index(Issue.priorities(), &(&1 == issue.priority))
       since = DateTime.to_unix(issue.inserted_at, :microsecond)
-      far = how_far(issue, flows)
+      far = Enum.find_index(Moves.flow_of(issue, flows).stages, &(&1.id == issue.stage)) || 0
       {issue.id not in back, urgent, -far, kind == :take, since, issue.number}
     end)
     |> Enum.map(&elem(&1, 0))
   end
-
-  defp how_far(issue, flows),
-    do: Enum.find_index(Moves.flow_of(issue, flows).stages, &(&1.id == issue.stage)) || 0
 
   # If a role can't take what waits for it, somebody has to change something. Whoever leads
   # the space hears that once a day for each role. That the space has no money left isn't up to
@@ -356,52 +352,11 @@ defmodule Agentboard.Desk do
     end)
   end
 
-  # What someone asked it. Also while it works, or two agents could wait for each other.
-  defp give_advice(agent, opts) do
-    Repo.all(
-      from q in Question.open(),
-        where: q.to_id == ^agent.id,
-        order_by: q.inserted_at,
-        preload: :space
-    )
-    |> Enum.find_value(fn question ->
-      if may_start?(agent, question.space, :post, question, :advise) do
-        about = %{kind: :advise, question_id: question.id, issue_id: question.issue_id}
-
-        start(agent, question.space, about, opts, fn _ ->
-          case Repo.get!(Question, question.id) do
-            %{state: :open, to_id: id} when id == agent.id -> {:ok, []}
-            _ -> {:error, :moved}
-          end
-        end)
-      end
-    end)
-  end
-
-  # When it's its turn in a meeting.
-  defp take_turn(agent, opts) do
-    Repo.all(
-      from m in Meeting.open(),
-        where: m.turn_id == ^agent.id,
-        order_by: m.updated_at,
-        preload: :space
-    )
-    |> Enum.find_value(fn meeting ->
-      if may_start?(agent, meeting.space, :post, meeting, :turn) do
-        about = %{
-          kind: :turn,
-          meeting_id: meeting.id,
-          issue_id: meeting.issue_id,
-          turn: meeting.turn
-        }
-
-        start(agent, meeting.space, about, opts, fn _ ->
-          if Repo.get!(Meeting, meeting.id).turn == meeting.turn,
-            do: {:ok, []},
-            else: {:error, :moved}
-        end)
-      end
-    end)
+  # What someone asked it, and meetings where it's its turn. Also while it works, or two agents
+  # could wait for each other.
+  defp asked(agents) do
+    for_agents(agents, :advise, from(q in Question.open(), order_by: q.inserted_at), :to_id) ++
+      for_agents(agents, :turn, from(m in Meeting.open(), order_by: m.updated_at), :turn_id)
   end
 
   # In a chat that allows it, it reads what people said once they're quiet. Each time only
@@ -503,42 +458,29 @@ defmodule Agentboard.Desk do
     )
   end
 
-  # What agents were asked to check, as `{:review, agent, issue}`.
-  defp reviews(agents) do
-    ids = Enum.map(agents, & &1.id)
-
-    issues =
-      Repo.all(
-        from [issue: i] in Moves.query(),
-          join: c in assoc(i, :claim),
-          where: i.reviewer_id in ^ids and i.waiting == :review,
-          where: i.id not in subquery(Order.held()),
-          preload: [:space, claim: c]
-      )
-
+  # What agents have to do, as `{kind, agent, about}`, from what names them in `field`.
+  defp for_agents(agents, kind, query, field) do
     by_id = Map.new(agents, &{&1.id, &1})
-    for issue <- issues, do: {:review, by_id[issue.reviewer_id], issue}
+    ids = Map.keys(by_id)
+    about = Repo.all(from r in query, where: field(r, ^field) in ^ids, preload: :space)
+    for one <- about, do: {kind, by_id[Map.fetch!(one, field)], one}
   end
 
-  defp go_on(:review, agent, issue, opts) do
-    cond do
-      checking?(issue) -> nil
-      not may_start?(agent, issue.space, :review, issue, :review) -> nil
-      not working?(agent) -> start_review(agent, issue, opts)
-      other = other_reviewer(agent, issue) -> start_review(other, issue, opts)
-      true -> nil
-    end
+  # What agents were asked to check.
+  defp reviews(agents) do
+    query =
+      from [issue: i] in Moves.query(),
+        join: c in assoc(i, :claim),
+        where: i.waiting == :review and i.id not in subquery(Order.held()),
+        preload: [claim: c]
+
+    for_agents(agents, :review, query, :reviewer_id)
   end
 
-  # What it was asked to split. Nobody can start on that before.
-  defp go_on(:plan, agent, plan, opts) do
-    if not working?(agent) and may_start?(agent, plan.space, :propose, plan, :plan),
-      do: start_plan(agent, plan, opts)
-  end
-
-  defp go_on(:work, agent, issue, opts) do
-    if not working?(agent) and may_start?(agent, issue.space, :work, issue, :work),
-      do: work(agent, issue.space, issue, opts)
+  # What agents were asked to split.
+  defp plans(agents) do
+    query = from p in Plan, where: p.state == :asked and not is_nil(p.issue_id), preload: :issue
+    for_agents(agents, :plan, query, :member_id)
   end
 
   defp checking?(issue) do
@@ -570,52 +512,6 @@ defmodule Agentboard.Desk do
     with {:ok, other} <- result, do: other, else: (_ -> nil)
   end
 
-  defp start_review(agent, issue, opts) do
-    about = %{kind: :review, issue_id: issue.id, claim_id: issue.claim.id, turn: issue.turn}
-
-    start(agent, issue.space, about, opts, fn actor ->
-      now = Repo.get!(Issue, issue.id)
-
-      if {now.turn, now.waiting, now.reviewer_id} == {issue.turn, :review, agent.id} do
-        c = Moves.context(issue.space, actor)
-        {:ok, Moves.event(c, issue, "run.started", %{"review" => true})}
-      else
-        {:error, :moved}
-      end
-    end)
-  end
-
-  # What agents were asked to split, as `{:plan, agent, plan}`.
-  defp plans(agents) do
-    ids = Enum.map(agents, & &1.id)
-    by_id = Map.new(agents, &{&1.id, &1})
-
-    plans =
-      Repo.all(
-        from p in Plan,
-          where: p.state == :asked and p.member_id in ^ids and not is_nil(p.issue_id),
-          preload: [:space, :issue]
-      )
-
-    for plan <- plans, do: {:plan, by_id[plan.member_id], plan}
-  end
-
-  defp start_plan(agent, plan, opts) do
-    about = %{kind: :plan, issue_id: plan.issue_id}
-
-    start(agent, plan.space, about, opts, fn actor ->
-      now = Repo.get!(Plan, plan.id)
-
-      if {now.state, now.version} == {:asked, plan.version} do
-        issue = Moves.get!(plan.issue_id)
-        c = Moves.context(plan.space, actor)
-        {:ok, Moves.event(c, issue, "run.started", %{"plan" => true})}
-      else
-        {:error, :moved}
-      end
-    end)
-  end
-
   # The issues where agents have to do something, as `{:work, agent, issue}`. Not those that
   # someone checks or decides about, or where the agent waits for an answer, a meeting or
   # its sub-issues.
@@ -641,54 +537,116 @@ defmodule Agentboard.Desk do
         do: {:work, by_id[issue.claim.member_id], issue}
   end
 
-  defp work(agent, space, issue, opts) do
-    about = %{issue_id: issue.id, claim_id: issue.claim.id}
+  # Each starts once it may, and only if what it's about is still as it was found.
+  defp go_on({:advise, agent, question}, opts) do
+    about = %{kind: :advise, question_id: question.id, issue_id: question.issue_id}
 
-    start(agent, space, about, opts, fn actor ->
-      # Someone may have taken it away in the meantime.
-      case Moves.holder(issue) do
-        %{claim: %{id: id}} when id == issue.claim.id ->
-          {:ok, Moves.event(Moves.context(space, actor), issue, "run.started")}
+    begin(agent, question.space, :post, about, opts, fn _ ->
+      if still?(Question, question.id, %{state: :open, to_id: agent.id}), do: {:ok, []}
+    end)
+  end
 
-        _ ->
-          {:error, :moved}
+  defp go_on({:turn, agent, meeting}, opts) do
+    about = %{kind: :turn, meeting_id: meeting.id, issue_id: meeting.issue_id, turn: meeting.turn}
+
+    begin(agent, meeting.space, :post, about, opts, fn _ ->
+      if still?(Meeting, meeting.id, %{turn: meeting.turn}), do: {:ok, []}
+    end)
+  end
+
+  defp go_on({:review, agent, issue}, opts) do
+    about = %{kind: :review, issue_id: issue.id, claim_id: issue.claim.id, turn: issue.turn}
+
+    cond do
+      checking?(issue) or not may_start?(agent, issue.space, :review, about) -> nil
+      not working?(agent) -> start_review(agent, issue, about, opts)
+      other = other_reviewer(agent, issue) -> start_review(other, issue, about, opts)
+      true -> nil
+    end
+  end
+
+  # What it was asked to split. Nobody can start on that before.
+  defp go_on({:plan, agent, plan}, opts) do
+    if not working?(agent) do
+      begin(
+        agent,
+        plan.space,
+        :propose,
+        %{kind: :plan, issue_id: plan.issue_id},
+        opts,
+        fn actor ->
+          if still?(Plan, plan.id, %{state: :asked, version: plan.version}) do
+            c = Moves.context(plan.space, actor)
+            {:ok, Moves.event(c, Moves.get!(plan.issue_id), "run.started", %{"plan" => true})}
+          end
+        end
+      )
+    end
+  end
+
+  defp go_on({:work, agent, issue}, opts) do
+    about = %{kind: :work, issue_id: issue.id, claim_id: issue.claim.id}
+
+    if not working?(agent) do
+      begin(agent, issue.space, :work, about, opts, fn actor ->
+        # Someone may have taken it away in the meantime.
+        if match?(%{claim: %{id: id}} when id == issue.claim.id, Moves.holder(issue)),
+          do: {:ok, Moves.event(Moves.context(issue.space, actor), issue, "run.started")}
+      end)
+    end
+  end
+
+  defp start_review(agent, issue, about, opts) do
+    start(agent, issue.space, about, opts, fn actor ->
+      if still?(Issue, issue.id, %{turn: issue.turn, waiting: :review, reviewer_id: agent.id}) do
+        c = Moves.context(issue.space, actor)
+        {:ok, Moves.event(c, issue, "run.started", %{"review" => true})}
       end
     end)
   end
 
-  defp may_start?(agent, space, permission, about, kind) do
+  defp still?(schema, id, expected),
+    do: Map.take(Repo.get!(schema, id), Map.keys(expected)) == expected
+
+  defp begin(agent, space, permission, about, opts, fun) do
+    if may_start?(agent, space, permission, about), do: start(agent, space, about, opts, fun)
+  end
+
+  defp may_start?(agent, space, permission, about) do
     permission in Policy.permissions(agent, space) and Cost.afford?(space) and
-      rested?(agent, about, kind)
+      rested?(agent, space, about)
   end
 
   # After a failure it waits a while, and longer each time. After running out of money it
   # waits for the next day, or until someone changes how much there is.
-  defp rested?(agent, about, kind) do
-    runs =
-      case about do
-        %Plan{} -> for_plan(about)
-        %Issue{} -> from(r in Run, where: r.claim_id == ^about.claim.id)
-        %Question{} -> from(r in Run, where: r.question_id == ^about.id)
-        %Meeting{} -> from(r in Run, where: r.meeting_id == ^about.id)
-      end
-
-    case Repo.one(
-           from r in runs,
-             where: r.member_id == ^agent.id and r.kind == ^kind,
-             order_by: [desc: r.inserted_at],
-             limit: 1
-         ) do
+  defp rested?(agent, space, about) do
+    case Repo.one(from r in same_runs(Map.put(about, :member_id, agent.id)), limit: 1) do
       %{state: :failed} = run ->
         minutes_since(run.ended_at) >= @wait_minutes * length(failures(run))
 
       %{state: :paused} = run ->
         DateTime.to_date(run.ended_at) != Date.utc_today() or
           DateTime.after?(AgentRole.get(agent.job).updated_at, run.ended_at) or
-          DateTime.after?(settings_at(about.space_id), run.ended_at)
+          DateTime.after?(settings_at(space.id), run.ended_at)
 
       _ ->
         true
     end
+  end
+
+  # The runs of the same agent about the same thing, the newest first.
+  defp same_runs(run) do
+    about =
+      case run.kind do
+        :plan -> for_plan(Planning.pending(%{id: run.issue_id}))
+        :advise -> from(r in Run, where: r.question_id == ^run.question_id)
+        :turn -> from(r in Run, where: r.meeting_id == ^run.meeting_id)
+        _ -> from(r in Run, where: r.claim_id == ^run.claim_id)
+      end
+
+    from r in about,
+      where: r.member_id == ^run.member_id and r.kind == ^run.kind,
+      order_by: [desc: r.inserted_at]
   end
 
   # An earlier plan for the same issue has nothing to do with it.
@@ -707,21 +665,7 @@ defmodule Agentboard.Desk do
 
   # Those since it last finished something.
   defp failures(run) do
-    runs =
-      case run.kind do
-        :plan -> for_plan(Planning.pending(%{id: run.issue_id}))
-        :advise -> from(r in Run, where: r.question_id == ^run.question_id)
-        :turn -> from(r in Run, where: r.meeting_id == ^run.meeting_id)
-        _ -> from(r in Run, where: r.claim_id == ^run.claim_id)
-      end
-
-    Repo.all(
-      from r in runs,
-        where: r.member_id == ^run.member_id and r.kind == ^run.kind,
-        where: r.state in [:failed, :finished],
-        order_by: [desc: r.inserted_at],
-        select: r.state
-    )
+    Repo.all(from r in same_runs(run), where: r.state in [:failed, :finished], select: r.state)
     |> Enum.take_while(&(&1 == :failed))
   end
 
@@ -747,8 +691,9 @@ defmodule Agentboard.Desk do
         end)
 
       with {:ok, agent} <- result,
-           {_, _, issue} <- Enum.find(its_turn([agent]), fn {_, _, i} -> i.id == issue.id end),
-           do: go_on(:work, agent, issue, opts),
+           {_, _, _} = found <-
+             Enum.find(its_turn([agent]), fn {_, _, i} -> i.id == issue.id end),
+           do: go_on(found, opts),
            else: (_ -> nil)
     end
   end
@@ -783,7 +728,7 @@ defmodule Agentboard.Desk do
       Log.write(space.id, fn ->
         with {:ok, actor, _} <- Policy.space(%Scope{member: agent}, :read, space.id),
              :ok <- place(agent, space, run.kind),
-             {:ok, event} <- fun.(actor),
+             {:ok, event} <- fun.(actor) || {:error, :moved},
              {:ok, run} <- Repo.insert(changeset),
              do: {:ok, run, event}
       end)
@@ -885,7 +830,8 @@ defmodule Agentboard.Desk do
          ask: ask,
          meet: meet,
          delegate: delegate,
-         deeper: delegate and deep_enough?(run, settings),
+         # Sub-issues can't go on for ever.
+         deeper: delegate and Passing.depth(Repo.get!(Issue, run.issue_id)) < settings.deep,
          propose: run.kind in [:work, :review, :answer] and :post in may,
          split: run.kind in [:work, :plan, :answer] and :propose in may,
          remember: run.kind in [:work, :review, :plan, :answer],
@@ -893,10 +839,6 @@ defmodule Agentboard.Desk do
        }}
     end
   end
-
-  # Sub-issues can't go on for ever.
-  defp deep_enough?(run, settings),
-    do: Passing.depth(Repo.get!(Issue, run.issue_id)) < settings.deep
 
   # With "ask first" the list of the space has what nobody needs to ask for, also where
   # others can run anything.

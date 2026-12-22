@@ -12,16 +12,16 @@ defmodule AgentboardWeb.MarkdownTest do
     assert render("`a < b`") == "<p><code>a &lt; b</code></p>"
 
     assert render("```elixir\nx = 1\n```") ==
-             ~s(<pre><code class="language-elixir">x = 1</code></pre>)
+             ~s(<pre><code class="language-elixir">x = 1\n</code></pre>)
 
     assert render("- one\n- two") ==
-             "<ul>\n<li><p>one</p></li>\n<li><p>two</p></li>\n</ul>"
+             "<ul>\n<li>one</li>\n<li>two</li>\n</ul>"
 
     assert render("3. three\n4. four") ==
-             ~s(<ol start="3">\n<li><p>three</p></li>\n<li><p>four</p></li>\n</ol>)
+             ~s(<ol start="3">\n<li>three</li>\n<li>four</li>\n</ol>)
 
     assert render("> quoted\n> lines") ==
-             "<blockquote>\n<p>quoted<br>lines</p>\n</blockquote>"
+             "<blockquote>\n<p>quoted<br />\nlines</p>\n</blockquote>"
   end
 
   test "bold and italic work around inline code and links" do
@@ -68,12 +68,12 @@ defmodule AgentboardWeb.MarkdownTest do
     assert render("<b>raw</b>") == "<p>&lt;b&gt;raw&lt;/b&gt;</p>"
 
     assert render("<script>alert('x')</script>") ==
-             "<p>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</p>"
+             "<p>&lt;script&gt;alert('x')&lt;/script&gt;</p>"
 
     refute render("<script>alert('x')</script>") =~ "<script"
 
     assert render("```\n<script>alert(1)</script>\n```") ==
-             "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>"
+             "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;\n</code></pre>"
   end
 
   test "image syntax shows up as text, not an image" do
@@ -100,7 +100,7 @@ defmodule AgentboardWeb.MarkdownTest do
                "<em><b class=\"at\">@mei</b></em></p>"
 
     assert render("- @dana\n\n> @mei", ["dana", "mei"]) ==
-             "<ul>\n<li><p><b class=\"at\">@dana</b></p></li>\n</ul>\n" <>
+             "<ul>\n<li><b class=\"at\">@dana</b></li>\n</ul>\n" <>
                "<blockquote>\n<p><b class=\"at\">@mei</b></p>\n</blockquote>"
 
     assert render("[@dana](https://example.com)", ["dana"]) ==
@@ -110,7 +110,7 @@ defmodule AgentboardWeb.MarkdownTest do
 
   test "names of members who were told do not stand out in code" do
     assert render("`@dana`", ["dana"]) == "<p><code>@dana</code></p>"
-    assert render("```\n@dana\n```", ["dana"]) == "<pre><code>@dana</code></pre>"
+    assert render("```\n@dana\n```", ["dana"]) == "<pre><code>@dana\n</code></pre>"
   end
 
   test "issue numbers link to the board, except in code and links" do

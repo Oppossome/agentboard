@@ -71,7 +71,7 @@ defmodule Agentboard.Notifications.Look do
     until = Choices.quiet_until(choices)
 
     {wanted, others} =
-      items |> Enum.reject(&(&1.key in known)) |> Enum.split_with(&want?(&1, choices))
+      items |> Enum.reject(&(&1.key in known)) |> Enum.split_with(&Map.fetch!(choices, &1.why))
 
     {now, later} =
       Enum.split_with(wanted, &(until == nil or (&1.why == :hold and choices.through)))
@@ -93,8 +93,6 @@ defmodule Agentboard.Notifications.Look do
         )
         |> Oban.insert!()
   end
-
-  defp want?(%{why: why}, choices), do: Map.fetch!(choices, why)
 
   defp together([]), do: []
   defp together(keys) when length(keys) > @single, do: [keys]

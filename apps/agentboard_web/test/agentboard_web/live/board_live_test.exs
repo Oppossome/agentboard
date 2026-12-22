@@ -67,15 +67,11 @@ defmodule AgentboardWeb.BoardLiveTest do
     assert render_click(view, "claim") =~ "dana has it already."
     assert has_element?(view, "#holder", "dana")
 
-    assert {:error, {:taken, "dana"}} =
-             Issues.claim(scope(person()), issue.id) |> joined(space, issue)
-  end
-
-  # Someone outside can't take it at all, so they come in first.
-  defp joined({:error, :forbidden}, space, issue) do
+    # Someone outside can't take it at all, so they come in first.
+    assert {:error, :forbidden} = Issues.claim(scope(person()), issue.id)
     omar = person(name: "omar")
     {:ok, _} = Spaces.join(scope(omar), space.id)
-    Issues.claim(scope(omar), issue.id)
+    assert {:error, {:taken, "dana"}} = Issues.claim(scope(omar), issue.id)
   end
 
   test "what failed too often is decided by a person", c do

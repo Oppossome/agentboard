@@ -95,9 +95,6 @@ defmodule AgentboardWeb.AgentRolesLive do
 
   def handle_event("form", _, socket), do: {:noreply, assign(socket, :form, nil)}
 
-  def handle_event("typing", %{"role" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :role))}
-
   def handle_event("save", %{"role" => params}, %{assigns: assigns} = socket) do
     result =
       if assigns.role,

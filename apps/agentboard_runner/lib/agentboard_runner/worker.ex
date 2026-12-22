@@ -157,7 +157,8 @@ defmodule AgentboardRunner.Worker do
     now = [%{role: "user", content: "Write your answer now, without tools."}]
 
     with {:ok, may} <- Tools.may(c),
-         tools = answer_tools(c, may),
+         tools =
+           Tools.list(may) ++ if(c.brief.can_propose, do: Tools.to_propose(), else: []),
          asked = if(last?, do: messages ++ now, else: messages),
          {:ok, %{message: message}, c} <- ask(c, shorten(asked), tools) do
       think(c, message)
@@ -182,9 +183,6 @@ defmodule AgentboardRunner.Worker do
       other -> other
     end
   end
-
-  defp answer_tools(c, may),
-    do: Tools.list(may) ++ if(c.brief.can_propose, do: Tools.to_propose(), else: [])
 
   defp answer_tools(_c, [], draft, done), do: {:ok, Enum.reverse(done), draft}
 
@@ -364,8 +362,14 @@ defmodule AgentboardRunner.Worker do
         messages = messages ++ [message]
 
         case message["tool_calls"] do
-          [_ | _] = calls -> calls |> use_tools(c, []) |> go_on(c, messages)
-          _ -> nudge(c, messages, finish)
+          [_ | _] = calls ->
+            case use_tools(calls, c, []) do
+              :end -> :ok
+              results -> loop(%{c | silent: 0}, messages ++ results)
+            end
+
+          _ ->
+            nudge(c, messages, finish)
         end
       end
     else
@@ -373,9 +377,6 @@ defmodule AgentboardRunner.Worker do
       {:error, _} -> :ok
     end
   end
-
-  defp go_on(:end, _c, _messages), do: :ok
-  defp go_on(results, c, messages), do: loop(%{c | silent: 0}, messages ++ results)
 
   defp use_tools([], _c, done), do: Enum.reverse(done)
 

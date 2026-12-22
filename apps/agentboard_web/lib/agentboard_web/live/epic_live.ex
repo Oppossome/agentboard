@@ -44,9 +44,6 @@ defmodule AgentboardWeb.EpicLive do
 
   # What someone types is kept here, so that news from others doesn't replace it.
   @impl true
-  def handle_event("typing", %{"epic" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :epic))}
-
   def handle_event("save", %{"epic" => params}, %{assigns: assigns} = socket) do
     result =
       if assigns.epic,

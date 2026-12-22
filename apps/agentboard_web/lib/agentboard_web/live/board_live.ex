@@ -241,14 +241,6 @@ defmodule AgentboardWeb.BoardLive do
   end
 
   # What someone types is kept here, so that news from others doesn't replace it.
-  def handle_event("typing", %{"issue" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :issue))}
-
-  def handle_event("typing", params, socket) do
-    name = Enum.find(@forms, &is_map_key(params, "#{&1}"))
-    {:noreply, assign(socket, name, to_form(params["#{name}"], as: name))}
-  end
-
   def handle_event("claim", _, socket) do
     act(socket, &Issues.claim(&1, &2.id), &gettext("You have %{ref} now", ref: &1.ref))
   end
@@ -1274,7 +1266,6 @@ defmodule AgentboardWeb.BoardLive do
     <.split issues={@open.split_into} space={@space} types={@stages} />
     <.parts parts={@open.parts} issue={@issue} space={@space} types={@stages} />
     <.comes_after
-      issue={@issue}
       first={@open.first}
       later={@open.later}
       space={@space}

@@ -30,24 +30,25 @@ defmodule Mix.Tasks.Agentboard.Runner do
     home = AgentboardRunner.home()
 
     cond do
-      Key.take(home) -> work(home, server)
-      server -> wait(home, server)
-      true -> Mix.raise("There's no key yet. #{how()}")
-    end
-  end
+      Key.take(home) ->
+        work(home, server)
 
-  defp wait(home, server) do
-    Mix.shell().info("Agents can't work without a key. #{how()}")
-    wait_for_key(home, server)
+      server ->
+        Mix.shell().info("Agents can't work without a key. #{how()}")
+        wait(home, server)
+
+      true ->
+        Mix.raise("There's no key yet. #{how()}")
+    end
   end
 
   defp how, do: "Put OPENROUTER_API_KEY=... in .env, or run: mix agentboard.key"
 
-  defp wait_for_key(home, server) do
+  defp wait(home, server) do
     receive do
       {:DOWN, ^server, _, _, _} -> :ok
     after
-      @look -> if Key.take(home), do: work(home, server), else: wait_for_key(home, server)
+      @look -> if Key.take(home), do: work(home, server), else: wait(home, server)
     end
   end
 

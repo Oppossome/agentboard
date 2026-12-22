@@ -215,9 +215,6 @@ defmodule AgentboardWeb.SpaceLive do
     {:noreply, assign(socket, changing: role, form: form)}
   end
 
-  def handle_event("typing", %{"role" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :role))}
-
   def handle_event("save-role", %{"role" => params}, %{assigns: assigns} = socket) do
     result =
       if assigns.changing,

@@ -86,9 +86,6 @@ defmodule AgentboardWeb.MeetingLive do
 
   # What someone types is kept here, so that news from others doesn't replace it.
   @impl true
-  def handle_event("typing", %{"meeting" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :meeting))}
-
   def handle_event("call", %{"meeting" => params}, %{assigns: assigns} = socket) do
     attrs =
       Map.merge(params, %{

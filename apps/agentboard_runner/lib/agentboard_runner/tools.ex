@@ -758,7 +758,12 @@ defmodule AgentboardRunner.Tools do
     %{issue: issue, prefix: prefix, agent: agent} = c.brief
     message = "#{issue.title}\n\n#{summary}\n\n#{issue.ref}\n"
 
-    with {:ok, change} <- change(c, may, issue, prefix, agent, message),
+    # What commands left behind doesn't count for someone who can't change files.
+    with {:ok, change} <-
+           if(may.files == :change,
+             do: Project.hand_in(c.box, c.home, issue, prefix, agent, message),
+             else: {:ok, nil}
+           ),
          {:ok, _} <-
            if(String.trim(summary) == "", do: {:ok, nil}, else: Desk.write(c.scope, summary)),
          {:ok, _} <- Desk.hand_in(c.scope, change) do
@@ -785,12 +790,6 @@ defmodule AgentboardRunner.Tools do
 
   defp ask(c, question),
     do: ended(c, Desk.ask(c.scope, question), "Asked: " <> question.text, question.why)
-
-  # What commands left behind doesn't count for someone who can't change files.
-  defp change(_, %{files: files}, _, _, _, _) when files != :change, do: {:ok, nil}
-
-  defp change(c, _, issue, prefix, agent, message),
-    do: Project.hand_in(c.box, c.home, issue, prefix, agent, message)
 
   # Some say in words what is wrong.
   defp refused(_, {:error, text}) when is_binary(text), do: {:ok, text}

@@ -3,14 +3,12 @@ defmodule AgentboardWeb.SetupControllerTest do
   use AgentboardWeb.ConnCase
   alias Agentboard.Accounts
 
-  defp setup_path, do: ~p"/setup/#{Accounts.setup_token()}"
-
   defp has?(conn, selector),
     do: conn.resp_body |> LazyHTML.from_document() |> LazyHTML.query(selector) |> Enum.any?()
 
   test "someone becomes the owner and is logged in", %{conn: conn} do
     assert has?(get(conn, ~p"/login"), "#no-owner")
-    path = setup_path()
+    path = ~p"/setup/#{Accounts.setup_token()}"
     assert has?(get(conn, path), "#setup-form")
 
     failed = post(conn, path, owner: %{name: "sam", password: "a long password", again: "no"})

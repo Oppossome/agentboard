@@ -34,7 +34,8 @@ defmodule Agentboard.Members do
              changeset = Member.changeset(%Member{kind: :person}, attrs),
              {:ok, member} <- Repo.insert(not_a_role(changeset)) do
           token = Link.insert!(member)
-          {:ok, {member, token}, {actor.id, "member.added", describe(member)}}
+          body = %{"member" => member.name, "kind" => to_string(member.kind)}
+          {:ok, {member, token}, {actor.id, "member.added", body}}
         end
       end)
     end
@@ -76,6 +77,4 @@ defmodule Agentboard.Members do
       end)
     end
   end
-
-  defp describe(member), do: %{"member" => member.name, "kind" => to_string(member.kind)}
 end

@@ -33,9 +33,6 @@ defmodule AgentboardWeb.PeopleLive do
   end
 
   @impl true
-  def handle_event("typing", %{"member" => params}, socket),
-    do: {:noreply, assign(socket, :form, to_form(params, as: :member))}
-
   def handle_event("add", %{"member" => params}, socket) do
     case Members.add_person(socket.assigns.current_scope, params) do
       {:ok, {person, token}} ->

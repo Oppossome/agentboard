@@ -16,8 +16,6 @@ defmodule AgentboardRunner.Sandbox do
   """
   defstruct [:home, :sh, :before, :path, :read, :cert]
 
-  @type t :: %__MODULE__{}
-
   # The programs of a system are here. Those that don't exist are left out.
   @system ~w(/nix/store /usr /bin /sbin /lib /lib64 /etc/alternatives)
   @minutes 10

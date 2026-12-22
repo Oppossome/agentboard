@@ -152,13 +152,11 @@ defmodule Agentboard.Issues.Plan do
   defp member(none, _) when none in [nil, ""], do: {:ok, nil}
 
   defp member(name, workers) do
-    case Enum.find(workers, &called?(&1, name)) do
+    case Enum.find(workers, &(&1.name == name)) do
       nil -> {:error, "nobody who works here is called #{inspect(name)}"}
       worker -> {:ok, worker.id}
     end
   end
-
-  defp called?(worker, name), do: worker.name == name
 
   @doc "Takes out a part. What came after it now comes after what it waited for."
   def without(parts, n) when n in 1..length(parts)//1 do

@@ -112,10 +112,10 @@ defmodule Agentboard.Events.Log do
   def member_topic(member_id), do: "member:" <> member_id
 
   @doc "Tells everyone that an agent did something, without saying what or where."
-  def announce_step(member_id), do: broadcast(steps_topic(), {:step, member_id})
+  def announce_step(member_id), do: Relay.broadcast(steps_topic(), {:step, member_id})
 
   @doc "Tells everyone that agents have started or stopped working."
-  def announce_runs, do: broadcast(runs_topic(), :runs_changed)
+  def announce_runs, do: Relay.broadcast(runs_topic(), :runs_changed)
 
   def runs_topic, do: "runs"
   def steps_topic, do: "steps"
@@ -172,10 +172,10 @@ defmodule Agentboard.Events.Log do
 
       # Only chats and what is unread show messages, so nothing else has to be read again.
       if Enum.all?(events, &message?/1) do
-        broadcast(topic(id), {:message, id, number})
+        Relay.broadcast(topic(id), {:message, id, number})
         announce_messages(members(id))
       else
-        broadcast(topic(id), {:event, id, number})
+        Relay.broadcast(topic(id), {:event, id, number})
         if Enum.any?(events, &inside?(&1.kind)), do: announce_unread(members(id))
       end
     end
@@ -183,11 +183,11 @@ defmodule Agentboard.Events.Log do
     # What happens to work and what someone says changes no member or space, so only
     # that space hears of it.
     {inside, others} = Enum.split_with(events, &inside?(&1.kind))
-    if others != [], do: broadcast(topic(nil), :organisation_changed)
+    if others != [], do: Relay.broadcast(topic(nil), :organisation_changed)
 
     # An issue that moves can start or end the work of an agent.
     if not Enum.all?(inside, &message?/1),
-      do: broadcast(runs_topic(), :runs_changed)
+      do: Relay.broadcast(runs_topic(), :runs_changed)
   end
 
   # One that is said in a meeting changes whose turn it is.
@@ -219,6 +219,4 @@ defmodule Agentboard.Events.Log do
         select: type(sm.member_id, :binary_id)
     )
   end
-
-  defp broadcast(topic, message), do: Relay.broadcast(topic, message)
 end

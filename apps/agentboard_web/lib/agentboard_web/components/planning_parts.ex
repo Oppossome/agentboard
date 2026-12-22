@@ -124,7 +124,6 @@ defmodule AgentboardWeb.PlanningParts do
   end
 
   attr :space, :map, required: true
-  attr :issue, :map, required: true
   attr :first, :list, required: true
   attr :later, :list, required: true
   attr :types, :map, required: true
