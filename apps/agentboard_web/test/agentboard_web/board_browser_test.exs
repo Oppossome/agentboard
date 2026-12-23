@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.BoardBrowserTest do
   @moduledoc "The board and the workflow, where what the browser itself keeps matters."
   use AgentboardWeb.BrowserCase
-  alias Agentboard.{Issues, Workflows}
+  alias Agentboard.{Epics, Issues, Workflows}
   alias AgentboardWeb.Browser
 
   setup %{browser: browser, server: server} do
@@ -52,6 +52,38 @@ defmodule AgentboardWeb.BoardBrowserTest do
     click(c.page, "#confirm-preset button:not(.danger)")
     Browser.wait(c.page, "!document.querySelector('#confirm-preset')")
     Browser.wait(c.page, "document.querySelector('#preset select').value === ''")
+  end
+
+  test "columns keep their width, and an opened card comes into view", c do
+    {:ok, epic} = Epics.create(scope(c.sam), c.space.id, %{name: "Pay"})
+    issue = issue(c.space)
+    issue(c.space)
+    {:ok, _} = Issues.edit(scope(c.sam), issue.id, 0, %{epic: epic.id})
+    {:ok, issue} = Issues.claim(scope(c.dana), issue.id)
+    {:ok, _} = Issues.result(scope(c.dana), issue.id, issue.turn, :passed)
+
+    go(c.page, c.server, "/spaces/#{c.space.id}/board")
+    widths = "[...document.querySelectorAll('.cols section')].map(s => s.offsetWidth)"
+    assert Enum.all?(Browser.eval(c.page, widths), &(&1 >= 264))
+
+    seen = """
+    (() => {
+      const [card, all] = [".card[aria-current]", ".cols"].map(w =>
+        document.querySelector(w).getBoundingClientRect())
+      return card.left >= all.left && card.right <= all.right
+    })()
+    """
+
+    click(c.page, "#card-1")
+    Browser.wait(c.page, "document.querySelector('#panel') && #{seen}")
+
+    choose(c.page, "#one-epic select", epic.id)
+    Browser.wait(c.page, "location.search === '?epic=#{epic.id}'")
+    Browser.wait(c.page, "!document.querySelector('#card-2')")
+    # The browser goes back, and the choice with it.
+    Browser.eval(c.page, "history.back()")
+    Browser.wait(c.page, "document.querySelector('#card-2')")
+    Browser.wait(c.page, "document.querySelector('#one-epic select').value === ''")
   end
 
   test "what someone is writing stays when the issue changes", c do

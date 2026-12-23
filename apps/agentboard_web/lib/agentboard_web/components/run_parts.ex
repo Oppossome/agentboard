@@ -64,6 +64,16 @@ defmodule AgentboardWeb.RunParts do
   def newest(%{step: %{text: text}}), do: text
   def newest(_), do: gettext("Nothing yet")
 
+  attr :step, :any, required: true, doc: "from `Agentboard.Runs.doing/2`"
+
+  @doc "What an agent does right now, in a line."
+  def doing(assigns) do
+    ~H"""
+    <span :if={!@step}>{gettext("Starts")}</span>
+    <span :if={@step}><b>{step_kind(@step.kind)}:</b> {@step.text}</span>
+    """
+  end
+
   attr :run, :map, required: true
 
   @doc "What a run is about, with a link to it."

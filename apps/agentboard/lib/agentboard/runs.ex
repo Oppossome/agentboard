@@ -76,6 +76,27 @@ defmodule Agentboard.Runs do
     end)
   end
 
+  @doc """
+  The issues of a space that an agent works on right now, by their id, each with the newest
+  line of its log, or `nil` before there is one. What agents do beside their work isn't here.
+  """
+  def doing(scope, space_id) do
+    with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
+      work = from r in Run.at_work(), select: r.id
+
+      runs =
+        Repo.all(
+          from r in Run.going_on(),
+            where: r.id in subquery(work) and r.space_id == ^space.id,
+            # Tests and merges are nobody's work.
+            where: not is_nil(r.issue_id) and not is_nil(r.member_id)
+        )
+
+      steps = newest_steps(runs)
+      {:ok, Map.new(runs, &{&1.issue_id, steps[&1.id]})}
+    end
+  end
+
   defp visible(actor) do
     from r in Run,
       as: :run,

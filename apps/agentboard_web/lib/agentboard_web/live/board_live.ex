@@ -35,7 +35,10 @@ defmodule AgentboardWeb.BoardLive do
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     # Before reading, so that nothing falls between.
-    if connected?(socket), do: Events.subscribe(socket.assigns.current_scope, id)
+    if connected?(socket) do
+      Events.subscribe(socket.assigns.current_scope, id)
+      Runs.follow(socket.assigns.current_scope)
+    end
 
     {:ok,
      socket
@@ -100,6 +103,7 @@ defmodule AgentboardWeb.BoardLive do
          {:ok, members} <- Spaces.members(scope, id),
          {:ok, workers} <- Issues.workers(scope, id),
          {:ok, ready} <- Runs.readiness(scope, id),
+         {:ok, doing} <- Runs.doing(scope, id),
          {:ok, chats} <- Chats.list(scope, id),
          {:ok, planners} <- Plans.roles(scope, id),
          {:ok, crews} <- Spaces.agent_roles(scope, id),
@@ -111,6 +115,7 @@ defmodule AgentboardWeb.BoardLive do
         members: members,
         workers: workers,
         ready: ready,
+        doing: doing,
         chats: chats,
         planners: planners,
         crews: crews,
@@ -238,6 +243,11 @@ defmodule AgentboardWeb.BoardLive do
       {:error, _} ->
         {:noreply, failed(socket)}
     end
+  end
+
+  def handle_event("show-epic", %{"epic" => epic}, socket) do
+    query = if epic == "", do: "", else: "?" <> URI.encode_query(epic: epic)
+    {:noreply, push_patch(socket, to: ~p"/spaces/#{socket.assigns.id}/board" <> query)}
   end
 
   # What someone types is kept here, so that news from others doesn't replace it.
@@ -564,7 +574,19 @@ defmodule AgentboardWeb.BoardLive do
     end
   end
 
+  # A line in the log of an agent, maybe from elsewhere. There are many, so only what agents do
+  # is read again.
   @impl true
+  def handle_info({:agentboard, {:step, id}}, %{assigns: assigns} = socket) do
+    with true <- is_map_key(assigns.names, id),
+         {:ok, doing} <- Runs.doing(assigns.current_scope, assigns.id) do
+      {:noreply, assign(socket, :doing, doing)}
+    else
+      false -> {:noreply, socket}
+      {:error, _} -> {:noreply, leave_hidden(socket)}
+    end
+  end
+
   def handle_info({:agentboard, _}, socket), do: {:noreply, again(socket)}
 
   ## Showing it
@@ -680,17 +702,18 @@ defmodule AgentboardWeb.BoardLive do
   def render(assigns) do
     shown = Enum.filter(assigns.board.issues, &shown?(&1, assigns))
 
-    asks? =
-      &(needs_person?(&1) or &1.id in assigns.board.asking or assigns.board.plans[&1.id] == :open)
+    me = assigns.current_scope.member.id
+    %{plans: plans, asking: asking} = assigns.board
+    needs = Map.new(shown, &{&1.id, need(&1, plans[&1.id], Map.get(asking, &1.id, []), me)})
 
     assigns =
       assign(assigns,
         columns: Enum.group_by(shown, & &1.stage),
-        waiting: Enum.count(shown, asks?),
+        needs: needs,
+        waiting: Enum.count(needs, fn {_, need} -> need end),
         some?: assigns.mine? or assigns.within != nil,
         refs: Map.new(assigns.board.issues, &{&1.id, &1.ref}),
-        loose?: Enum.any?(assigns.board.issues, &(&1.epic_id == nil and &1.finished_at == nil)),
-        titles: Map.new(assigns.epics, &{&1.id, &1.name})
+        loose?: Enum.any?(assigns.board.issues, &(&1.epic_id == nil and &1.finished_at == nil))
       )
 
     ~H"""
@@ -732,21 +755,16 @@ defmodule AgentboardWeb.BoardLive do
           patch={~p"/spaces/#{@space.id}/board?show=mine"}
           aria-current={@mine? && "true"}
         >{gettext("Mine")}</.link>
-        <.link
-          :for={e <- @epics}
-          :if={!e.finished_at || e.id == @within}
-          id={"epic-#{e.id}"}
-          class="pill"
-          patch={~p"/spaces/#{@space.id}/board?epic=#{e.id}"}
-          aria-current={e.id == @within && "true"}
-        >{e.name} <span class="m">{e.done}/{e.all}</span></.link>
-        <.link
-          :if={@within == "none" || (@loose? && @epics != [])}
-          id="no-epic"
-          class="pill"
-          patch={~p"/spaces/#{@space.id}/board?epic=none"}
-          aria-current={@within == "none" && "true"}
-        >{gettext("No epic")}</.link>
+        <.pick
+          :if={@epics != [] || @within}
+          id="one-epic"
+          event="show-epic"
+          name="epic"
+          saved={@within}
+          class={["pill", @within && "on"]}
+          options={show_options(@epics, @within, @loose?)}
+          label={gettext("Show one epic")}
+        />
       </nav>
       <div :if={@epic} id="epic" class="strip">
         <span>
@@ -769,37 +787,66 @@ defmodule AgentboardWeb.BoardLive do
           navigate={~p"/spaces/#{@space.id}/epics/#{@epic.id}"}
         >{gettext("Change")}</.button>
       </div>
-      <div class="cols" style={"--n:#{length(@board.workflow.stages)}"}>
+      <div
+        id="columns"
+        class="cols"
+        style={"--n:#{length(@board.workflow.stages)}"}
+        data-open={@number}
+        phx-hook=".InView"
+      >
         <section :for={s <- @board.workflow.stages} id={"stage-#{s.id}"}>
           <h4>
-            {s.name}<span class="m">{if @some?,
+            <span>{s.name}</span><span class="m">{if @some?,
               do: length(Map.get(@columns, s.id, [])),
               else: Map.get(@board.counts, s.id, 0)}</span>
           </h4>
-          <.card
-            :for={i <- Map.get(@columns, s.id, [])}
-            issue={i}
-            type={s.type}
-            sent_back={i.id in @board.sent_back}
-            skipped={i.id in @board.skipped}
-            asking={i.id in @board.asking}
-            meeting={i.id in @board.meeting}
-            waits={Map.get(@board.waits, i.id, [])}
-            for_agents={@for_agents[i.id]}
-            parts={@board.parts[i.id]}
-            plan={@board.plans[i.id]}
-            under={under(i, @refs, @titles, @within)}
-            open={i.number == @number}
-            to={~p"/spaces/#{@space.id}/board/#{i.number}" <> @query}
-          />
-          <p
-            :if={!@some? && Map.get(@board.counts, s.id, 0) > length(Map.get(@columns, s.id, []))}
-            class="d"
-          >
-            {gettext("Only the newest are shown")}
-          </p>
+          <div class="lane">
+            <.card
+              :for={i <- in_order(Map.get(@columns, s.id, []), s, @needs)}
+              issue={i}
+              me={@current_scope.member.id}
+              type={s.type}
+              need={@needs[i.id]}
+              running?={@ready != :no_runner and is_map_key(@doing, i.id)}
+              step={@doing[i.id]}
+              sent_back={i.id in @board.sent_back}
+              skipped={i.id in @board.skipped}
+              meeting={i.id in @board.meeting}
+              waits={Map.get(@board.waits, i.id, [])}
+              for_agents={@for_agents[i.id]}
+              parts={@board.parts[i.id]}
+              plan={@board.plans[i.id]}
+              part_of={@refs[i.parent_id]}
+              open={i.number == @number}
+              to={~p"/spaces/#{@space.id}/board/#{i.number}" <> @query}
+            />
+            <p
+              :if={!@some? && Map.get(@board.counts, s.id, 0) > length(Map.get(@columns, s.id, []))}
+              class="d"
+            >
+              {gettext("Only the newest are shown")}
+            </p>
+            <p :if={Map.get(@columns, s.id, []) == []} class="none1">{gettext("Nothing here")}</p>
+          </div>
         </section>
       </div>
+
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".InView">
+        // The panel takes room from the board, so the card that was opened comes back into view.
+        // Only then, or the board would move away from where someone reads.
+        export default {
+          mounted() {
+            this.show()
+          },
+          updated() {
+            if (this.el.dataset.open !== this.shown) this.show()
+          },
+          show() {
+            this.shown = this.el.dataset.open
+            this.el.querySelector(".card[aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"})
+          }
+        }
+      </script>
 
       <:foot>{ngettext("1 waits for a person", "%{count} wait for a person", @waiting)}</:foot>
 
@@ -830,13 +877,22 @@ defmodule AgentboardWeb.BoardLive do
   defp shown?(issue, %{within: "none"}), do: issue.epic_id == nil
   defp shown?(issue, %{within: id}), do: issue.epic_id == id
 
-  # An old whole may not be on the board any more.
-  defp under(%{parent_id: id}, refs, _, _) when is_map_key(refs, id),
-    do: gettext("Part of %{ref}", ref: refs[id])
+  # What waits for whoever looks comes first. Not in Ready, which shows the order in which
+  # agents take the work.
+  defp in_order(issues, %{type: :wait}, _), do: issues
 
-  # Not where every card would say the same.
-  defp under(issue, _, titles, nil), do: titles[issue.epic_id]
-  defp under(_, _, _, _), do: nil
+  defp in_order(issues, _, needs),
+    do: Enum.sort_by(issues, &(not match?(%{mine?: true}, needs[&1.id])))
+
+  # Only open epics, and the one that is shown.
+  defp show_options(epics, within, loose?) do
+    [{gettext("One epic…"), ""}] ++
+      for(
+        e <- epics,
+        !e.finished_at || e.id == within,
+        do: {"#{e.name}, #{e.done}/#{e.all}", e.id}
+      ) ++ if(within == "none" || loose?, do: [{gettext("No epic"), "none"}], else: [])
+  end
 
   defp percent(%{all: 0}), do: 0
   defp percent(epic), do: div(100 * epic.done, epic.all)
@@ -893,6 +949,7 @@ defmodule AgentboardWeb.BoardLive do
       for_agents: assigns.for_agents[issue.id],
       workers: workers,
       ready: assigns.ready,
+      step: assigns.doing[issue.id],
       me: me,
       mine?: match?(%{member_id: ^me}, issue.claim),
       asked?: for_someone? and issue.reviewer_id == me,
@@ -946,6 +1003,7 @@ defmodule AgentboardWeb.BoardLive do
   attr :knowledge, :map, required: true
   attr :artifacts, :list, required: true
   attr :ready, :atom, required: true, doc: "whether agents can work here"
+  attr :step, :any, required: true, doc: "the newest line of what an agent does on it"
   attr :me, :string, required: true
   attr :mine?, :boolean, required: true
   attr :asked?, :boolean, required: true
@@ -980,7 +1038,18 @@ defmodule AgentboardWeb.BoardLive do
       newest_run(issue, &(&1.kind == issue.waiting and &1.turn == issue.turn))
 
     running? = run != nil and run.state == :running and assigns.ready != :no_runner
-    assigns = assign(assigns, redo: redo, agent: agent, run: run, running?: running?, task: task)
+
+    assigns =
+      assign(assigns,
+        redo: redo,
+        agent: agent,
+        run: run,
+        running?: running?,
+        task: task,
+        deciding?: issue.waiting in [:review, :stuck],
+        has: if(issue.waiting in [:review, :stuck], do: issue.reviewer, else: holder(issue)),
+        waits: waits_why(assigns.open, assigns.stage)
+      )
 
     ~H"""
     <.track issue={@issue} workflow={@workflow} kinds={@kinds} />
@@ -988,6 +1057,201 @@ defmodule AgentboardWeb.BoardLive do
       <b>{gettext("Nobody will do this")}</b>
       <p class="said">{@issue.dropped}</p>
     </div>
+
+    <div
+      :if={!@issue.finished_at}
+      id="has-it"
+      class={["hasit", (@asked? || (@deciding? && !@has)) && "risk"]}
+    >
+      <.face
+        :if={@has || @task || @issue.waiting in [:tests, :merge]}
+        member={if @issue.waiting not in [:tests, :merge], do: @has}
+      />
+      <span :if={!@has && @issue.waiting not in [:tests, :merge]} class="face none" aria-hidden="true">?</span>
+      <%= cond do %>
+        <% @agent -> %>
+          <div id="agent-now">
+            <b id="holder">
+              {cond do
+                @running? && @issue.waiting -> gettext("%{name} is checking it", name: @agent.name)
+                @running? -> gettext("%{name} is working on it", name: @agent.name)
+                @issue.waiting -> gettext("%{name} isn't checking it right now", name: @agent.name)
+                true -> gettext("%{name} isn't working on it right now", name: @agent.name)
+              end}
+            </b>
+            <span :if={@running?} class="pulse"></span>
+            <span :if={@running?} class="d live1"><.doing step={@step} /></span>
+            <span :if={!@running?} class="d">
+              {if @open.parts != [] && @open.waits? && !@issue.waiting,
+                do: gettext("It split off sub-issues, and goes on when all of them have ended."),
+                else: idle(@agent, @ready, @run, @crews)}
+            </span>
+          </div>
+        <% @issue.waiting in [:tests, :merge] -> %>
+          <.by_itself issue={@issue} ready={@ready} task={@task} />
+        <% @deciding? -> %>
+          <div id={if !@asked?, do: "waiting"}>
+            <b id="holder">
+              {cond do
+                @asked? -> gettext("It waits for you")
+                @has -> gettext("Waiting for %{name}", name: @has.name)
+                true -> gettext("Nobody here can check it yet")
+              end}
+            </b>
+            <span :if={!@has} class="d">{gettext("It's for the next person who comes in.")}</span>
+            <span :if={@mine? && !@asked?} class="d">{gettext("You can't check your own work.")}</span>
+          </div>
+        <% @has -> %>
+          <div>
+            <b id="holder">
+              {cond do
+                @mine? -> gettext("You're working on it")
+                @has.kind == :person -> gettext("%{name} is working on it", name: @has.name)
+                true -> gettext("%{name} has it", name: @has.name)
+              end}
+            </b>
+            <span :if={@has.kind == :agent} class="d">{gettext("It goes on after an answer.")}</span>
+          </div>
+        <% true -> %>
+          <div>
+            <b id="holder">{gettext("Nobody has it yet")}</b>
+            <span :if={@issue.for} class="d">
+              {gettext("%{name} gets it once it doesn't wait any more.", name: @issue.for.name)}
+            </span>
+            <span :if={@waits} id="waits" class="d">{@waits}</span>
+            <span :if={@for_agents && !@waits} id="for-agents" class="d">
+              {starts(@for_agents, @ready)}
+            </span>
+          </div>
+      <% end %>
+      <div class="acts">
+        <.button :if={@agent} id="see-agent" class="btn small" navigate={~p"/running/#{@agent.id}"}>{gettext(
+          "See what it does"
+        )}</.button>
+        <%= if @stage.type == :wait && :work in @space.may do %>
+          <.button id="claim" class="btn small primary" phx-click="claim">{gettext("Take it")}</.button>
+          <.button
+            :if={@for_agents && !@waits && off?(@for_agents)}
+            id="let-agents"
+            class="btn small"
+            phx-click="let-agents"
+          >{gettext("Let agents take it again")}</.button>
+          <.pick
+            :if={@workers != []}
+            id="give"
+            event="give"
+            name="member"
+            saved=""
+            options={[{gettext("Give it to…"), ""} | @workers]}
+            label={gettext("Give it to someone")}
+          />
+          <.pick
+            :if={@planners != [] && !Plan.pending?(@open.plan)}
+            id="ask-for-plan"
+            event="ask-for-plan"
+            name="member"
+            saved=""
+            options={[{gettext("Split it with a plan…"), ""} | @planners]}
+            label={gettext("Ask an agent for a plan")}
+          />
+        <% end %>
+        <%= if @stage.type == :work && @mine? && !@issue.waiting do %>
+          <.button
+            id="hand-in"
+            class="btn small primary"
+            phx-click="hand-in"
+            phx-value-turn={@issue.turn}
+          >{gettext("Hand it in")}</.button>
+          <.button id="renew" class="btn small" phx-click="renew">{gettext("I'm still on it")}</.button>
+          <.button id="release" class="btn small" phx-click="release">{gettext("Give it back")}</.button>
+        <% end %>
+        <.button
+          :if={
+            (@stage.type == :work && @take_back? && !@mine? && @issue.waiting != :stuck) ||
+              (@issue.waiting == :merge && (@take_back? || @mine?))
+          }
+          id="release"
+          class="btn small"
+          phx-click="release"
+        >{if @open.back_to,
+          do: gettext("Give it back to %{name}", name: @open.back_to.name),
+          else: gettext("Make it Ready again")}</.button>
+        <%= if @deciding? && !@asked? do %>
+          <.button
+            :if={@could?}
+            id="check-myself"
+            class="btn small"
+            phx-click="ask"
+            phx-value-member={@me}
+          >{gettext("Check it myself")}</.button>
+          <.ask_other :if={@could?} others={@others} />
+          <.button
+            :if={@mine? && !@issue.reviewer}
+            id="release"
+            class="btn small"
+            phx-click="release"
+          >{gettext("Give it back")}</.button>
+        <% end %>
+      </div>
+    </div>
+
+    <div :if={@stage.type in [:work, :check] && @stage.text != "" && (@mine? || @asked?)} class="box">
+      <b>{@stage.name}</b>
+      <p>{@stage.text}</p>
+    </div>
+    <.deciding
+      :if={@asked?}
+      issue={@issue}
+      workflow={@workflow}
+      kinds={@kinds}
+      back={@back}
+      sending_back?={@sending_back?}
+      others={@others}
+    />
+    <div class="more">
+      <.button
+        :if={@may? && !@askable}
+        id="asking-someone"
+        class="btn calm"
+        phx-click="asking-someone"
+        phx-value-on="true"
+      >{gettext("Ask someone…")}</.button>
+      <.button
+        :if={
+          @may? && :call_meetings in @space.may && !Enum.any?(@issue.meetings, &(&1.state == :open))
+        }
+        id="call-meeting"
+        class="btn calm"
+        navigate={~p"/spaces/#{@space.id}/meetings/new?issue=#{@issue.number}"}
+      >{gettext("Call a meeting")}</.button>
+      <.button
+        :if={@issue.waiting && @skipping == :yes && !@skipping?}
+        id="skipping"
+        class="btn calm"
+        phx-click="skipping"
+        phx-value-on="true"
+      >{if after_check(assigns).type == :done,
+        do: gettext("Finish without review…"),
+        else: gettext("Skip this review…")}</.button>
+      <.button
+        :if={@may? && !@dropping?}
+        id="dropping"
+        class="btn calm"
+        phx-click="dropping"
+        phx-value-on="true"
+      >{gettext("Won't do it…")}</.button>
+    </div>
+    <.ask_form :if={@may? && @askable} form={@ask} able={@askable} />
+    <.skipping
+      :if={@issue.waiting && @skipping != :no}
+      issue={@issue}
+      next={after_check(assigns)}
+      allowed?={@skipping == :yes}
+      open?={@skipping?}
+      form={@skip}
+    />
+    <.drop_form :if={@may? && @dropping?} form={@drop} parts?={@open.parts != []} />
+
     <.meeting_now :for={m <- @issue.meetings} :if={m.state == :open} meeting={m} />
     <.question :for={{q, able} <- @asking} question={q} able={able} me={@me} form={@answer} />
     <.plan
@@ -1010,15 +1274,7 @@ defmodule AgentboardWeb.BoardLive do
         {not_ready(@ready) || gettext("Nothing starts before someone approves it.")}
       </span>
     </.link>
-    <p :if={@open.parent} id="part-of" class="m">
-      {gettext("Part of")}
-      <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.parent.number}"}>{@open.parent.ref} {@open.parent.title}</.link>
-    </p>
-    <p :if={@open.split_from} id="split-from" class="m">
-      {gettext("Made by the plan for")}
-      <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.split_from.number}"}>{@open.split_from.ref} {@open.split_from.title}</.link>
-    </p>
-    <p :if={@issue.back_to} id="passed-on" class="m">
+    <p :if={@issue.back_to} id="passed-on" class="box">
       {gettext("%{name} passed it to an agent with the role %{role}: %{why}",
         name: @issue.back_to.name,
         role: @issue.agent_role,
@@ -1027,68 +1283,34 @@ defmodule AgentboardWeb.BoardLive do
       {if @open.back_to,
         do: gettext("When it's handed in, it goes back to %{name}.", name: @open.back_to.name)}
     </p>
-    <.link :if={@agent} id="agent-now" class="nowbox" navigate={~p"/running/#{@agent.id}"}>
-      <b :if={@running?}>
-        {if @issue.waiting,
-          do: gettext("%{name} is checking it", name: @agent.name),
-          else: gettext("%{name} is working on it", name: @agent.name)}<span class="pulse"></span>
-      </b>
-      <span :if={@running?} class="d">{gettext("See what it does")}</span>
-      <b :if={!@running?}>
-        {if @issue.waiting,
-          do: gettext("%{name} isn't checking it right now", name: @agent.name),
-          else: gettext("%{name} isn't working on it right now", name: @agent.name)}
-      </b>
-      <span :if={!@running?} class="d">
-        {if @open.parts != [] && @open.waits? && !@issue.waiting,
-          do: gettext("It split off sub-issues, and goes on when all of them have ended."),
-          else: idle(@agent, @ready, @run, @crews)}
-      </span>
-    </.link>
-    <.by_itself :if={@issue.waiting in [:tests, :merge]} issue={@issue} ready={@ready} task={@task} />
-    <.edit_form :if={@editing?} form={@edit} />
-    <div :if={!@editing?} id="words">
-      <p :if={@issue.text != ""} class="said">{@issue.text}</p>
-      <p :if={@issue.text == ""} class="m">{gettext("No description.")}</p>
-      <.checklist issue={@issue} may?={@may?} />
-      <div :if={@may?} class="acts">
-        <.button id="editing" class="btn small" phx-click="editing" phx-value-on="true">{gettext(
-          "Change it"
-        )}</.button>
-      </div>
-    </div>
-
-    <ArtifactParts.card :for={a <- @artifacts} artifact={a} />
-
     <div :if={@redo} id="sent-back" class="box">
       <b>{sent_back_by(@redo)}</b>
       <.problems list={@redo.problems} />
     </div>
 
-    <dl>
-      <div>
-        <dt>{gettext("Who does the work")}</dt>
-        <dd id="holder">
-          <.maybe_who member={holder(@issue) || @issue.for} />
-          <span :if={!holder(@issue) && @issue.for} class="d">{gettext(
-            "Once it doesn't wait any more"
-          )}</span>
-        </dd>
+    <.edit_form :if={@editing?} form={@edit} />
+    <div :if={!@editing?} id="words">
+      <div class="sect">
+        <h4>{gettext("Description")}</h4>
+        <.button
+          :if={@may?}
+          id="editing"
+          class="btn calm"
+          phx-click="editing"
+          phx-value-on="true"
+        >{gettext("Change it")}</.button>
       </div>
-      <div :if={@issue.waiting in [:review, :stuck]}>
-        <dt>
-          {if @issue.waiting == :stuck, do: gettext("Who decides"), else: gettext("Who reviews it")}
-        </dt>
-        <dd id="reviewer"><.maybe_who member={@issue.reviewer} /></dd>
-      </div>
-      <div :if={@issue.claim && @issue.claim.until}>
-        <dt>{gettext("Theirs until")}</dt>
-        <dd>
-          <.time
-            id={"until-#{@issue.claim.id}-#{DateTime.to_unix(@issue.claim.until)}"}
-            at={@issue.claim.until}
-          />
-        </dd>
+      <p :if={@issue.text != ""} class="said">{@issue.text}</p>
+      <p :if={@issue.text == ""} class="m">{gettext("No description.")}</p>
+      <.checklist issue={@issue} may?={@may?} />
+    </div>
+
+    <ArtifactParts.card :for={a <- @artifacts} artifact={a} />
+
+    <dl class="facts">
+      <div :if={holder(@issue) && (@stage.type != :work || @issue.finished_at)}>
+        <dt>{if @issue.finished_at, do: gettext("Done by"), else: gettext("Work by")}</dt>
+        <dd id="worker"><.who member={holder(@issue)} /></dd>
       </div>
       <div>
         <dt>{gettext("Kind")}</dt>
@@ -1138,6 +1360,27 @@ defmodule AgentboardWeb.BoardLive do
             else: gettext("None")}</span>
         </dd>
       </div>
+      <div :if={@open.parent}>
+        <dt>{gettext("Part of")}</dt>
+        <dd id="part-of">
+          <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.parent.number}"}>{@open.parent.ref} {@open.parent.title}</.link>
+        </dd>
+      </div>
+      <div :if={@open.split_from}>
+        <dt>{gettext("Planned in")}</dt>
+        <dd id="split-from">
+          <.link class="link" patch={~p"/spaces/#{@space.id}/board/#{@open.split_from.number}"}>{@open.split_from.ref} {@open.split_from.title}</.link>
+        </dd>
+      </div>
+      <div :if={@issue.claim && @issue.claim.until && !@issue.finished_at}>
+        <dt>{gettext("Theirs until")}</dt>
+        <dd>
+          <.time
+            id={"until-#{@issue.claim.id}-#{DateTime.to_unix(@issue.claim.until)}"}
+            at={@issue.claim.until}
+          />
+        </dd>
+      </div>
       <div>
         <dt>{gettext("Added by")}</dt>
         <dd><.who member={@issue.by} /></dd>
@@ -1156,113 +1399,6 @@ defmodule AgentboardWeb.BoardLive do
       </div>
     </dl>
 
-    <div :if={@stage.type in [:work, :check] && @stage.text != "" && (@mine? || @asked?)} class="box">
-      <b>{@stage.name}</b>
-      <p>{@stage.text}</p>
-    </div>
-
-    <p :if={waits_why(@open, @stage)} id="waits" class="box">{waits_why(@open, @stage)}</p>
-    <div :if={@for_agents && !waits_why(@open, @stage)} id="for-agents" class="box">
-      <p>{starts(@for_agents, @ready)}</p>
-      <div :if={off?(@for_agents) && :work in @space.may} class="acts">
-        <.button id="let-agents" class="btn small" phx-click="let-agents">{gettext(
-          "Let agents take it again"
-        )}</.button>
-      </div>
-    </div>
-    <div :if={@stage.type == :wait && :work in @space.may} class="acts">
-      <.button id="claim" class="btn small primary" phx-click="claim">{gettext("Take it")}</.button>
-      <.pick
-        :if={@workers != []}
-        id="give"
-        event="give"
-        name="member"
-        saved=""
-        options={[{gettext("Give it to…"), ""} | @workers]}
-        label={gettext("Give it to someone")}
-      />
-      <.pick
-        :if={@planners != [] && !Plan.pending?(@open.plan)}
-        id="ask-for-plan"
-        event="ask-for-plan"
-        name="member"
-        saved=""
-        options={[{gettext("Split it with a plan…"), ""} | @planners]}
-        label={gettext("Ask an agent for a plan")}
-      />
-    </div>
-    <div :if={@stage.type == :work && @mine? && !@issue.waiting} class="acts">
-      <.button id="hand-in" class="btn small primary" phx-click="hand-in" phx-value-turn={@issue.turn}>{gettext(
-        "Hand it in"
-      )}</.button>
-      <.button id="renew" class="btn small" phx-click="renew">{gettext("I'm still on it")}</.button>
-      <.button id="release" class="btn small" phx-click="release">{gettext("Give it back")}</.button>
-    </div>
-    <div
-      :if={
-        (@stage.type == :work && @take_back? && !@mine? && @issue.waiting != :stuck) ||
-          (@issue.waiting == :merge && (@take_back? || @mine?))
-      }
-      class="acts"
-    >
-      <.button id="release" class="btn small" phx-click="release">{if @open.back_to,
-        do: gettext("Give it back to %{name}", name: @open.back_to.name),
-        else: gettext("Make it Ready again")}</.button>
-    </div>
-
-    <.deciding
-      :if={@asked?}
-      issue={@issue}
-      workflow={@workflow}
-      kinds={@kinds}
-      back={@back}
-      sending_back?={@sending_back?}
-      others={@others}
-    />
-    <div :if={@issue.waiting in [:review, :stuck] && !@asked?} id="waiting" class="box">
-      <span :if={@issue.reviewer}>{gettext("Waiting for %{name}.", name: @issue.reviewer.name)}</span>
-      <span :if={!@issue.reviewer}>{gettext(
-        "Nobody here can check it yet. It's for the next person who comes in."
-      )}</span>
-      <.button
-        :if={@could?}
-        id="check-myself"
-        class="btn small"
-        phx-click="ask"
-        phx-value-member={@me}
-      >{gettext("Check it myself")}</.button>
-      <.ask_other :if={@could?} others={@others} />
-      <span :if={@mine?}>{gettext("You can't check your own work.")}</span>
-      <.button
-        :if={@mine? && !@issue.reviewer}
-        id="release"
-        class="btn small"
-        phx-click="release"
-      >{gettext("Give it back")}</.button>
-    </div>
-    <.skipping
-      :if={@issue.waiting && @skipping != :no}
-      issue={@issue}
-      workflow={@workflow}
-      kinds={@kinds}
-      allowed?={@skipping == :yes}
-      open?={@skipping?}
-      form={@skip}
-    />
-
-    <div :if={@may? && !@askable} class="acts">
-      <.button id="asking-someone" class="btn small" phx-click="asking-someone" phx-value-on="true">{gettext(
-        "Ask someone…"
-      )}</.button>
-      <.button
-        :if={:call_meetings in @space.may && !Enum.any?(@issue.meetings, &(&1.state == :open))}
-        id="call-meeting"
-        class="btn small"
-        navigate={~p"/spaces/#{@space.id}/meetings/new?issue=#{@issue.number}"}
-      >{gettext("Call a meeting")}</.button>
-    </div>
-    <.ask_form :if={@may? && @askable} form={@ask} able={@askable} />
-
     <.split issues={@open.split_into} space={@space} types={@stages} />
     <.parts parts={@open.parts} issue={@issue} space={@space} types={@stages} />
     <.comes_after
@@ -1274,11 +1410,17 @@ defmodule AgentboardWeb.BoardLive do
       may?={@may?}
     />
     <.knowledge knowledge={@knowledge} issue={@issue} space={@space} />
-    <.dropping :if={@may?} open?={@dropping?} form={@drop} parts?={@open.parts != []} />
     <.answered_questions questions={@issue.questions} />
     <.meeting_results meetings={@issue.meetings} />
     <.rounds results={@issue.results} />
     """
+  end
+
+  # Where the work goes when it passes the check that it waits for.
+  defp after_check(%{workflow: workflow, issue: issue, kinds: kinds}) do
+    stage = Workflow.stage(workflow, issue.stage)
+    {next, _} = Workflow.onward(workflow, stage, kinds, :pass)
+    next
   end
 
   # The one it's in stays, also when that is finished.
@@ -1340,7 +1482,7 @@ defmodule AgentboardWeb.BoardLive do
   # Nobody has to do anything then.
   defp by_itself(assigns) do
     ~H"""
-    <div id="by-itself" class="nowbox">
+    <div id="by-itself">
       <b>
         {if @issue.waiting == :tests,
           do: gettext("The tests run, before anyone checks it"),
@@ -1373,31 +1515,19 @@ defmodule AgentboardWeb.BoardLive do
   defp whose_turn(_), do: nil
 
   attr :issue, :map, required: true
-  attr :workflow, :map, required: true
-  attr :kinds, :list, required: true
+  attr :next, :map, required: true, doc: "the stage it goes to"
   attr :allowed?, :boolean, required: true
   attr :open?, :boolean, required: true
   attr :form, :map, required: true
 
   # Not between the answers to a review, because it isn't one.
   defp skipping(assigns) do
-    stage = Workflow.stage(assigns.workflow, assigns.issue.stage)
-    {next, _} = Workflow.onward(assigns.workflow, stage, assigns.kinds, :pass)
-    assigns = assign(assigns, :next, next)
-
     ~H"""
     <p :if={!@allowed?} id="skip-required" class="m">
       {gettext(
         "The owner requires a person's check for this kind of work, so you can't skip it. The owner can allow you to, under People."
       )}
     </p>
-    <div :if={@allowed? && !@open?} class="acts">
-      <.button id="skipping" class="btn small" phx-click="skipping" phx-value-on="true">
-        {if @next.type == :done,
-          do: gettext("Finish without review…"),
-          else: gettext("Skip this review…")}
-      </.button>
-    </div>
     <.form
       :if={@allowed? && @open?}
       for={@form}
@@ -1469,8 +1599,7 @@ defmodule AgentboardWeb.BoardLive do
   end
 
   defp deciding(assigns) do
-    stage = Workflow.stage(assigns.workflow, assigns.issue.stage)
-    {next, _} = Workflow.onward(assigns.workflow, stage, assigns.kinds, :pass)
+    next = after_check(assigns)
     files? = Enum.any?(assigns.issue.changes, &(&1.version == assigns.issue.version))
     assigns = assign(assigns, next: next, files?: files?)
 

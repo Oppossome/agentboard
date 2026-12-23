@@ -380,6 +380,7 @@ defmodule Agentboard.AccessTest do
       {Questions, :answer, 3} => &Questions.answer(&1, question(&2), {:option, 1}),
       {Questions, :give, 3} => &Questions.give(&1, question(&2), &2.lead_id),
       {Runs, :readiness, 2} => &Runs.readiness(&1, &2.id),
+      {Runs, :doing, 2} => &Runs.doing(&1, &2.id),
       {Runs, :stop, 2} => &Runs.stop(&1, run(&2)),
       {Workflows, :get, 2} => &Workflows.get(&1, &2.id),
       {Workflows, :save, 4} => &Workflows.save(&1, &2.id, 1, Workflow.ready_made("No review")),

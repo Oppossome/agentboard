@@ -44,12 +44,12 @@ defmodule Agentboard.Issues do
   the #{@finished} that were finished last. `counts` has how many there are in each stage.
 
   `sent_back` holds the ids of those that failed their last check and are worked on again,
-  and `skipped` those where a check of the newest version was skipped. `asking` holds those
-  with a question that waits for an answer.
+  and `skipped` those where a check of the newest version was skipped.
 
-  By the id of an issue, `waits` has the names of open issues that come before it, `parts`
-  how many of its parts are done and how many there are, and `plans` whether an agent makes
-  a plan for it, `:asked`, or someone has to look at one, `:open`.
+  By the id of an issue, `asking` has the questions that its work waits for and a person has to
+  answer, `waits` the names of open issues that come before it, `parts` how many of its parts
+  are done and how many there are, and `plans` the plan that an agent makes for it, `:asked`,
+  or that someone has to look at, `:open`. Questions and plans come with who they are `to`.
   """
   def board(scope, space_id) do
     with {:ok, _actor, space} <- Policy.space(scope, :read, space_id) do
@@ -94,9 +94,10 @@ defmodule Agentboard.Issues do
         join: m in assoc(q, :to),
         where: q.space_id == ^space.id and not is_nil(q.issue_id) and q.holds,
         where: m.kind == :person,
-        select: q.issue_id
+        order_by: q.inserted_at,
+        preload: [to: m]
     )
-    |> MapSet.new()
+    |> Enum.group_by(& &1.issue_id)
   end
 
   defp meeting(space) do
@@ -120,9 +121,9 @@ defmodule Agentboard.Issues do
     Repo.all(
       from p in Plan.pending(),
         where: p.space_id == ^space.id and not is_nil(p.issue_id),
-        select: {p.issue_id, p.state}
+        preload: :to
     )
-    |> Map.new()
+    |> Map.new(&{&1.issue_id, &1})
   end
 
   defp skipped(issues) do

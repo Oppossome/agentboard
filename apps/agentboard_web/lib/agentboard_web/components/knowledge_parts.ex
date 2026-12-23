@@ -35,7 +35,15 @@ defmodule AgentboardWeb.KnowledgeParts do
       :if={@knowledge.fits != [] || @knowledge.learned != [] || :post in @space.may}
       id="knowledge"
     >
-      <h4>{gettext("Knowledge")}</h4>
+      <div class="sect">
+        <h4>{gettext("Knowledge")}</h4>
+        <.button
+          :if={:post in @space.may}
+          id="learned"
+          class="btn calm"
+          navigate={~p"/spaces/#{@space.id}/knowledge/new?issue=#{@issue.number}"}
+        >{gettext("Write down what was learned")}</.button>
+      </div>
       <div :for={e <- @knowledge.fits} id={"fits-#{e.id}"} class="line">
         <span>
           <.link class="link" navigate={entry_path(e)}>{e.title}</.link>
@@ -48,13 +56,6 @@ defmodule AgentboardWeb.KnowledgeParts do
           <span class="d">{gettext("Learned here")}</span>
         </span>
         <.state state={e.state} />
-      </div>
-      <div :if={:post in @space.may} class="acts">
-        <.button
-          id="learned"
-          class="btn small"
-          navigate={~p"/spaces/#{@space.id}/knowledge/new?issue=#{@issue.number}"}
-        >{gettext("Write down what was learned")}</.button>
       </div>
     </section>
     """

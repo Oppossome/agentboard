@@ -133,11 +133,22 @@ defmodule AgentboardWeb.PlanningParts do
   def comes_after(assigns) do
     ~H"""
     <section :if={@first != [] || @later != [] || (@may? && @others != [])} id="comes-after">
-      <h4>
-        {if @first == [] && (!@may? || @others == []),
-          do: gettext("Comes before"),
-          else: gettext("Comes after")}
-      </h4>
+      <div class="sect">
+        <h4>
+          {if @first == [] && (!@may? || @others == []),
+            do: gettext("Comes before"),
+            else: gettext("Comes after")}
+        </h4>
+        <.pick
+          :if={@may? && @others != []}
+          id="after"
+          event="after"
+          name="other"
+          saved=""
+          options={[{gettext("Add an issue…"), ""} | @others]}
+          label={gettext("Add an issue that has to be done first")}
+        />
+      </div>
       <.other :for={i <- @first} issue={i} space={@space} types={@types}>
         <.button
           :if={@may?}
@@ -148,15 +159,6 @@ defmodule AgentboardWeb.PlanningParts do
           phx-value-other={i.id}
         >{gettext("Remove")}</.button>
       </.other>
-      <.pick
-        :if={@may? && @others != []}
-        id="after"
-        event="after"
-        name="other"
-        saved=""
-        options={[{gettext("Add an issue that has to be done first…"), ""} | @others]}
-        label={gettext("Comes after")}
-      />
       <p :if={@later != []} class="m">
         <span :if={@first != [] || (@may? && @others != [])}>{gettext("Before")}</span>
         <.link
@@ -190,19 +192,13 @@ defmodule AgentboardWeb.PlanningParts do
   defp stage_of(%{dropped: reason}, _) when reason != nil, do: gettext("won't be done")
   defp stage_of(issue, types), do: Map.get(types, issue.stage, issue.stage)
 
-  attr :open?, :boolean, required: true
   attr :form, :map, required: true
   attr :parts?, :boolean, required: true
 
-  def dropping(assigns) do
+  @doc "Asks why nobody will do it."
+  def drop_form(assigns) do
     ~H"""
-    <div :if={!@open?} class="acts">
-      <.button id="dropping" class="btn small" phx-click="dropping" phx-value-on="true">{gettext(
-        "Won't do it…"
-      )}</.button>
-    </div>
     <.form
-      :if={@open?}
       for={@form}
       id="drop-form"
       class="box risk stack"

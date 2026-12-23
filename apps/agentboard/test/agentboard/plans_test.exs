@@ -88,7 +88,8 @@ defmodule Agentboard.PlansTest do
       assert ref == issue.ref
       # Nothing is on the board yet.
       assert {:ok, %{issues: [_], plans: plans}} = Issues.board(c.sam, c.space.id)
-      assert plans == %{issue.id => :open}
+      assert [{id, %{state: :open, to: %{kind: :person}}}] = Map.to_list(plans)
+      assert id == issue.id
 
       # Anyone who works there can decide.
       assert {:ok, %{state: :approved}} = Plans.approve(c.kim, plan.id, plan.version)

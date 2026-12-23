@@ -41,7 +41,7 @@ defmodule Agentboard.QuestionsTest do
       assert %{issue: %{claim: %{until: nil, member: %{name: "ada"}}}} = now(c)
       refute next(c)
       {:ok, board} = Issues.board(c.sam, c.space.id)
-      assert MapSet.member?(board.asking, question.issue_id)
+      assert [%{to: %{kind: :person}}] = board.asking[question.issue_id]
 
       # Nobody gave it the issue, so the one who wrote it is asked.
       assert [%{text: "Which color?", issue: %{ref: "ASP-1"}}] = Questions.waiting(c.sam)

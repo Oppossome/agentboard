@@ -1,7 +1,7 @@
 defmodule AgentboardWeb.BoardLiveTest do
   use AgentboardWeb.ConnCase
   import Phoenix.LiveViewTest
-  alias Agentboard.{Issues, Spaces}
+  alias Agentboard.{Desk, Issues, Spaces}
 
   setup %{conn: conn} do
     [sam, dana] = [person(name: "sam"), person(name: "dana")]
@@ -19,7 +19,7 @@ defmodule AgentboardWeb.BoardLiveTest do
     view |> form("#issue-form", issue: %{title: "Fix it", kind: "chore"}) |> render_submit()
     assert_patch(view, "/spaces/#{space.id}/board/1")
     assert has_element?(view, "#stage-ready #card-1[aria-current]", "Fix it")
-    assert has_element?(view, "#panel #holder", "Nobody yet")
+    assert has_element?(view, "#panel #holder", "Nobody has it yet")
     assert has_element?(view, "#history", "Added")
 
     view |> element("#close-panel") |> render_click()
@@ -57,6 +57,37 @@ defmodule AgentboardWeb.BoardLiveTest do
     assert has_element?(dana, "#stage-done #card-1")
     assert has_element?(dana, "#results .round:first-of-type .chip.ok")
     refute has_element?(sam, "#rail-inbox .num")
+  end
+
+  test "a card says for whom it waits, and what is yours comes first", c do
+    for member <- [c.sam, c.dana] do
+      issue = taken(c.space, member)
+      {:ok, _} = Issues.result(scope(member), issue.id, issue.turn, :passed)
+    end
+
+    for {conn, mine, other, name} <- [{c.as_sam, 2, 1, "dana"}, {c.as_dana, 1, 2, "sam"}] do
+      {:ok, view, _} = live(conn, ~p"/spaces/#{c.space.id}/board")
+      assert has_element?(view, "#stage-review .card:first-child#card-#{mine}.you")
+      assert has_element?(view, "#card-#{mine} .need.mine", "Review version 1")
+      assert has_element?(view, "#card-#{other} .need:not(.mine)", "For #{name}")
+      assert has_element?(view, "#stage-build .none1")
+      assert has_element?(view, ".foot", "2 wait")
+    end
+  end
+
+  test "a card shows what its agent does, as it happens", c do
+    space = space(c.sam, :open, [agent(name: "ada", model: "a/model")])
+    issue(space)
+    :ok = Desk.seen("r", [space.prefix], true)
+    {_, scope} = Desk.next(runner: "r", projects: [space.prefix], sandbox: true)
+    {:ok, view, _} = live(c.as_sam, ~p"/spaces/#{space.id}/board/1")
+    assert has_element?(view, "#card-1 .live .pulse")
+    :ok = Desk.step(scope, :thinking, "Let me look")
+    assert has_element?(view, "#card-1 .live", "Let me look")
+    assert has_element?(view, "#agent-now", "Let me look")
+
+    :ok = Desk.give_up(scope, :failed, "No such model")
+    refute has_element?(view, "#card-1 .live")
   end
 
   test "whoever is too late is told who has it", %{as_sam: conn, space: space, dana: dana} do

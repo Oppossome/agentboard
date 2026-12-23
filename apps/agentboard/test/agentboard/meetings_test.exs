@@ -73,7 +73,7 @@ defmodule Agentboard.MeetingsTest do
       assert claim.until == nil
       {:ok, board} = Issues.board(c.sam, c.space.id)
       assert MapSet.member?(board.meeting, issue.id)
-      refute MapSet.member?(board.asking, issue.id)
+      refute is_map_key(board.asking, issue.id)
 
       # Ada called it, so she speaks first. She does nothing else in the meantime.
       ada = turn(c, c.ada)

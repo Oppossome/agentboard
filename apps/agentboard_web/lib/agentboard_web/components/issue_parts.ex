@@ -2,89 +2,147 @@ defmodule AgentboardWeb.IssueParts do
   @moduledoc "How an issue looks: its card on the board, and what its panel and its page show."
   use AgentboardWeb, :html
   alias Agentboard.Workflow
-  alias AgentboardWeb.{PeopleParts, RunParts}
+  alias AgentboardWeb.{PeopleParts, QuestionParts, RunParts}
 
   attr :issue, :map, required: true
+  attr :me, :string, required: true, doc: "the id of the member who looks"
   attr :type, :atom, required: true, doc: "the type of the stage it's in"
+  attr :need, :any, required: true, doc: "from `need/4`"
   attr :sent_back, :boolean, required: true
   attr :skipped, :boolean, required: true
-  attr :asking, :boolean, default: false, doc: "whether the work waits for a person's answer"
   attr :meeting, :boolean, default: false, doc: "whether there is a meeting about it"
   attr :open, :boolean, required: true
   attr :to, :string, required: true
   attr :waits, :list, default: [], doc: "the names of open issues that come first"
   attr :for_agents, :any, default: nil, doc: "the role that it's for, and why none starts on it"
   attr :parts, :any, default: nil, doc: "how many of its parts are done, and how many there are"
-  attr :plan, :atom, default: nil, doc: "whether a plan is made, or waits for someone"
-  attr :under, :string, default: nil, doc: "what it's a part of, or its epic"
+  attr :plan, :any, default: nil, doc: "one that is made, or waits for someone"
+  attr :part_of, :string, default: nil, doc: "the name of the issue that it's a part of"
+  attr :running?, :boolean, default: false, doc: "whether an agent works on it right now"
+  attr :step, :any, default: nil, doc: "the newest line of what that agent does"
 
+  @doc """
+  An issue on the board: who has it and what it is, a line of facts, and along the bottom what
+  happens or what is needed. Only what waits for whoever looks is yellow there.
+  """
   def card(assigns) do
+    %{issue: issue} = assigns
+
+    member =
+      if issue.waiting in [:review, :stuck],
+        do: issue.reviewer,
+        else: holder(issue) || next(issue)
+
+    assigns = assign(assigns, member: member, done?: issue.finished_at != nil)
+
     ~H"""
     <.link
       id={"card-#{@issue.number}"}
-      class={["card", (needs_person?(@issue) || @asking || @plan == :open) && "you"]}
+      class={["card", @need && @need.mine? && "you", @done? && "over"]}
       patch={@to}
       aria-current={@open && "true"}
     >
-      <span class="top"><span>{@issue.ref}</span><span>{kind(@issue.kind)}</span></span>
-      <b>{@issue.title}</b>
-      <span :if={@under} class="inepic">{@under}</span>
-      <span class="end">
-        <.maybe_who member={
-          if @issue.waiting in [:review, :stuck],
-            do: @issue.reviewer,
-            else: holder(@issue) || next(@issue)
-        } />
-        <span :if={@parts} class="m">
-          {gettext("%{done}/%{all} parts", done: elem(@parts, 0), all: elem(@parts, 1))}
+      <span class="main">
+        <span :if={@member} title={@member.name}><.face member={@member} /></span>
+        <span :if={!@member} class="face none" aria-hidden="true">?</span>
+        <span class="about">
+          <span class="name1">
+            <b>{@issue.title}</b>
+            <span
+              :if={@issue.priority != :normal && !@done?}
+              class={["prio", @issue.priority in [:urgent, :high] && "warn1"]}
+            >{priority(@issue.priority)}</span>
+          </span>
+          <span class="facts1">
+            <span>{@issue.ref}</span>
+            <span :if={@part_of}>{gettext("in %{ref}", ref: @part_of)}</span>
+            <span :if={@member || !@done?}>{name(@member, @me)}</span>
+            <span :if={@issue.kind != :feature && !@done?}>{kind(@issue.kind)}</span>
+            <span :if={@parts && !@done?} title={gettext("Sub-issues that are done")}>
+              {gettext("%{done}/%{all} done", done: elem(@parts, 0), all: elem(@parts, 1))}
+            </span>
+            <span :if={@issue.waiting == :review && !@need && @issue.version > 1}>
+              {gettext("Version %{n}", n: @issue.version)}
+            </span>
+          </span>
+          <%= cond do %>
+            <% @issue.dropped -> %>
+              <span class="chip">{gettext("Won't be done")}</span>
+            <% @plan && @plan.state == :asked -> %>
+              <span class="chip">{gettext("Plan is made")}</span>
+            <% @meeting -> %>
+              <span class="chip">{gettext("In a meeting")}</span>
+            <% @issue.waiting == :tests -> %>
+              <span class="chip">{gettext("Tests run")}</span>
+            <% @issue.waiting == :merge -> %>
+              <span class="chip ok">{gettext("Merging")}</span>
+            <% @need || waits?(assigns) || match?({_, :full}, @for_agents) -> %>
+            <% match?({_, why} when why != nil, @for_agents) -> %>
+              <span class="chip warn">{PeopleParts.why_not(
+                elem(@for_agents, 0),
+                elem(@for_agents, 1)
+              )}</span>
+            <% @type == :work && @sent_back -> %>
+              <span class="chip warn">{gettext("Sent back")}</span>
+            <% @skipped -> %>
+              <span class="chip warn">{gettext("Review skipped")}</span>
+            <% true -> %>
+          <% end %>
         </span>
-        <span
-          :if={@issue.priority != :normal && !@issue.finished_at}
-          class={["chip", @issue.priority in [:urgent, :high] && "warn"]}
-        >{priority(@issue.priority)}</span>
-        <%= cond do %>
-          <% @issue.dropped -> %>
-            <span class="chip">{gettext("Won't be done")}</span>
-          <% @plan == :open -> %>
-            <span class="chip warn">{gettext("Plan to approve")}</span>
-          <% @plan == :asked -> %>
-            <span class="chip">{gettext("Plan is made")}</span>
-          <% @meeting -> %>
-            <span class="chip">{gettext("In a meeting")}</span>
-          <% @issue.waiting == :stuck -> %>
-            <span class="chip warn">{gettext("Failed too often")}</span>
-          <% @issue.waiting == :tests -> %>
-            <span class="chip">{gettext("Tests run")}</span>
-          <% @issue.waiting == :merge -> %>
-            <span class="chip ok">{gettext("Merging")}</span>
-          <% @issue.waiting && !needs_person?(@issue) -> %>
-            <span :if={@issue.version > 1} class="m">
-              {gettext("Version %{n}", n: @issue.version)}
-            </span>
-            <span class="chip">{gettext("Agent reviews")}</span>
-          <% @issue.waiting -> %>
-            <span :if={@issue.version > 1} class="m">
-              {gettext("Version %{n}", n: @issue.version)}
-            </span>
-            <span class="chip warn">{gettext("Needs a person")}</span>
-          <% @asking -> %>
-            <span class="chip warn">{gettext("Needs an answer")}</span>
-          <% @type == :wait && @waits != [] -> %>
-            <span class="chip">{waits_for(@waits)}</span>
-          <% match?({_, :full}, @for_agents) -> %>
-            <span class="chip">{gettext("Waits for %{role}", role: elem(@for_agents, 0))}</span>
-          <% match?({_, why} when why != nil, @for_agents) -> %>
-            <span class="chip warn">{PeopleParts.why_not(elem(@for_agents, 0), elem(@for_agents, 1))}</span>
-          <% @type == :work && @sent_back -> %>
-            <span class="chip warn">{gettext("Sent back")}</span>
-          <% @skipped -> %>
-            <span class="chip warn">{gettext("Review skipped")}</span>
-          <% true -> %>
-        <% end %>
       </span>
+      <%= cond do %>
+        <% @need -> %>
+          <span class={["need", @need.mine? && "mine"]}>
+            <strong>{for_whom(@need)}</strong> {@need.what}
+          </span>
+        <% @running? -> %>
+          <span class="live">
+            <span class="pulse" role="img" aria-label={gettext("Running now")}></span>
+            <span class="what"><RunParts.doing step={@step} /></span>
+          </span>
+        <% waits?(assigns) -> %>
+          <span class="need">{waits_for(@waits)}</span>
+        <% match?({_, :full}, @for_agents) -> %>
+          <span class="need">{gettext("Waits for %{role}", role: elem(@for_agents, 0))}</span>
+        <% true -> %>
+      <% end %>
     </.link>
     """
   end
+
+  defp waits?(%{type: type, waits: waits}), do: type == :wait and waits != []
+
+  defp name(nil, _), do: gettext("Nobody yet")
+  defp name(%{id: me}, me), do: gettext("You")
+  defp name(member, _), do: member.name
+
+  defp for_whom(%{mine?: true}), do: gettext("For you")
+  defp for_whom(%{to: nil}), do: gettext("Nobody here can do this yet")
+  defp for_whom(%{to: to}), do: gettext("For %{name}", name: to.name)
+
+  @doc """
+  What an issue needs from a person, or `nil`. `to` is who it's for, if anyone, and `mine?`
+  whether that is `me`. `asking` are the questions that its work waits for.
+  """
+  def need(issue, plan, asking, me) do
+    question = Enum.find(asking, List.first(asking), &(&1.to_id == me))
+
+    case {issue, plan} do
+      {%{finished_at: at}, _} when at != nil -> nil
+      {_, %{state: :open}} -> needs(plan.to, gettext("Approve the plan"), me)
+      _ -> check(issue, me) || (question && needs(question.to, QuestionParts.asks(question), me))
+    end
+  end
+
+  defp check(issue, me) do
+    cond do
+      not needs_person?(issue) -> nil
+      issue.waiting == :stuck -> needs(issue.reviewer, gettext("It failed too often"), me)
+      true -> needs(issue.reviewer, gettext("Review version %{n}", n: issue.version), me)
+    end
+  end
+
+  defp needs(to, what, me), do: %{to: to, what: what, mine?: to != nil and to.id == me}
 
   @doc "Whether it waits for a person, and not for an agent or the program."
   def needs_person?(%{waiting: waiting, reviewer: reviewer}),

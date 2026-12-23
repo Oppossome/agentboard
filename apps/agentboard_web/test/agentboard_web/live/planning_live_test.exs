@@ -118,7 +118,7 @@ defmodule AgentboardWeb.PlanningLiveTest do
       create(c, title: "Part", parent: whole.id)
       {:ok, view, _} = live(c.as_sam, c.board <> "/2")
       assert has_element?(view, "#part-of", "Whole")
-      assert has_element?(view, "#card-2", "Part of")
+      assert has_element?(view, "#card-2 .facts1", "in ")
 
       {:ok, whole, _} = live(c.as_dana, c.board <> "/1")
       assert has_element?(whole, "#parts #other-2", "Part")
@@ -163,13 +163,13 @@ defmodule AgentboardWeb.PlanningLiveTest do
 
     assert has_element?(view, "#epic", "Money")
     refute has_element?(view, "#card-1")
-    view |> element("#no-epic") |> render_click()
+    choose(view, "#one-epic", %{"epic" => "none"})
     assert has_element?(view, "#card-1")
     view |> element("#card-1") |> render_click()
     [epic] = with {:ok, epics} <- Epics.list(scope(c.sam), c.space.id), do: epics
     choose(view, "#in-epic", %{"epic" => epic.id})
     refute has_element?(view, "#card-1")
-    view |> element("#epic-#{epic.id}") |> render_click()
+    choose(view, "#one-epic", %{"epic" => epic.id})
     assert has_element?(view, "#card-1")
     assert has_element?(view, "#epic", "0 of 1 done")
 
